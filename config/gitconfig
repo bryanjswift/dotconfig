@@ -27,11 +27,14 @@
 	assumed   = !git ls-files -v | grep '^[[:lower:]]' | cut -d ' ' -f 2
 	cp        = cherry-pick
 	ci        = commit
+	nosign    = -c commit.gpgsign=false commit
+	cif       = !git commit --fixup=$(git log --oneline origin/main.. | fzf | cut -d' ' -f1)
 	co        = checkout
 	conflicts = diff --name-only --diff-filter=U
 	dt        = difftool
 	fa        = !git remote | grep -v heroku | xargs -tn1 git fetch
 	flicts    = diff --name-only --diff-filter=U
+	fpush     = push --force-with-lease
 	mt        = mergetool
 	odate     = !git show ORIG_HEAD --format='%ad' | head -n1 | tr -d '\n'
 	oneline   = log --oneline
