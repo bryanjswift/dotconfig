@@ -94,6 +94,24 @@ if `.bash_login` doesn't already exist.
     # Copy a global gitignore file into place
     cp ~/Documents/code/dotconfig/config/gitignore ~/.gitignore
 
+## coding agents
+
+[config/agents/AGENTS.md](config/agents/AGENTS.md) holds instructions shared
+by every coding agent harness. `~/.agents/AGENTS.md` links to it, and each
+harness's global instructions file links to `~/.agents/AGENTS.md`, so moving
+dotconfig means fixing one link. Claude Code doesn't read a global
+`AGENTS.md`; `~/.claude/CLAUDE.md` imports it with `@~/.agents/AGENTS.md`
+and keeps Claude-specific instructions itself.
+
+    # Link the shared agent instructions into ~/.agents
+    mkdir -p ~/.agents
+    ln -s ~/Documents/code/dotconfig/config/agents/AGENTS.md ~/.agents/AGENTS.md
+    # Link each harness's global instructions to ~/.agents/AGENTS.md
+    mkdir -p ~/.codex ~/.gemini ~/.pi/agent
+    ln -s ~/.agents/AGENTS.md ~/.codex/AGENTS.md
+    ln -s ~/.agents/AGENTS.md ~/.gemini/AGENTS.md
+    ln -s ~/.agents/AGENTS.md ~/.pi/agent/AGENTS.md
+
 # mutt and friends
 
 Make it possible to read mail locally and offline from the terminal (or
