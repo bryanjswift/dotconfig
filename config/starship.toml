@@ -1,4 +1,5 @@
 [aws]
+disabled = true
 symbol = "☁ "
 # format = 'on [$symbol($profile )(\($region\) )]($style)' # default
 format = 'on [$symbol($profile )]($style)'
@@ -27,6 +28,10 @@ disabled = true
 
 [package]
 disabled = true
+
+[status]
+disabled = false
+format = '[\[$symbol$common_meaning$signal_name$maybe_int\]]($style) '
 
 [time]
 disabled = false
