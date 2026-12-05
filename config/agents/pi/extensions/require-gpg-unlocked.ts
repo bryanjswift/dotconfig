@@ -27,7 +27,20 @@ export default function (pi: ExtensionAPI) {
       timeout: 10_000,
     });
 
-    // Like the script itself, anything other than an explicit denial allows.
+    // The script couldn't start (wrong path, not executable) or didn't finish
+    // (timed out, killed). Block rather than silently skipping the check.
+    if (result.error || result.signal) {
+      const why = result.error?.message ?? `killed by ${result.signal}`;
+      return {
+        block: true,
+        reason:
+          `The GPG signing check could not run (${why}): ${script}. ` +
+          "Stop and ask the user to fix the require-gpg-unlocked pi extension.",
+      };
+    }
+
+    // Once the script has run, anything other than an explicit denial allows,
+    // matching the script's own rule that what it can't check is allowed.
     if (result.status === 2) {
       return { block: true, reason: result.stderr.trim() };
     }
