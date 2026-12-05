@@ -1,27 +1,27 @@
 ---
 name: pi-subagents-patch
-description: Keep the local patch to @nicknisi/pi-subagents in config/agents/pi working, so pi subagents keep running the GPG check and pi-automode. Use when updating @nicknisi/pi-subagents, pi or pi-automode; when `npm ci` or `npm install` in config/agents/pi fails in patch-package; when subagents.ts fails to load or the `dispatch` tool is missing; or when changing which extensions subagents load.
+description: Keep the local patch to @nicknisi/pi-subagents in config/pi working, so pi subagents keep running the GPG check and pi-automode. Use when updating @nicknisi/pi-subagents, pi or pi-automode; when `npm ci` or `npm install` in config/pi fails in patch-package; when subagents.ts fails to load or the `dispatch` tool is missing; or when changing which extensions subagents load.
 ---
 
 # Keeping the pi-subagents patch working
 
-`config/agents/pi/extensions/subagents.ts` loads `@nicknisi/pi-subagents` so
+`config/pi/extensions/subagents.ts` loads `@nicknisi/pi-subagents` so
 that every subagent runs `require-gpg-unlocked.ts` and pi-automode. The package
 starts subagents with no extensions, so this depends on a local patch, applied
-by patch-package on every `npm ci` or `npm install` in `config/agents/pi`.
+by patch-package on every `npm ci` or `npm install` in `config/pi`.
 
 Paths below are relative to the repository root.
 
 ## Read first
 
-- `config/agents/pi/patches/README.md`: why the patch exists, the five
+- `config/pi/patches/README.md`: why the patch exists, the five
   things it must do, and the steps for updating the package or recreating the
   patch with `npx patch-package @nicknisi/pi-subagents`. Treat its list of
   requirements as the specification.
-- The header comment of `config/agents/pi/extensions/subagents.ts`: which
+- The header comment of `config/pi/extensions/subagents.ts`: which
   extensions subagents load, how they're found, how it fails closed, and why
   `automode-router.ts` is left out.
-- `config/agents/pi/README.md`: setup (`npm ci`) and the version pins.
+- `config/pi/README.md`: setup (`npm ci`) and the version pins.
 
 ## What each change needs
 
@@ -29,7 +29,7 @@ Paths below are relative to the repository root.
   `patches/README.md`. Expect the install to fail even when the patch applies,
   because `--error-on-warn` forces the review described there. Then run the
   check below.
-- **Updating pi:** update the pinned pi packages as `config/agents/pi/README.md`
+- **Updating pi:** update the pinned pi packages as `config/pi/README.md`
   describes, run `npm run check`, then run the check below. The package builds
   subagents from pi's SDK (`createAgentSession`, `DefaultResourceLoader`), so a
   pi update can change how children load extensions.

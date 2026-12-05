@@ -1,5 +1,5 @@
 diff --git a/node_modules/@nicknisi/pi-subagents/index.ts b/node_modules/@nicknisi/pi-subagents/index.ts
-index 8920e72..1a0dd90 100644
+index 8920e72..98c15dc 100644
 --- a/node_modules/@nicknisi/pi-subagents/index.ts
 +++ b/node_modules/@nicknisi/pi-subagents/index.ts
 @@ -90,7 +90,19 @@ import {
@@ -7,7 +7,7 @@ index 8920e72..1a0dd90 100644
  export type { AgentProfile } from './profiles.js';
  
 +/**
-+ * dotconfig patch (see config/agents/pi/patches/README.md): lets a loader
++ * dotconfig patch (see config/pi/patches/README.md): lets a loader
 + * confirm the extensionPaths patch is applied before relying on it.
 + */
 +export const OPERATOR_EXTENSION_PATHS_PATCH = 1;

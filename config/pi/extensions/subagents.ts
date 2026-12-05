@@ -52,7 +52,7 @@ export default function (pi: ExtensionAPI) {
   if (piSubagents.OPERATOR_EXTENSION_PATHS_PATCH !== 1) {
     throw new Error(
       "@nicknisi/pi-subagents is missing the extensionPaths patch, so its subagents would run " +
-        "without guardrails. Run `npm ci` in config/agents/pi; see patches/README.md there.",
+        "without guardrails. Run `npm ci` in config/pi; see patches/README.md there.",
     );
   }
   piSubagents.default(pi, { extensionPaths: () => guardrailExtensions(pi) });

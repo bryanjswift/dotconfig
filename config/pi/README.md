@@ -15,8 +15,9 @@ The examples below assume this repository is checked out at
   `ncase.home.arpa:1234`, listing the models currently loaded there. Its
   header comment explains the host name and the request settings it relies
   on.
-- `require-gpg-unlocked.ts` runs `../../hooks/require-gpg-unlocked.sh` before
-  every bash tool call. See [`../hooks/README.md`](../hooks/README.md). If
+- `require-gpg-unlocked.ts` runs `../agents/hooks/require-gpg-unlocked.sh`
+  before every bash tool call. See
+  [`../agents/hooks/README.md`](../agents/hooks/README.md). If
   the script can't start or doesn't finish, every bash call is blocked until
   that's fixed.
 - `subagents.ts` loads
@@ -44,9 +45,9 @@ Install the package's dependencies and register the package once per
 machine:
 
 ```sh
-cd ~/Documents/code/dotconfig/config/agents/pi
+cd ~/Documents/code/dotconfig/config/pi
 npm ci
-pi install ~/Documents/code/dotconfig/config/agents/pi
+pi install ~/Documents/code/dotconfig/config/pi
 ```
 
 pi doesn't install dependencies for a local package, and `subagents.ts`
@@ -66,7 +67,7 @@ To try an extension without adding it to the package, run
 Link the keybindings into pi's agent directory, then run `/reload`:
 
 ```sh
-ln -s ~/Documents/code/dotconfig/config/agents/pi/keybindings.json \
+ln -s ~/Documents/code/dotconfig/config/pi/keybindings.json \
   ~/.pi/agent/keybindings.json
 ```
 

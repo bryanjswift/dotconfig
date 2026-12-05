@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Checks that subagents started through config/agents/pi/extensions/subagents.ts
+# Checks that subagents started through config/pi/extensions/subagents.ts
 # run the guardrail extensions, and that the parent's classifier keeps working
 # after a subagent ends. See ../SKILL.md for when to run it.
 #

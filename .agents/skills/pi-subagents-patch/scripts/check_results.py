@@ -20,7 +20,7 @@ GPG_BLOCK = "GPG signing key is locked"
 GPG_BROKEN = "GPG signing check could not run"
 LOG_SUFFIX = ".jsonl"
 DECISION_LOG_SUFFIX = "-pi-automode.jsonl"
-EXTENSION_SUFFIX = os.path.join("config", "agents", "pi", "extensions", "subagents.ts")
+EXTENSION_SUFFIX = os.path.join("config", "pi", "extensions", "subagents.ts")
 
 # (probe, which session, how to recognise its bash command, expected outcome)
 PROBES = [

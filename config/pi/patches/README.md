@@ -1,7 +1,7 @@
 # Patches
 
 [`patch-package`](https://github.com/ds300/patch-package) applies these
-patches on every `npm ci` or `npm install` in `config/agents/pi`, through the
+patches on every `npm ci` or `npm install` in `config/pi`, through the
 `postinstall` script. Both of its flags make the install fail instead of
 continuing:
 
