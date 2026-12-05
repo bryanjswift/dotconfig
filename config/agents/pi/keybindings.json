@@ -3,5 +3,7 @@
   "tui.altScreen.halfPageUp": "pageUp",
   "tui.altScreen.halfPageDown": "pageDown",
   "tui.altScreen.pageUp": "shift+pageUp",
-  "tui.altScreen.pageDown": "shift+pageDown"
+  "tui.altScreen.pageDown": "shift+pageDown",
+  "app.model.cycleForward": [],
+  "app.model.cycleBackward": []
 }

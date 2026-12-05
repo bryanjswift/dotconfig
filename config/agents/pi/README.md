@@ -28,6 +28,9 @@ mode it makes PgUp/PgDown scroll the transcript by half a page and moves
 full-page scrolling to Shift+PgUp/PgDown. `/hotkeys` doesn't list these
 transcript bindings (`tui.altScreen.*`), so check them by pressing the keys.
 
+It also turns off model cycling, because Ctrl+P is the previous-pane key in
+tmux and Rex. Use the model selector instead.
+
 ## Setup
 
 Register the package once per machine:
