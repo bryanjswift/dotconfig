@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/keybindings.schema.json",
+  "tui.altScreen.halfPageUp": "pageUp",
+  "tui.altScreen.halfPageDown": "pageDown",
+  "tui.altScreen.pageUp": "shift+pageUp",
+  "tui.altScreen.pageDown": "shift+pageDown"
+}

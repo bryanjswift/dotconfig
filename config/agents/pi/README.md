@@ -20,6 +20,14 @@ The examples below assume this repository is checked out at
   the script can't start or doesn't finish, every bash call is blocked until
   that's fixed.
 
+## Keybindings
+
+`keybindings.json` is pi's user keybindings file. It isn't part of the
+package, so it's linked into place separately (see Setup). In fullscreen
+mode it makes PgUp/PgDown scroll the transcript by half a page and moves
+full-page scrolling to Shift+PgUp/PgDown. `/hotkeys` doesn't list these
+transcript bindings (`tui.altScreen.*`), so check them by pressing the keys.
+
 ## Setup
 
 Register the package once per machine:
@@ -35,6 +43,13 @@ twice.
 
 To try an extension without adding it to the package, run
 `pi -e ./path/to/extension.ts`.
+
+Link the keybindings into pi's agent directory, then run `/reload`:
+
+```sh
+ln -s ~/Documents/code/dotconfig/config/agents/pi/keybindings.json \
+  ~/.pi/agent/keybindings.json
+```
 
 ## Type-checking
 
