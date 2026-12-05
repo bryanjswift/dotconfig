@@ -1,0 +1,84 @@
+diff --git a/node_modules/@nicknisi/pi-subagents/index.ts b/node_modules/@nicknisi/pi-subagents/index.ts
+index 8920e72..1a0dd90 100644
+--- a/node_modules/@nicknisi/pi-subagents/index.ts
++++ b/node_modules/@nicknisi/pi-subagents/index.ts
+@@ -90,7 +90,19 @@ import {
+ 
+ export type { AgentProfile } from './profiles.js';
+ 
++/**
++ * dotconfig patch (see config/agents/pi/patches/README.md): lets a loader
++ * confirm the extensionPaths patch is applied before relying on it.
++ */
++export const OPERATOR_EXTENSION_PATHS_PATCH = 1;
++
+ export interface SubagentsOptions {
++  /**
++   * dotconfig patch: extension files every child loads, set by the operator
++   * rather than by the model. A function is called for each spawn and each
++   * resumed run; when it throws, that child doesn't start.
++   */
++  extensionPaths?: string[] | (() => string[]);
+   /**
+    * Extra profile directories, searched after the project (`.pi/agents/`) and
+    * user (`<agentDir>/agents/`) dirs — the hook for a distribution's bundled
+@@ -158,6 +170,15 @@ type DispatchDetails = {
+   settled: boolean;
+ };
+ 
++// dotconfig patch: set from SubagentsOptions.extensionPaths in subagents().
++let operatorExtensionPaths: (() => string[]) | undefined;
++
++// dotconfig patch: replaces a child's extension list with the operator's.
++function withOperatorExtensionPaths<T extends { extensionPaths?: string[] | undefined }>(opts: T): T {
++  if (!operatorExtensionPaths) return opts;
++  return { ...opts, extensionPaths: [...operatorExtensionPaths()] };
++}
++
+ function toSpawnOptions(spec: TaskSpec, cwd: string, parentSession: string | undefined): SpawnOptions {
+   const opts: SpawnOptions = {
+     prompt: spec.task,
+@@ -172,7 +193,8 @@ function toSpawnOptions(spec: TaskSpec, cwd: string, parentSession: string | und
+   if (spec.skillPaths && spec.skillPaths.length > 0) opts.skillPaths = spec.skillPaths;
+   if (spec.worktree) opts.worktree = true;
+   if (parentSession) opts.parentSession = parentSession;
+-  return opts;
++  // dotconfig patch
++  return withOperatorExtensionPaths(opts);
+ }
+ 
+ // ── Profiles ─────────────────────────────────────────────────────────────────
+@@ -1427,6 +1449,14 @@ export default function subagents(pi: ExtensionAPI, options: SubagentsOptions =
+     appendUsage: (record) => pi.appendUsage?.(record),
+   });
+   const extraProfileDirs = options.profileDirs ?? [];
++  // dotconfig patch
++  const configuredExtensionPaths = options.extensionPaths;
++  operatorExtensionPaths =
++    configuredExtensionPaths === undefined
++      ? undefined
++      : typeof configuredExtensionPaths === 'function'
++        ? configuredExtensionPaths
++        : () => configuredExtensionPaths;
+ 
+   // Soft profile resolution for `&<name>` / `/again`: a matching profile is
+   // applied; a non-matching name stays a plain label (back-compat with
+@@ -1477,7 +1507,17 @@ export default function subagents(pi: ExtensionAPI, options: SubagentsOptions =
+     if (interrupted.length === 0) return;
+     widgetUi = ctx.ui;
+     for (const run of interrupted) {
+-      const done = startCancellable((signal) => runtime.resumeDetached(run, { signal }));
++      // dotconfig patch: a resumed run loads the current operator extensions,
++      // and isn't resumed when they can't be resolved.
++      let resumable: typeof run;
++      try {
++        resumable = run.resume ? { ...run, resume: withOperatorExtensionPaths(run.resume) } : run;
++      } catch (error) {
++        const reason = error instanceof Error ? error.message : String(error);
++        ctx.ui.notify(`Not resuming subagent run ${run.runId}: ${reason}`, 'warning');
++        continue;
++      }
++      const done = startCancellable((signal) => runtime.resumeDetached(resumable, { signal }));
+       watchBackground(pi, run.runId, run.agent ?? short(run.promptPreview, 40), done, true);
+     }
+     ctx.ui.notify(

@@ -19,6 +19,13 @@ The examples below assume this repository is checked out at
   every bash tool call. See [`../hooks/README.md`](../hooks/README.md). If
   the script can't start or doesn't finish, every bash call is blocked until
   that's fixed.
+- `subagents.ts` loads
+  [`@nicknisi/pi-subagents`](https://github.com/nicknisi/pi-extensions/tree/main/packages/subagents),
+  which adds the `dispatch` and `fleet` tools for running subagents, so that
+  every subagent also runs `require-gpg-unlocked.ts` and pi-automode. It
+  depends on a local patch to the package, described in
+  [`patches/README.md`](patches/README.md), and needs `npm ci` (see Setup).
+  Its header comment explains which extensions subagents load and why.
 
 ## Keybindings
 
@@ -33,11 +40,20 @@ tmux and Rex. Use the model selector instead.
 
 ## Setup
 
-Register the package once per machine:
+Install the package's dependencies and register the package once per
+machine:
 
 ```sh
+cd ~/Documents/code/dotconfig/config/agents/pi
+npm ci
 pi install ~/Documents/code/dotconfig/config/agents/pi
 ```
+
+pi doesn't install dependencies for a local package, and `subagents.ts`
+imports `@nicknisi/pi-subagents` from `node_modules`. `npm ci` also applies
+the patch in `patches/`. Without it, `subagents.ts` fails to load and
+`dispatch` isn't available; the other extensions still load. Run `npm ci`
+again after pulling changes to `package-lock.json` or `patches/`.
 
 This adds the package to `packages` in `~/.pi/agent/settings.json`. pi loads
 it in place, so edits here take effect after `/reload` or in a new session.
@@ -56,14 +72,19 @@ ln -s ~/Documents/code/dotconfig/config/agents/pi/keybindings.json \
 
 ## Type-checking
 
-pi runs the TypeScript directly, so this is only for development:
+pi runs the TypeScript directly, so this is only for development. After
+`npm ci` (see Setup):
 
 ```sh
-npm ci
 npm run check
 ```
 
 The pi packages are pinned in `devDependencies` to the installed pi version,
 so they provide the matching types. Update those pins when pi is upgraded.
 They are also `peerDependencies` with `"*"`: pi supplies them at runtime, and
-listing them in `dependencies` would load a second copy.
+listing them in `dependencies` would load a second copy. `pi-tui` and
+`typebox` are there because `@nicknisi/pi-subagents` imports them.
+
+`@nicknisi/pi-subagents` is pinned to an exact version because the patch
+fits only that version. [`patches/README.md`](patches/README.md) describes
+how to update it.
