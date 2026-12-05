@@ -396,6 +396,10 @@ require("lazy").setup({
 			-- Hidden from Telescope's pickers in every project
 			local global_file_ignore_patterns = {}
 
+			-- rg skips dot-prefixed paths by default; include them (e.g. .scratch/, .github/)
+			-- but keep .git/ out. .gitignore is still respected.
+			local rg_hidden_args = { "--hidden", "--glob", "!**/.git/*" }
+
 			require("telescope").setup({
 				-- You can put your default mappings / updates / etc. in here
 				--  All the info you're looking for is in `:help telescope.setup()`
@@ -412,8 +416,23 @@ require("lazy").setup({
 						vim.deepcopy(global_file_ignore_patterns),
 						vim.g.project_file_ignore_patterns or {}
 					),
+					-- Used by live_grep and grep_string. The first seven are Telescope's defaults.
+					vimgrep_arguments = vim.list_extend({
+						"rg",
+						"--color=never",
+						"--no-heading",
+						"--with-filename",
+						"--line-number",
+						"--column",
+						"--smart-case",
+					}, rg_hidden_args),
 				},
-				pickers = { find_files = { previewer = false } },
+				pickers = {
+					find_files = {
+						previewer = false,
+						find_command = vim.list_extend({ "rg", "--files", "--color", "never" }, rg_hidden_args),
+					},
+				},
 				extensions = {
 					["ui-select"] = { require("telescope.themes").get_dropdown() },
 				},
