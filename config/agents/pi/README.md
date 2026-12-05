@@ -8,6 +8,9 @@ The examples below assume this repository is checked out at
 
 ## Extensions
 
+- `automode-router.ts` routes `@czottmann/pi-automode` classifier requests to
+  a fast model from the session's own provider. Its header comment explains
+  the settings it depends on.
 - `require-gpg-unlocked.ts` runs `../../hooks/require-gpg-unlocked.sh` before
   every bash tool call. See [`../hooks/README.md`](../hooks/README.md). If
   the script can't start or doesn't finish, every bash call is blocked until
