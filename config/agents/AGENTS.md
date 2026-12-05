@@ -41,3 +41,7 @@ reasons, because they're read alone in the log.
   something outside the working tree, such as a pull request, deployment,
   ticket or remote branch, look it up in the same turn with the tool that
   owns it. I may have acted since you last looked.
+- **Prefer clarity over brevity.** When choosing how to communicate choose a
+  style that reduces ambiguity over a style that increases ambiguity in order
+  to be economical with words. Only use a shorthand if the shorthand has
+  already been clearly explained or is one I have used.
