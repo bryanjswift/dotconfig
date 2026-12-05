@@ -112,6 +112,10 @@ and keeps Claude-specific instructions itself.
     ln -s ~/.agents/AGENTS.md ~/.gemini/AGENTS.md
     ln -s ~/.agents/AGENTS.md ~/.pi/agent/AGENTS.md
 
+[config/pi](config/pi) is a pi package with pi's extensions and
+keybindings. pi doesn't load it until it's set up; see
+[config/pi/README.md](config/pi/README.md#setup).
+
 # mutt and friends
 
 Make it possible to read mail locally and offline from the terminal (or
