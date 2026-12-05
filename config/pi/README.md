@@ -71,6 +71,13 @@ ln -s ~/Documents/code/dotconfig/config/pi/keybindings.json \
   ~/.pi/agent/keybindings.json
 ```
 
+Link `agents/` into pi's agent directory as the user profiles folder for
+`@nicknisi/pi-subagents`:
+
+```sh
+ln -s ~/Documents/code/dotconfig/config/pi/agents ~/.pi/agent/agents
+```
+
 ## Type-checking
 
 pi runs the TypeScript directly, so this is only for development. After
