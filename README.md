@@ -112,6 +112,17 @@ and keeps Claude-specific instructions itself.
     ln -s ~/.agents/AGENTS.md ~/.gemini/AGENTS.md
     ln -s ~/.agents/AGENTS.md ~/.pi/agent/AGENTS.md
 
+[config/agents/skills](config/agents/skills) holds skills shared by the
+harnesses. Link each one into `~/.agents/skills`, which pi reads, and into
+`~/.claude/skills` for Claude Code:
+
+    mkdir -p ~/.agents/skills ~/.claude/skills
+    for skill in ~/Documents/code/dotconfig/config/agents/skills/*/; do
+      name=$(basename "$skill")
+      ln -s "${skill%/}" ~/.agents/skills/"$name"
+      ln -s "${skill%/}" ~/.claude/skills/"$name"
+    done
+
 [config/pi](config/pi) is a pi package with pi's extensions and
 keybindings. pi doesn't load it until it's set up; see
 [config/pi/README.md](config/pi/README.md#setup).
