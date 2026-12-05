@@ -102,13 +102,6 @@ blocks shell commands. Check that it loaded with `/hooks` in a session.
 
 ### pi (`pi`)
 
-pi has no command hooks, so `pi-require-gpg-unlocked.ts` is an extension
-that runs the script. Symlink it into pi's global extensions directory:
-
-```sh
-ln -s ~/Documents/code/dotconfig/config/agents/hooks/pi-require-gpg-unlocked.ts \
-  ~/.pi/agent/extensions/require-gpg-unlocked.ts
-```
-
-Use a symlink rather than a copy: the extension finds the script next to the
-file's real path. Start a new session or run `/reload` to load it.
+pi has no command hooks, so the pi package in `../pi` includes an extension,
+`require-gpg-unlocked.ts`, that runs this script. See
+[`../pi/README.md`](../pi/README.md) to set it up.

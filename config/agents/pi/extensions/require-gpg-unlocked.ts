@@ -2,8 +2,9 @@
 //
 // pi has no command hooks, so this adapter hands the script the same JSON a
 // Claude Code PreToolUse hook would get and blocks the call when the script
-// exits 2. Symlink this file into ~/.pi/agent/extensions/; the script is
-// found next to this file's real path. See README.md beside it.
+// exits 2. It loads as part of the pi package in config/agents/pi (see
+// README.md there). The script stays in config/agents/hooks, where the other
+// harnesses use it, and is found relative to this file's real path.
 
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
@@ -13,7 +14,7 @@ import { type ExtensionAPI, isToolCallEventType } from "@earendil-works/pi-codin
 
 const script = path.join(
   path.dirname(realpathSync(fileURLToPath(import.meta.url))),
-  "require-gpg-unlocked.sh",
+  "../../hooks/require-gpg-unlocked.sh",
 );
 
 export default function (pi: ExtensionAPI) {

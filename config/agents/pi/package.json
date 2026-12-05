@@ -1,0 +1,19 @@
+{
+  "name": "dotconfig-pi",
+  "private": true,
+  "description": "Personal pi extensions, loaded as a local pi package.",
+  "type": "module",
+  "scripts": {
+    "check": "tsc"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}
