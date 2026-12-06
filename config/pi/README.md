@@ -32,12 +32,16 @@ The examples below assume this repository is checked out at
 ## Skills
 
 pi loads each folder in `skills/` that holds a `SKILL.md`. These skills use
-pi's subagents, so they live here instead of with the skills shared with
-Claude Code in [`../agents/skills`](../agents/skills).
+pi's subagents or are about pi itself, so they live here instead of with the
+skills shared with Claude Code in [`../agents/skills`](../agents/skills).
 
 - `supervise-ticket` follows `implement-ticket`, but hands each step of the
   work plan to a `worker-bee` subagent (`agents/worker-bee.md`) and commits
   the diffs that come back.
+- `review-pi-extension` reviews one pi extension (an npm package, a `git:`
+  package at a commit, or a local extension file) for security and
+  correctness, and records the result in the extension review report in
+  this project's notes folder.
 
 ## Profiles
 
