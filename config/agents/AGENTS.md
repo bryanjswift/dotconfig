@@ -25,7 +25,10 @@ reasons, because they're read alone in the log.
   you don't have one), and wait for my answer before asking the next. This
   override is specifically about the grilling skill that asks for a numbered
   round of questions. Start with the question whose answer shapes the most later
-  ones, and after each answer briefly restate what's now decided.
+  ones, and after each answer briefly restate what's now decided. End each
+  question with how many open questions you can see now and how many you saw
+  at the previous question, such as "Open questions in view: 4 (was 6)". It
+  counts what you can see, not an estimate of what's left.
 - **Restate decisions exactly.** When summarizing what I decided, keep its
   exact scope: don't turn "not every X" into "no X", or fill in details I
   haven't set. List anything a summary needs that I haven't decided as open.

@@ -29,7 +29,10 @@ four, and that you can ask now without guessing at answers you haven't heard
 yet. Ask the question on the frontier whose answer would change the most,
 one question per message, then wait for the answer. Each answer can settle
 questions, raise new ones or bring questions onto the frontier; work out the
-frontier again before asking the next one.
+frontier again before asking the next one. End each question with how many
+open questions you can see now and how many you saw at the previous
+question, such as "Open questions in view: 4 (was 6)". It counts what you
+can see, not an estimate of what's left.
 
 Questions about how to do it, such as which tool, what format or what to
 build first, refine the idea rather than explore it. They aren't on the
