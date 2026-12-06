@@ -1,6 +1,6 @@
 ---
 name: pi-subagents-patch
-description: Keep the local patch to @nicknisi/pi-subagents in config/pi working, so pi subagents keep running the GPG check and pi-automode. Use when updating @nicknisi/pi-subagents, pi or pi-automode; when `npm ci` or `npm install` in config/pi fails in patch-package; when subagents.ts fails to load or the `dispatch` tool is missing; or when changing which extensions subagents load.
+description: Keep the local patch to @nicknisi/pi-subagents in config/pi working, so pi subagents keep running the GPG check and pi-automode. Use when updating @nicknisi/pi-subagents, pi or pi-automode; when patch-package fails on the @nicknisi/pi-subagents patch during `npm ci` or `npm install` in config/pi; when subagents.ts fails to load or the `dispatch` tool is missing; or when changing which extensions subagents load.
 ---
 
 # Keeping the pi-subagents patch working
@@ -14,8 +14,9 @@ Paths below are relative to the repository root.
 
 ## Read first
 
-- `config/pi/patches/README.md`: why the patch exists, the five
-  things it must do, and the steps for updating the package or recreating the
+- The `@nicknisi+pi-subagents+<version>.patch` section of
+  `config/pi/patches/README.md`: why the patch exists, the five things it
+  must do, and the steps for updating the package or recreating the
   patch with `npx patch-package @nicknisi/pi-subagents`. Treat its list of
   requirements as the specification.
 - The header comment of `config/pi/extensions/subagents.ts`: which
