@@ -112,6 +112,14 @@ and keeps Claude-specific instructions itself.
     ln -s ~/.agents/AGENTS.md ~/.gemini/AGENTS.md
     ln -s ~/.agents/AGENTS.md ~/.pi/agent/AGENTS.md
 
+`config/agents/AGENTS.md` sends agents to `~/.agents/project-notes.md` to
+find a project's notes folder. That file names a private location, so it
+isn't in this repository: create it by hand. It should say where a
+project's notes folder is, how to find it from the project's `origin`
+remote (or from the checkout's name when there's no remote), and what to
+do when that location doesn't exist. `~/.claude/CLAUDE.md` imports it with
+`@~/.agents/project-notes.md`.
+
 [config/agents/skills](config/agents/skills) holds skills shared by the
 harnesses. Link each one into `~/.agents/skills`, which pi reads, and into
 `~/.claude/skills` for Claude Code:

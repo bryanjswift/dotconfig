@@ -18,6 +18,11 @@ reader needs in order to act. Take extra care with decisions marked as open
 to revisiting. Commit messages are the exception: they explain their own
 reasons, because they're read alone in the log.
 
+## Project notes
+
+Before reading or writing a project's notes, read
+`~/.agents/project-notes.md`. It says where each project's notes folder is.
+
 ## Working with me
 
 - **Grilling: one question at a time.** In every grilling session, ask one
