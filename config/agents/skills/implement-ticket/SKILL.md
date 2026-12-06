@@ -68,7 +68,8 @@ commit guidance. To change a commit you've already made, add a `fixup!` or
 rebase, no `git commit --amend`, no reset. Keep commits local; push only
 when the user tells you to.
 
-Carry on through the whole plan. Stop only when you need guidance or
+Carry on through the whole plan. As you go, note friction for the report:
+each workaround, retry or blocked step. Stop only when you need guidance or
 something else from the user, including when a stop condition in the packet
 triggers.
 
@@ -77,7 +78,9 @@ triggers.
 When the plan is done, report in this order, so the last part sits just
 above the prompt:
 
-1. The calls you made yourself along the way.
-2. **Testing seams:** where the tests check the work.
-3. **Seams hiding guesses:** each guess, the seam that hides it and the
+1. **Friction:** each workaround, retry or blocked step, with what it cost
+   and what would have avoided it.
+2. The calls you made yourself along the way.
+3. **Testing seams:** where the tests check the work.
+4. **Seams hiding guesses:** each guess, the seam that hides it and the
    contract it keeps, called out for the user to revisit.
