@@ -11,6 +11,13 @@ The examples below assume this repository is checked out at
 - `automode-router.ts` routes `@czottmann/pi-automode` classifier requests to
   a fast model from the session's own provider. Its header comment explains
   the settings it depends on.
+- `claude-subscription.ts` loads
+  [`pi-claude-subscription`](https://github.com/jkeskikangas/pi-claude-subscription),
+  the `claude-sdk` provider for Claude models on the Claude subscription,
+  from `node_modules` with a local patch that lists Claude models newer than
+  the package's bundled snapshot when pi starts. The patch is described in
+  [`patches/README.md`](patches/README.md); it needs `npm ci` (see Setup),
+  and the package must not also be listed in pi's `packages`.
 - `lmstudio.ts` adds the `lmstudio` provider for LM Studio on
   `ncase.home.arpa:1234`, listing the models currently loaded there. Its
   header comment explains the host name and the request settings it relies
@@ -78,11 +85,12 @@ npm ci
 pi install ~/Documents/code/dotconfig/config/pi
 ```
 
-pi doesn't install dependencies for a local package, and `subagents.ts`
-imports `@nicknisi/pi-subagents` from `node_modules`. `npm ci` also applies
-the patch in `patches/`. Without it, `subagents.ts` fails to load and
-`dispatch` isn't available; the other extensions still load. Run `npm ci`
-again after pulling changes to `package-lock.json` or `patches/`.
+pi doesn't install dependencies for a local package, and `subagents.ts` and
+`claude-subscription.ts` import their packages from `node_modules`. `npm ci`
+also applies the patches in `patches/`. Without it, those two fail to load:
+`dispatch` and the `claude-sdk` provider aren't available, and the other
+extensions still load. Run `npm ci` again after pulling changes to
+`package-lock.json` or `patches/`.
 
 This adds the package to `packages` in `~/.pi/agent/settings.json`. pi loads
 it in place, so edits here take effect after `/reload` or in a new session.

@@ -8,7 +8,7 @@ continuing:
 - `--error-on-fail` when a patch no longer applies.
 - `--error-on-warn` when a patch applies but was saved for a different
   version of the package. This forces a review after every update: a new
-  version can add a way to start children that the patch doesn't cover.
+  version can change what a patch relies on, as each section below says.
 
 ## `@nicknisi+pi-subagents+<version>.patch`
 
@@ -76,3 +76,54 @@ pi runs it as TypeScript, so `dist/` doesn't need patching.
 
 Delete the patch and pass the list through the package's own option instead
 if `@nicknisi/pi-subagents` gains an equivalent.
+
+## `pi-claude-subscription+<version>.patch`
+
+### Why it exists
+
+`pi-claude-subscription` registers its models at load from a snapshot of
+pi's Anthropic catalog that each release bundles (`src/catalog.ts`), and
+adds newer models from pi's registry only on `session_start`. pi turns
+`enabledModels` into the scoped model list at startup, before
+`session_start`, and doesn't rebuild it. So a Claude model newer than the
+snapshot is missing from the scoped list and from model cycling, and pi
+warns `No models match pattern "claude-sdk/<model>"`, until the package
+ships a new snapshot. `../extensions/claude-subscription.ts` loads the
+patched copy.
+
+### What the patch must do
+
+The change is in the package's `src/index.ts`, which the wrapper imports.
+The package ships only TypeScript source, so there's no `dist/` to patch.
+
+1. Register the provider at load with `claudeModels(getBuiltinModels("anthropic"))`,
+   importing `getBuiltinModels` from `@earendil-works/pi-ai/providers/all`.
+   pi's extension loader resolves that import to pi's own copy, so the list
+   matches the running pi and stays current with each pi upgrade.
+2. Leave the `session_start` refresh in place. It still adds Anthropic
+   models from pi's registry that the built-in catalog lacks.
+
+### Updating the package
+
+1. Change the exact version of `pi-claude-subscription` in `package.json`
+   and run `npm install`. Check the lockfile diff too: the package depends
+   on `@anthropic-ai/claude-agent-sdk` with a caret range, so an update can
+   bring a new SDK and its bundled `claude` binary.
+2. If the patch fails to apply, the install fails. Edit
+   `node_modules/pi-claude-subscription/src/index.ts` until it does both
+   things in the list above, then run `npx patch-package pi-claude-subscription`
+   and delete the old patch file.
+3. If the patch applies, the install still fails because of
+   `--error-on-warn`, with the patch applied to `node_modules`. Check that
+   the patched call is still the provider's first registration and that
+   `claudeModels` still accepts pi's models. Then run
+   `npx patch-package pi-claude-subscription`, delete the old patch file,
+   and run `npm install` again to confirm it passes.
+4. Run `npm run check`.
+5. Start pi and check that it prints no `No models match pattern` warning
+   for a `claude-sdk/` entry in `enabledModels`, and that `/model` lists the
+   newest Claude model in its scoped tab.
+
+Delete the patch and `../extensions/claude-subscription.ts`, and list the
+package in pi's `packages` again, if a release registers its models from
+pi's catalog at load.

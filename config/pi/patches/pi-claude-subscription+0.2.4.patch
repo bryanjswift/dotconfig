@@ -1,0 +1,21 @@
+diff --git a/node_modules/pi-claude-subscription/src/index.ts b/node_modules/pi-claude-subscription/src/index.ts
+index 1c17548..27dcea2 100644
+--- a/node_modules/pi-claude-subscription/src/index.ts
++++ b/node_modules/pi-claude-subscription/src/index.ts
+@@ -1,4 +1,5 @@
+ import { appendFileSync } from "node:fs";
++import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+ import { type ExtensionAPI, getAgentDir, getDocsPath, getExamplesPath, getReadmePath } from "@earendil-works/pi-coding-agent";
+ import { resolveConfig } from "./config.ts";
+ import { anthropicChatModels, claudeModels } from "./models.ts";
+@@ -32,7 +33,9 @@ export default function (pi: ExtensionAPI) {
+ 			models,
+ 			streamSimple: provider.streamSimple,
+ 		});
+-	register();
++	// dotconfig patch: register from pi's own Anthropic catalog at load instead of the bundled
++	// snapshot, so models newer than the snapshot are in the list pi builds its scoped models from.
++	register(claudeModels(getBuiltinModels("anthropic")));
+ 
+ 	// Pick up Claude models newer than the bundled snapshot from pi's own catalog.
+ 	let refreshed = false;
