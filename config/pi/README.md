@@ -39,6 +39,16 @@ Claude Code in [`../agents/skills`](../agents/skills).
   work plan to a `worker-bee` subagent (`agents/worker-bee.md`) and commits
   the diffs that come back.
 
+## Profiles
+
+`agents/` holds the subagent profiles for `@nicknisi/pi-subagents` (see
+Setup for linking it).
+
+- `researcher` answers a question from primary sources with pi-exa's
+  `web_search_exa` and `web_fetch_exa`, and returns cited findings.
+- `commit-reviewer` checks a draft commit message against its diff.
+- `worker-bee` is dispatched only by `supervise-ticket`.
+
 ## Keybindings
 
 `keybindings.json` is pi's user keybindings file. It isn't part of the
