@@ -41,7 +41,10 @@ skills shared with Claude Code in [`../agents/skills`](../agents/skills).
 - `review-pi-extension` reviews one pi extension (an npm package, a `git:`
   package at a commit, or a local extension file) for security and
   correctness, and records the result in the extension review report in
-  this project's notes folder.
+  this project's notes folder. The `extension-reviewer` profile in the
+  repository's `.pi/agents/` runs it as a subagent, so sessions started at
+  the repository root can dispatch reviews in parallel and finish them
+  from the result file each one writes.
 
 ## Profiles
 

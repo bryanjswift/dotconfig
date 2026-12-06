@@ -12,13 +12,17 @@ own terms. The user weighs it against the capability the extension adds, so
 describe the risk and leave the decision to install, remove or mitigate to
 them.
 
+When your system prompt says you're the extension-reviewer subagent, read
+[`subagent.md`](subagent.md) now. It changes steps 1, 5 and 6.
+
 ## Rules
 
 These hold for the whole run.
 
 - **Read-only.** Change nothing under `~/.pi/agent`, in any repository or
   in any installed package. The only writes are the report and new, empty
-  temporary directories for downloads.
+  temporary directories for downloads (and, as a subagent, the result file
+  `subagent.md` describes).
 - **Secrets stay closed.** Never read the contents of
   `~/.pi/agent/auth.json` or of session transcripts in
   `~/.pi/agent/sessions/`. Check their modes and metadata with `ls -la`
