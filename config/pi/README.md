@@ -28,6 +28,16 @@ The examples below assume this repository is checked out at
   [`patches/README.md`](patches/README.md), and needs `npm ci` (see Setup).
   Its header comment explains which extensions subagents load and why.
 
+## Skills
+
+pi loads each folder in `skills/` that holds a `SKILL.md`. These skills use
+pi's subagents, so they live here instead of with the skills shared with
+Claude Code in [`../agents/skills`](../agents/skills).
+
+- `supervise-ticket` follows `implement-ticket`, but hands each step of the
+  work plan to a `worker-bee` subagent (`agents/worker-bee.md`) and commits
+  the diffs that come back.
+
 ## Keybindings
 
 `keybindings.json` is pi's user keybindings file. It isn't part of the
