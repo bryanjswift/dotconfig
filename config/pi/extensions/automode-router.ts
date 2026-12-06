@@ -1,10 +1,28 @@
 /**
  * Virtual-model router for `@czottmann/pi-automode` classifier requests.
  *
- * Registers `automode/same-provider-fast`, which dynamically routes each
- * classifier request to a fast, lower-cost physical model within the exact
- * same provider as the active `pi` session (`ctx.model`), using `"low"`
- * thinking level. Zero prompts or code ever cross to another provider.
+ * Registers `automode/same-provider-fast`, which routes each classifier
+ * request to a fast, lower-cost model picked from the active session's
+ * provider: `ctx.model`, or the previous request's model when `ctx.model` is
+ * virtual. FAST_MODEL_CANDIDATES lists the candidates for each provider, and
+ * the first one with configured auth wins. When none has auth, the request
+ * uses the session model itself and the footer shows "⚠ classifier".
+ *
+ * Classifier requests carry tool inputs and recent conversation, and they
+ * leave the session's provider in three cases:
+ *
+ * - `claude-sdk` sessions go to `anthropic/*` Haiku when the `anthropic`
+ *   provider has auth. That's a separate, usage-billed API account rather
+ *   than the Claude subscription, chosen so a classification doesn't start
+ *   a Claude Code process.
+ * - `openrouter` sessions can end on `openrouter/auto-code` or
+ *   `openrouter/auto`, which pick the upstream vendor themselves.
+ * - With no physical session model (`ctx.model` virtual or unset, and no
+ *   previous request), EDGE_CASE_DEFAULTS picks `openai-codex`, then
+ *   `anthropic`, then `google`, whichever is available first.
+ *
+ * The thinking level is the one the request asks for, `"low"` when it asks
+ * for none; `"off"` stays off.
  *
  * IMPORTANT: `"classifierReasoningLevel"` in `pi-automode/config.json` must
  * remain explicitly set (e.g. `"low"`, not omitted/undefined). When it is
