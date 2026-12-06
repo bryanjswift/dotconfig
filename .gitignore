@@ -1,3 +1,7 @@
+# Agent skills are installed on demand from skills-lock.json (`npx skills install`).
+.agents/skills/*
+!.agents/skills/pi-subagents-patch
+
 /vim/doc/tags*
 /vim/view
 /vim/.netrwhist

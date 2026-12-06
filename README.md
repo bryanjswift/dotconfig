@@ -127,6 +127,24 @@ harnesses. Link each one into `~/.agents/skills`, which pi reads, and into
 keybindings. pi doesn't load it until it's set up; see
 [config/pi/README.md](config/pi/README.md#setup).
 
+### Skills for working in this repository
+
+Skills that agents use when working in this repository live in
+`.agents/skills/`, separate from the shared skills in
+`config/agents/skills`. `pi-subagents-patch` belongs to this repository
+and is committed. The rest come from other repositories through the
+[`skills`](https://skills.sh) CLI: `skills-lock.json` lists them and pins
+each one to a source commit and content hash, and the installed copies
+are gitignored.
+
+    # restore every skill in skills-lock.json
+    npx skills install
+
+To add or remove one, run `npx skills add <source> --skill <name>` or
+`npx skills remove <name>` from the repository root and commit the
+updated `skills-lock.json`. pi loads a project's skills only once the
+project is trusted (`/trust`).
+
 # mutt and friends
 
 Make it possible to read mail locally and offline from the terminal (or
