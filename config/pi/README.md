@@ -114,6 +114,19 @@ Link `agents/` into pi's agent directory as the user profiles folder for
 ln -s ~/Documents/code/dotconfig/config/pi/agents ~/.pi/agent/agents
 ```
 
+Link the extensions' config files into pi's agent directory, then start a
+new session. `claude-sdk.json` configures the `claude-sdk` provider from
+`pi-claude-subscription`, and `pi-exa.json` configures `pi-exa`. pi-exa
+rewrites its file when its settings change, and the change lands here
+through the link.
+
+```sh
+ln -s ~/Documents/code/dotconfig/config/pi/claude-sdk.json \
+  ~/.pi/agent/claude-sdk.json
+ln -s ~/Documents/code/dotconfig/config/pi/pi-exa.json \
+  ~/.pi/agent/pi-exa.json
+```
+
 ## Type-checking
 
 pi runs the TypeScript directly, so this is only for development. After
