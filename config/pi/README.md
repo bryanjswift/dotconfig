@@ -23,7 +23,8 @@ The examples below assume this repository is checked out at
 - `subagents.ts` loads
   [`@nicknisi/pi-subagents`](https://github.com/nicknisi/pi-extensions/tree/main/packages/subagents),
   which adds the `dispatch` and `fleet` tools for running subagents, so that
-  every subagent also runs `require-gpg-unlocked.ts` and pi-automode. It
+  every subagent also runs `require-gpg-unlocked.ts` and pi-automode, and
+  pi-exa when the parent session has it. It
   depends on a local patch to the package, described in
   [`patches/README.md`](patches/README.md), and needs `npm ci` (see Setup).
   Its header comment explains which extensions subagents load and why.
