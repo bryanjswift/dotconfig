@@ -1,0 +1,5 @@
+interface:
+  display_name: "Handoff Packet"
+  short_description: "Write a handoff packet for the next session"
+policy:
+  allow_implicit_invocation: false
