@@ -11,10 +11,6 @@
  * Classifier requests carry tool inputs and recent conversation, and they
  * leave the session's provider in three cases:
  *
- * - `claude-sdk` sessions go to `anthropic/*` Haiku when the `anthropic`
- *   provider has auth. That's a separate, usage-billed API account rather
- *   than the Claude subscription, chosen so a classification doesn't start
- *   a Claude Code process.
  * - `openrouter` sessions can end on `openrouter/auto-code` or
  *   `openrouter/auto`, which pick the upstream vendor themselves.
  * - With no physical session model (`ctx.model` virtual or unset, and no
@@ -49,10 +45,6 @@ type CandidateSpec = readonly [provider: string, id: string];
 
 /**
  * Ordered fast classifier model candidates per active session provider.
- * `claude-sdk` (Claude subscription via Agent SDK) stays within Anthropic by
- * preferring direct `anthropic/*` API Haiku when an Anthropic API key is
- * configured (avoiding CLI subprocess spawn overhead), falling back to
- * `claude-sdk/*` if no direct API key is present.
  */
 const FAST_MODEL_CANDIDATES: Record<string, readonly CandidateSpec[]> = {
 	"openai-codex": [
@@ -66,10 +58,10 @@ const FAST_MODEL_CANDIDATES: Record<string, readonly CandidateSpec[]> = {
 		["anthropic", "claude-sonnet-5-5"],
 	],
 	"claude-sdk": [
-		["anthropic", "claude-haiku-5-5"],
-		["anthropic", "claude-haiku-4-5"],
 		["claude-sdk", "claude-haiku-5-5"],
 		["claude-sdk", "claude-haiku-4-5"],
+		["anthropic", "claude-haiku-5-5"],
+		["anthropic", "claude-haiku-4-5"],
 		["claude-sdk", "claude-sonnet-5-5"],
 	],
 	google: [
