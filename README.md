@@ -135,6 +135,17 @@ harnesses. Link each one into `~/.agents/skills`, which pi reads, and into
 keybindings. pi doesn't load it until it's set up; see
 [config/pi/README.md](config/pi/README.md#setup).
 
+### Agent observability
+
+[`agento11y`](https://github.com/grafana/agento11y) sends coding agent
+sessions to Grafana Cloud. In local mode (`AGENTO11Y_LOCAL=true`) they go
+through a local receiver. The pi extension doesn't start the receiver
+itself, so a LaunchAgent starts it at login:
+
+    ln -s ~/Documents/code/dotconfig/config/launchd/com.grafana.agento11y.local.plist \
+      ~/Library/LaunchAgents/com.grafana.agento11y.local.plist
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.grafana.agento11y.local.plist
+
 ### Skills for working in this repository
 
 Skills that agents use when working in this repository live in

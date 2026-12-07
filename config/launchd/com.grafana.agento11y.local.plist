@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Starts the agento11y local receiver at login, for local mode
+  (AGENTO11Y_LOCAL=true). Hook-based harnesses start it themselves when
+  it's down, but the pi extension doesn't: in local mode, a plain `pi` with
+  no receiver running captures nothing.
+
+  `agento11y local start` launches the receiver as a detached process and
+  exits. AbandonProcessGroup keeps launchd from killing the receiver when
+  that happens. KeepAlive would rerun a job that's meant to exit, so the
+  job runs once per login: a receiver that stops later starts again with
+  the next hook-based agent session or `agento11y local start`.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.grafana.agento11y.local</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/agento11y</string>
+    <string>local</string>
+    <string>start</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>AbandonProcessGroup</key>
+  <true/>
+</dict>
+</plist>
