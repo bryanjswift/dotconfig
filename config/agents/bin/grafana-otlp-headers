@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+#
+# Prints the HTTP headers for Grafana Cloud's OTLP gateway as a JSON object,
+# reading the access-policy token from 1Password with `op`, so the token
+# isn't stored in any harness's settings file. Claude Code's
+# `otelHeadersHelper` setting runs it; see README.md beside this script.
+#
+# Usage: grafana-otlp-headers <instance-id> <op-secret-reference>
+#
+#   <instance-id>          the stack's OTLP instance ID, a number shown on the
+#                          OpenTelemetry card in the Grafana Cloud portal. It
+#                          isn't secret.
+#   <op-secret-reference>  where the `glc_` token is in 1Password, such as
+#                          op://Private/Grafana Cloud OTLP/credential
+#
+# The gateway takes Basic auth over "<instance-id>:<token>". The token only
+# leaves this script inside that encoded header on stdout, and never reaches
+# stderr. Any failure exits non-zero with nothing on stdout, which the caller
+# reports as a failed helper.
+#
+# Written for bash 3.2 (macOS /bin/bash) as well as newer versions.
+
+set -euo pipefail
+
+me=${0##*/}
+
+fail() {
+  printf '%s: %s\n' "$me" "$1" >&2
+  exit "${2:-1}"
+}
+
+[ $# -eq 2 ] || fail "usage: $me <instance-id> <op-secret-reference>" 2
+instance_id=$1
+reference=$2
+
+case "$instance_id" in
+  '' | *[!0-9]*) fail "the instance ID must be a number" 2 ;;
+esac
+case "$reference" in
+  op://*) ;;
+  *) fail "the token must be an op:// secret reference" 2 ;;
+esac
+
+command -v op >/dev/null 2>&1 || fail "op (the 1Password CLI) isn't on PATH"
+
+# op's own error, if any, goes to stderr. It names the reference, never the
+# secret.
+token=$(op read --no-newline "$reference") || fail "op couldn't read $reference"
+[ -n "$token" ] || fail "$reference is empty"
+
+auth=$(printf '%s:%s' "$instance_id" "$token" | base64 | tr -d '\n')
+# Base64 output needs no JSON escaping.
+printf '{"Authorization":"Basic %s"}\n' "$auth"
