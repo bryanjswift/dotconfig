@@ -16,18 +16,21 @@ The examples below assume this repository is checked out at
 
 ### 1Password item
 
-Store the `glc_` token in 1Password, for example in an item named
-`Grafana Cloud OTLP`. Copy the field's secret reference with **Copy Secret
-Reference** in the field's menu; it looks like
-`op://Private/Grafana Cloud OTLP/credential`. The token needs the
+Store the `glc_` token in 1Password, in an item named
+`Grafana agento11y Token`, the name the rotation steps in the root README
+use. Copy the field's secret reference with **Copy Secret Reference** in
+the field's menu; it looks like
+`op://Private/Grafana agento11y Token/credential`. Claude Code needs the
 `metrics:write` and `logs:write` scopes, plus `traces:write` if traces are
-turned on.
+turned on. This setup shares the token with `agento11y`, which needs
+`sigil:write` as well; see [Rotating the
+token](../../../README.md#rotating-the-token).
 
 Check the reference without printing the token:
 
     ~/Documents/code/dotconfig/config/agents/bin/grafana-otlp-headers \
-      <instance-id> 'op://Private/Grafana Cloud OTLP/credential' >/dev/null &&
-      echo ok
+      <instance-id> 'op://Private/Grafana agento11y Token/credential' \
+      >/dev/null && echo ok
 
 ### Claude Code (`claude`)
 
@@ -37,7 +40,7 @@ remove `OTEL_EXPORTER_OTLP_HEADERS` from `env`:
 
 ```json
 {
-  "otelHeadersHelper": "/Users/<you>/Documents/code/dotconfig/config/agents/bin/grafana-otlp-headers <instance-id> 'op://Private/Grafana Cloud OTLP/credential'",
+  "otelHeadersHelper": "/Users/<you>/Documents/code/dotconfig/config/agents/bin/grafana-otlp-headers <instance-id> 'op://Private/Grafana agento11y Token/credential'",
   "env": {
     "CLAUDE_CODE_OTEL_HEADERS_HELPER_DEBOUNCE_MS": "43200000"
   }

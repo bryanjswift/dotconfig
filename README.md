@@ -146,6 +146,40 @@ itself, so a LaunchAgent starts it at login:
       ~/Library/LaunchAgents/com.grafana.agento11y.local.plist
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.grafana.agento11y.local.plist
 
+#### Rotating the token
+
+`agento11y` and Claude Code's own OpenTelemetry export share one Grafana
+Cloud access-policy token, kept in two places: the "Grafana agento11y
+Token" item in 1Password, which Claude Code reads through the
+[`grafana-otlp-headers` helper](config/agents/bin/README.md), and
+`~/.config/agento11y/config.env`, which `agento11y` reads. To replace it:
+
+1. Create a token with the `sigil:write`, `metrics:write`, `logs:write`
+   and `traces:write` scopes under Cloud access policies in Grafana Cloud.
+2. Put it in the `credential` field of the 1Password item.
+3. Save it to `config.env`. Taking it from 1Password on stdin keeps login
+   from creating another token, and the other values come from the saved
+   connection:
+
+       cfg=~/.config/agento11y/config.env
+       op read 'op://Private/Grafana agento11y Token/credential' |
+         agento11y login --token-stdin \
+           --endpoint "$(sed -n 's/^AGENTO11Y_ENDPOINT=//p' "$cfg")" \
+           --tenant "$(sed -n 's/^AGENTO11Y_AUTH_TENANT_ID=//p' "$cfg")" \
+           --otlp-endpoint "$(sed -n 's/^AGENTO11Y_OTEL_EXPORTER_OTLP_ENDPOINT=//p' "$cfg")"
+
+4. Run `agento11y login` again, choose **Keep this connection** and set
+   **Local web UI** back to **Yes**. Login with flags always turns local
+   mode off.
+5. Run `agento11y doctor` in a new terminal. A session started with
+   `agento11y <agent>` carries the old token in its environment, which
+   overrides `config.env`. Conversations, metrics and traces should all
+   show 2xx, and `local mode` should be `true`.
+6. Restart sessions started with `agento11y <agent>` and any running
+   Claude Code sessions, then revoke the old token in Grafana Cloud. A
+   running Claude Code session reads 1Password again only every 12 hours,
+   so until it restarts it keeps exporting with the old token.
+
 ### Skills for working in this repository
 
 Skills that agents use when working in this repository live in
