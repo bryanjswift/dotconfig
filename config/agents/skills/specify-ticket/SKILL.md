@@ -30,10 +30,20 @@ user why.
 Load the `grilling` and `domain-modeling` skills. If either can't be loaded,
 stop and tell the user which one.
 
-Follow them as written to grill the user about the ticket's implementation.
+Follow them as written to grill the user about the ticket's implementation,
+with one exception: while grilling, record only what was true before this
+session and can be checked without it, in the tracker or anywhere else.
+What the user clarifies or decides here, glossary terms and ADRs included,
+waits until they confirm you share an understanding.
 
-## 4. Suggest the handoff
+## 4. Record what was decided
 
-When the user confirms you share an understanding, suggest they run the
-`handoff-packet` skill with no argument. Writing the packet is theirs to
-start.
+When the user confirms you share an understanding, list what you'd record
+and where (the ticket, other tickets, `GLOSSARY.md`, ADRs), and wait for
+their go-ahead. If their confirmation already says what to record, that is
+the go-ahead.
+
+## 5. Suggest the handoff
+
+Once the agreed updates are made, suggest they run the `handoff-packet`
+skill with no argument. Writing the packet is theirs to start.
