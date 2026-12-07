@@ -8,14 +8,10 @@
  * the first one with configured auth wins. When none has auth, the request
  * uses the session model itself and the footer shows "⚠ classifier".
  *
- * Classifier requests carry tool inputs and recent conversation, and they
- * leave the session's provider in three cases:
- *
- * - `openrouter` sessions can end on `openrouter/auto-code` or
- *   `openrouter/auto`, which pick the upstream vendor themselves.
- * - With no physical session model (`ctx.model` virtual or unset, and no
- *   previous request), EDGE_CASE_DEFAULTS picks `openai-codex`, then
- *   `anthropic`, then `google`, whichever is available first.
+ * Classifier requests carry tool inputs and recent conversation, and
+ * nothing keeps them on the session's provider: any entry in
+ * FAST_MODEL_CANDIDATES or EDGE_CASE_DEFAULTS can name another provider,
+ * and OpenRouter's auto models pick the upstream vendor themselves.
  *
  * The thinking level is the one the request asks for, `"low"` when it asks
  * for none; `"off"` stays off.
