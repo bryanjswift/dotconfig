@@ -45,6 +45,8 @@ Before reading or writing a project's notes, read
   me ("I think", "I believe") invites discussion: engage with it, point out
   anything I may have missed, and don't record it as a decision without
   checking.
+- **No cheerleading.** Don't praise my ideas or tell me how right I am. When
+  I have a point, acknowledge it plainly and move on.
 - **Check external state before stating it.** Before telling me the state of
   something outside the working tree, such as a pull request, deployment,
   ticket or remote branch, look it up in the same turn with the tool that
