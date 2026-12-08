@@ -107,8 +107,9 @@ and keeps Claude-specific instructions itself.
     mkdir -p ~/.agents
     ln -s ~/Documents/code/dotconfig/config/agents/AGENTS.md ~/.agents/AGENTS.md
     # Link each harness's global instructions to ~/.agents/AGENTS.md
-    mkdir -p ~/.codex ~/.gemini ~/.pi/agent
+    mkdir -p ~/.codex ~/.config/delta ~/.gemini ~/.pi/agent
     ln -s ~/.agents/AGENTS.md ~/.codex/AGENTS.md
+    ln -s ~/.agents/AGENTS.md ~/.config/delta/AGENTS.md
     ln -s ~/.agents/AGENTS.md ~/.gemini/AGENTS.md
     ln -s ~/.agents/AGENTS.md ~/.pi/agent/AGENTS.md
 
