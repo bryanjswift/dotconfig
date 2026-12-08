@@ -59,6 +59,9 @@ skills shared with Claude Code in [`../agents/skills`](../agents/skills).
 `agents/` holds the subagent profiles for `@nicknisi/pi-subagents` (see
 Setup for linking it).
 
+- `builder` makes one change in its own worktree, after reading the
+  project's AGENTS.md and setting the worktree up, and returns it
+  uncommitted as a patch.
 - `researcher` answers a question from primary sources with pi-exa's
   `web_search_exa` and `web_fetch_exa`, and returns cited findings.
 - `commit-reviewer` checks a draft commit message against its diff.
