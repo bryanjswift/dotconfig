@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 #
 # Prints the HTTP headers for Grafana Cloud's OTLP gateway as a JSON object,
-# reading the access-policy token from 1Password with `op`, so the token
-# isn't stored in any harness's settings file. Claude Code's
+# so the token isn't stored in any harness's settings file. Claude Code's
 # `otelHeadersHelper` setting runs it; see README.md beside this script.
 #
 # Usage: grafana-otlp-headers <instance-id> <op-secret-reference>
@@ -11,7 +10,18 @@
 #                          OpenTelemetry card in the Grafana Cloud portal. It
 #                          isn't secret.
 #   <op-secret-reference>  where the `glc_` token is in 1Password, such as
-#                          op://Private/Grafana Cloud OTLP/credential
+#                          op://Private/Grafana agento11y Token/credential
+#
+# The token comes from agento11y's config.env when that file has one, and
+# from 1Password with `op` otherwise. agento11y keeps the token there in
+# plain text anyway, and reading it doesn't ask for Touch ID. `op` asks on
+# every run, because the helper runs without a terminal and 1Password ties
+# each approval to one. The file is read the way agento11y's pi extension
+# reads it: ${XDG_CONFIG_HOME:-~/.config}/agento11y/config.env, taking the
+# first of AGENTO11Y_OTEL_AUTH_TOKEN, SIGIL_OTEL_AUTH_TOKEN,
+# AGENTO11Y_AUTH_TOKEN and SIGIL_AUTH_TOKEN that has a value. Variables
+# already set in the environment are ignored, because a session started
+# with `agento11y <agent>` keeps the token it started with.
 #
 # The gateway takes Basic auth over "<instance-id>:<token>". The token only
 # leaves this script inside that encoded header on stdout, and never reaches
@@ -41,12 +51,72 @@ case "$reference" in
   *) fail "the token must be an op:// secret reference" 2 ;;
 esac
 
-command -v op >/dev/null 2>&1 || fail "op (the 1Password CLI) isn't on PATH"
+config_env() {
+  local root=${XDG_CONFIG_HOME:-}
+  case "$root" in
+    /*) ;;
+    *) root=$HOME/.config ;;
+  esac
+  printf '%s/agento11y/config.env' "$root"
+}
 
-# op's own error, if any, goes to stderr. It names the reference, never the
-# secret.
-token=$(op read --no-newline "$reference") || fail "op couldn't read $reference"
-[ -n "$token" ] || fail "$reference is empty"
+trim() {
+  local s=$1
+  s=${s#"${s%%[![:space:]]*}"}
+  s=${s%"${s##*[![:space:]]}"}
+  printf '%s' "$s"
+}
+
+# Prints the token from config.env, or nothing if the file is missing or
+# has no token. Values follow agento11y's dotenv rules: an optional
+# `export `, matching quotes around the value, or a ` #` comment after an
+# unquoted one. The last non-empty value of a key wins.
+token_from_config_env() {
+  local file line key value quote rest
+  local agento11y_otel='' sigil_otel='' agento11y_auth='' sigil_auth=''
+  file=$(config_env)
+  [ -r "$file" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=$(trim "$line")
+    case "$line" in
+      '' | '#'*) continue ;;
+      'export '*) line=$(trim "${line#export }") ;;
+    esac
+    case "$line" in
+      ?*=*) ;;
+      *) continue ;;
+    esac
+    key=$(trim "${line%%=*}")
+    value=$(trim "${line#*=}")
+    quote=${value:0:1}
+    rest=${value:1}
+    if [ ${#value} -ge 2 ] && { [ "$quote" = '"' ] || [ "$quote" = "'" ]; } &&
+      [ "${rest#*"$quote"}" != "$rest" ]; then
+      value=${rest%%"$quote"*}
+    elif [ "${value#* \#}" != "$value" ]; then
+      value=${value%%" #"*}
+      value=${value%"${value##*[![:blank:]]}"}
+    fi
+    [ -n "$value" ] || continue
+    case "$key" in
+      AGENTO11Y_OTEL_AUTH_TOKEN) agento11y_otel=$value ;;
+      SIGIL_OTEL_AUTH_TOKEN) sigil_otel=$value ;;
+      AGENTO11Y_AUTH_TOKEN) agento11y_auth=$value ;;
+      SIGIL_AUTH_TOKEN) sigil_auth=$value ;;
+    esac
+  done <"$file"
+  printf '%s' "${agento11y_otel:-${sigil_otel:-${agento11y_auth:-$sigil_auth}}}"
+}
+
+token=$(token_from_config_env)
+
+if [ -z "$token" ]; then
+  command -v op >/dev/null 2>&1 || fail "op (the 1Password CLI) isn't on PATH"
+  # op's own error, if any, goes to stderr. It names the reference, never
+  # the secret.
+  token=$(op read --no-newline "$reference") || fail "op couldn't read $reference"
+  [ -n "$token" ] || fail "$reference is empty"
+fi
 
 auth=$(printf '%s:%s' "$instance_id" "$token" | base64 | tr -d '\n')
 # Base64 output needs no JSON escaping.
