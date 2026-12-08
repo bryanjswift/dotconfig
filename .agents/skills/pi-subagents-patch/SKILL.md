@@ -1,6 +1,6 @@
 ---
 name: pi-subagents-patch
-description: Keep the local patch to @nicknisi/pi-subagents in config/pi working, so pi subagents keep running the GPG check and pi-automode. Use when updating @nicknisi/pi-subagents, pi or pi-automode; when patch-package fails on the @nicknisi/pi-subagents patch during `npm ci` or `npm install` in config/pi; when subagents.ts fails to load or the `dispatch` tool is missing; or when changing which extensions subagents load.
+description: Keep the local patch to @nicknisi/pi-subagents in config/pi working, so pi subagents keep running the GPG check and pi-automode. Use when updating @nicknisi/pi-subagents, pi or pi-automode; when patch-package fails on the @nicknisi/pi-subagents patch during `npm ci` or `npm install` in config/pi; when subagents.ts fails to load or the `dispatch` tool is missing; when changing which extensions subagents load; or when changing the `dispatch` text subagents.ts rewrites.
 ---
 
 # Keeping the pi-subagents patch working
@@ -20,16 +20,17 @@ Paths below are relative to the repository root.
   patch with `npx patch-package @nicknisi/pi-subagents`. Treat its list of
   requirements as the specification.
 - The header comment of `config/pi/extensions/subagents.ts`: which
-  extensions subagents load, how they're found, how it fails closed, and why
-  `automode-router.ts` is left out.
+  extensions subagents load, how they're found, how it fails closed, why
+  `automode-router.ts` is left out, and why it rewrites parts of the
+  `dispatch` tool's text (`DISPATCH_TEXT`).
 - `config/pi/README.md`: setup (`npm ci`) and the version pins.
 
 ## What each change needs
 
 - **Updating `@nicknisi/pi-subagents`:** follow "Updating the package" in
   `patches/README.md`. Expect the install to fail even when the patch applies,
-  because `--error-on-warn` forces the review described there. Then run the
-  check below.
+  because `--error-on-warn` forces the review described there. Then run both
+  checks below.
 - **Updating pi:** update the pinned pi packages as `config/pi/README.md`
   describes, run `npm run check`, then run the check below. The package builds
   subagents from pi's SDK (`createAgentSession`, `DefaultResourceLoader`), so a
@@ -41,7 +42,10 @@ Paths below are relative to the repository root.
 - **Adding an extension to the subagents' list:** read the `subagents.ts`
   header first. An extension that registers something shared with the parent,
   such as a provider or virtual model, breaks the parent once the subagent
-  ends. Subagents don't receive `session_start`. Run the check below.
+  ends. Subagents don't receive `session_start`. `DISPATCH_TEXT` names the
+  extensions children load, so update its description text too. Run both
+  checks below.
+- **Changing `DISPATCH_TEXT`:** run the dispatch text check below.
 
 ## Don't
 
@@ -54,6 +58,27 @@ Paths below are relative to the repository root.
   `dispatch` instead of running subagents without guardrails.
 - Don't edit `node_modules` without saving the patch again with
   `npx patch-package @nicknisi/pi-subagents`; the next install discards it.
+
+## Checking the dispatch text
+
+`subagents.ts` rewrites passages of the package's `dispatch` description,
+prompt rules and refusal message, because the package's wording sent models
+the wrong way (see its header comment). A passage the package no longer
+contains is silently left unrewritten. Run this yourself; it makes no model
+calls and starts no subagents:
+
+```sh
+node .agents/skills/pi-subagents-patch/scripts/check-dispatch-text.mjs
+```
+
+It exits 0 when every passage matched and was rewritten, and 1 otherwise.
+For each passage it reports as missing, find the package's new wording in
+`node_modules/@nicknisi/pi-subagents/index.ts` and update that `from`, and
+its `to` if the meaning changed. Then read the package's whole `dispatch`
+description, `promptGuidelines` and refusal message for new text that
+contradicts what children get here, such as which tools or extensions they
+have, and add a rewrite for it. You're done when the check passes and none
+of that text contradicts the setup.
 
 ## Checking the guardrails
 

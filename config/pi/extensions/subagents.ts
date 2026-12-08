@@ -42,8 +42,9 @@
 // worktree. `DISPATCH_TEXT` replaces those passages, in the description, the
 // prompt rules and the refusal, with what children get here; it only changes
 // text, not how `dispatch` behaves. A passage the package no longer contains
-// is left as it is, without an error, so check every `from` against the
-// package after updating it.
+// is left as it is, without an error, so after a package update the
+// pi-subagents-patch skill's check-dispatch-text.mjs checks every `from`
+// against the package.
 //
 // The runtime's files (run records, patch state, child sessions, workflow
 // runs and worktrees) go under ~/.local/state/pi-subagents instead of
@@ -110,7 +111,8 @@ type Rewrite = { from: string; to: string };
 
 // Each `from` is exact text from the package's `dispatch` tool, with the
 // description's source lines joined by single spaces.
-const DISPATCH_TEXT: { description: Rewrite[]; promptGuidelines: Rewrite[]; result: Rewrite[] } = {
+// Exported for the pi-subagents-patch skill's check-dispatch-text.mjs.
+export const DISPATCH_TEXT: { description: Rewrite[]; promptGuidelines: Rewrite[]; result: Rewrite[] } = {
   description: [
     {
       from:
