@@ -34,7 +34,8 @@ The examples below assume this repository is checked out at
   pi-exa when the parent session has it. It
   depends on a local patch to the package, described in
   [`patches/README.md`](patches/README.md), and needs `npm ci` (see Setup).
-  Its header comment explains which extensions subagents load and why.
+  Its header comment explains which extensions subagents load and why, and
+  why it rewrites parts of the `dispatch` tool's text to match.
 
 ## Skills
 

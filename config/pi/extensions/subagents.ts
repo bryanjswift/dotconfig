@@ -35,6 +35,16 @@
 // Children don't receive `session_start`, so an extension added to the list
 // must not depend on it to set itself up.
 //
+// The package's `dispatch` text describes its own defaults: children run
+// "hermetically (no user extensions…)", and a refused write task is told to
+// resubmit with `allowTreeMutation`. Models took that to mean children can't
+// reach the web, and retried builders in the shared tree instead of a
+// worktree. `DISPATCH_TEXT` replaces those passages, in the description, the
+// prompt rules and the refusal, with what children get here; it only changes
+// text, not how `dispatch` behaves. A passage the package no longer contains
+// is left as it is, without an error, so check every `from` against the
+// package after updating it.
+//
 // The runtime's files (run records, patch state, child sessions, workflow
 // runs and worktrees) go under ~/.local/state/pi-subagents instead of
 // ~/.pi/agent, through PI_SUBAGENTS_DIR, unless the environment already sets
@@ -96,6 +106,101 @@ function childExtensions(pi: ExtensionAPI): string[] {
   return [...guardrailExtensions(pi), ...(exa ? [exa] : [])];
 }
 
+type Rewrite = { from: string; to: string };
+
+// Each `from` is exact text from the package's `dispatch` tool, with the
+// description's source lines joined by single spaces.
+const DISPATCH_TEXT: { description: Rewrite[]; promptGuidelines: Rewrite[]; result: Rewrite[] } = {
+  description: [
+    {
+      from:
+        "Each child runs hermetically (no user extensions/skills/context files) with a read-only tool " +
+        "allowlist unless overridden, and returns its final answer.",
+      to:
+        "Each child runs without context files or user skills (a profile can attach skills) and loads " +
+        "only the extensions this setup gives every child: pi-automode, a GPG check before bash, and " +
+        "pi-exa when this session has it. Its tools are exactly its `tools` list, read-only by " +
+        "default, and it returns its final answer.",
+    },
+  ],
+  promptGuidelines: [
+    {
+      from: "Children default to read-only tools (read, grep, find, ls). Pass tools explicitly for builders.",
+      to:
+        "A dispatch task's tools list replaces the default read-only list (read, grep, find, ls), so list " +
+        "every tool the child needs. For web access, add web_search_exa and web_fetch_exa to tools " +
+        '(when this session has them) or use profile: "researcher".',
+    },
+    {
+      from:
+        "Tasks with edit/write/bash tools need allowTreeMutation: true and serialize after the parallel " +
+        "batch — or set worktree: true to isolate them and keep them parallel.",
+      to:
+        "A dispatch task that writes files or runs commands needs edit, write or bash in tools, and " +
+        "worktree: true: it runs in parallel in a new git worktree checked out from HEAD, without " +
+        "uncommitted changes, and its changes come back as a patch to apply with /patches. A child " +
+        "that only needs to inspect uncommitted work can get the diff in its task. Use " +
+        "allowTreeMutation: true instead only when the child must work in this working tree, such as " +
+        "running commands against uncommitted changes or changing it directly; it then runs alone " +
+        "after the parallel batch.",
+    },
+  ],
+  result: [
+    {
+      from:
+        "Resubmit with allowTreeMutation: true (the task will run sequentially, after the parallel batch).",
+      to:
+        "Resubmit with worktree: true to run it in parallel in a new git worktree checked out from " +
+        "HEAD, without uncommitted changes, and get its changes back as a patch (apply with " +
+        "/patches). If it only needs to inspect uncommitted work, include the diff in its task " +
+        "instead. Use allowTreeMutation: true only if it must work in this working tree, such as " +
+        "running commands against uncommitted changes or changing it directly; it then runs alone " +
+        "after the parallel batch.",
+    },
+    {
+      from: "refused: edit/write/bash require allowTreeMutation",
+      to: "refused: edit/write/bash require worktree: true or allowTreeMutation: true",
+    },
+  ],
+};
+
+function rewrite(text: string, rewrites: Rewrite[]): string {
+  return rewrites.reduce((out, { from, to }) => out.replaceAll(from, to), text);
+}
+
+// Rewrites every string in a tool result: the model reads `content`, and the
+// TUI renders each task's error from `details`.
+function rewriteDeep<T>(value: T): T {
+  if (typeof value === "string") return rewrite(value, DISPATCH_TEXT.result) as T;
+  if (Array.isArray(value)) return value.map(rewriteDeep) as T;
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewriteDeep(item)])) as T;
+  }
+  return value;
+}
+
+// The package registers `dispatch` at load and again on `session_start`, so
+// every registration passes through here.
+function withDispatchText(pi: ExtensionAPI): ExtensionAPI {
+  const registerTool: ExtensionAPI["registerTool"] = (tool) => {
+    if (tool.name !== "dispatch") return pi.registerTool(tool);
+    const execute = tool.execute;
+    return pi.registerTool({
+      ...tool,
+      description: rewrite(tool.description, DISPATCH_TEXT.description),
+      promptGuidelines: tool.promptGuidelines?.map((line) => rewrite(line, DISPATCH_TEXT.promptGuidelines)),
+      execute: async (...args) => rewriteDeep(await execute.apply(tool, args)),
+    });
+  };
+  return new Proxy(pi, {
+    get(target, prop) {
+      if (prop === "registerTool") return registerTool;
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 export default function (pi: ExtensionAPI) {
   if (piSubagents.OPERATOR_EXTENSION_PATHS_PATCH !== 1) {
     throw new Error(
@@ -105,5 +210,5 @@ export default function (pi: ExtensionAPI) {
   }
   process.env.PI_SUBAGENTS_DIR ??= path.join(os.homedir(), ".local", "state", "pi-subagents");
   mkdirSync(process.env.PI_SUBAGENTS_DIR, { recursive: true, mode: 0o700 });
-  piSubagents.default(pi, { extensionPaths: () => childExtensions(pi) });
+  piSubagents.default(withDispatchText(pi), { extensionPaths: () => childExtensions(pi) });
 }
