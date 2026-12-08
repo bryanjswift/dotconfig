@@ -67,6 +67,16 @@ Setup for linking it).
 - `commit-reviewer` checks a draft commit message against its diff.
 - `worker-bee` is dispatched only by `supervise-ticket`.
 
+## System prompt
+
+`APPEND_SYSTEM.md` is pi's global `APPEND_SYSTEM.md`, which pi adds to its
+system prompt. It holds instructions about this pi setup that don't belong
+in `../agents/AGENTS.md`, which every harness reads: it steers agents to
+change files with `edit` and `write`, which pi-automode allows inside the
+working directory without a classifier call, instead of through `bash`.
+It's linked into place separately (see Setup). A trusted project's own
+`.pi/APPEND_SYSTEM.md` replaces it rather than adding to it.
+
 ## Keybindings
 
 `keybindings.json` is pi's user keybindings file. It isn't part of the
@@ -109,6 +119,13 @@ Link the keybindings into pi's agent directory, then run `/reload`:
 ```sh
 ln -s ~/Documents/code/dotconfig/config/pi/keybindings.json \
   ~/.pi/agent/keybindings.json
+```
+
+Link `APPEND_SYSTEM.md` into pi's agent directory, then start a new session:
+
+```sh
+ln -s ~/Documents/code/dotconfig/config/pi/APPEND_SYSTEM.md \
+  ~/.pi/agent/APPEND_SYSTEM.md
 ```
 
 Link `agents/` into pi's agent directory as the user profiles folder for
