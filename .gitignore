@@ -3,6 +3,9 @@
 !.agents/skills/pi-subagents-patch
 !.agents/skills/pi-subagent-telemetry
 
+# pi's MCP servers for this project, which name a personal Grafana stack.
+/.pi/mcp.json
+
 /vim/doc/tags*
 /vim/view
 /vim/.netrwhist
