@@ -19,3 +19,88 @@ index 1c17548..27dcea2 100644
  
  	// Pick up Claude models newer than the bundled snapshot from pi's own catalog.
  	let refreshed = false;
+diff --git a/node_modules/pi-claude-subscription/src/provider.ts b/node_modules/pi-claude-subscription/src/provider.ts
+index afd8cd6..29da491 100644
+--- a/node_modules/pi-claude-subscription/src/provider.ts
++++ b/node_modules/pi-claude-subscription/src/provider.ts
+@@ -112,6 +112,7 @@ export class ClaudeSdkProvider {
+ 				tools: t.tools,
+ 				toolsHash: t.toolsHash,
+ 				thinkingKey: JSON.stringify([thinking, options?.cacheRetention === "none"]),
++				oneShot: isOneShot(t.tools.length, options),
+ 				noCache: options?.cacheRetention === "none",
+ 				...thinking,
+ 				maxOutputTokens: options?.maxTokens ?? model.maxTokens,
+@@ -156,7 +157,7 @@ export class ClaudeSdkProvider {
+ 			// Record the new conversation state so a later divergence can resume right here.
+ 			session.chain = sha(`${session.chain}\0${fingerprint(output)}`);
+ 			session.count += 1;
+-			if (step.messageId && session.spec.tools.length > 0) {
++			if (step.messageId && !session.spec.oneShot) {
+ 				const entryUuid = await session.entryUuid(step.messageId);
+ 				this.registry.put(session.chain, { sessionId: session.sessionId, messageId: step.messageId, cwd: session.spec.cwd, ...(entryUuid ? { entryUuid } : {}) });
+ 			}
+@@ -164,7 +165,7 @@ export class ClaudeSdkProvider {
+ 			if (output.stopReason !== "toolUse") session.awaiting.clear();
+ 			stream.push({ type: "done", reason: output.stopReason as Extract<StopReason, "stop" | "length" | "toolUse">, message: output });
+ 			stream.end();
+-			if (session.spec.tools.length === 0) this.drop(session);
++			if (session.spec.oneShot) this.drop(session);
+ 		} catch (e) {
+ 			if (session) this.drop(session);
+ 			fail(options?.signal?.aborted ? "aborted" : "error", errorText(e, session?.stderr));
+@@ -254,7 +255,9 @@ export class ClaudeSdkProvider {
+ 		const session = create({ ...spec, resume }, t.chain[prefix], prefix);
+ 		session.busy = true;
+ 		this.active.add(session);
+-		this.sessions.push(session);
++		// dotconfig patch: a one-shot process is never reused, so it stays out of the pool, where it
++		// could otherwise push out an idle session that pi will continue.
++		if (!spec.oneShot) this.sessions.push(session);
+ 		this.track(session);
+ 		this.evict();
+ 		return { session, prefix, route };
+@@ -498,6 +501,18 @@ async function forkPersistedSession(sessionId: string, cwd: string, at: string):
+ 	return forkSdkSession(sessionId, { dir: cwd, upToMessageId: at, title: "pi" });
+ }
+ 
++/**
++ * dotconfig patch: whether no later call will continue this request. Tool-less requests
++ * (compaction and branch summaries) are one-shot, as upstream already treats them. So are
++ * pi-automode's classifier calls, recognized by the session id its classifierCacheSessionId()
++ * gives them: the detailed stage ends on a classifier_decision tool call that never gets a
++ * result, so its process would otherwise sit parked on that call, exempt from the idle sweep,
++ * until the pool grows past maxSessions.
++ */
++function isOneShot(toolCount: number, options: SimpleStreamOptions | undefined): boolean {
++	return toolCount === 0 || options?.sessionId?.startsWith("pi-automode-") === true;
++}
++
+ function mapStop(reason: string | undefined): StopReason {
+ 	switch (reason) {
+ 		case "tool_use":
+diff --git a/node_modules/pi-claude-subscription/src/session.ts b/node_modules/pi-claude-subscription/src/session.ts
+index e466cbe..66c1bf5 100644
+--- a/node_modules/pi-claude-subscription/src/session.ts
++++ b/node_modules/pi-claude-subscription/src/session.ts
+@@ -19,6 +19,11 @@ export interface SessionSpec {
+ 	maxOutputTokens?: number;
+ 	/** pi asked for no prompt caching (cacheRetention "none"). */
+ 	noCache?: boolean;
++	/**
++	 * dotconfig patch: a request no later call continues (tool-less, or a pi-automode classifier
++	 * call). Its process is unpersisted, stays out of the reuse pool, and exits after one step.
++	 */
++	oneShot?: boolean;
+ 	/** Resume this Claude Code session, cut after `at` when given. Omit for a fresh session. */
+ 	resume?: { sessionId: string; at?: string };
+ 	pathToClaudeCodeExecutable?: string;
+@@ -127,7 +132,7 @@ export class LiveSession implements ClaudeSession {
+ 			this.markExited = r;
+ 		});
+ 
+-		const persist = spec.tools.length > 0;
++		const persist = spec.tools.length > 0 && !spec.oneShot;
+ 
+ 		this.q = query({
+ 			prompt: this.input,

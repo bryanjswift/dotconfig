@@ -9,6 +9,10 @@
 // ships a new snapshot. The patch registers from pi's own catalog at load
 // instead, which stays current with each pi upgrade.
 //
+// The patch also closes the `claude` process of each pi-automode classifier
+// call once the call returns, instead of leaving it waiting on the
+// classifier_decision tool call until the session pool pushes it out.
+//
 // It also sets up lib/claude-sdk-update-check.ts, which warns when npm has a
 // newer Agent SDK, and with it a newer bundled `claude` binary, than the one
 // the provider runs. The package's factory runs first, and its result is
