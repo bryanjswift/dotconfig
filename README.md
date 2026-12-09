@@ -63,6 +63,18 @@ List Python versions available with `pyenv install -l`.
     git clone git://github.com/bryanjswift/dotconfig.git
     git submodule update --init
 
+## git hooks
+
+[.githooks/pre-commit](.githooks/pre-commit) checks staged files with
+[Biome](https://biomejs.dev), [ShellCheck](https://www.shellcheck.net) and
+[shfmt](https://github.com/mvdan/sh) before each commit. It only reports
+problems, and it skips a tool that isn't installed, with a message. Git
+runs it once this clone points at `.githooks`:
+
+    brew install biome shellcheck shfmt
+    cd ~/Documents/code/dotconfig
+    git config core.hooksPath .githooks
+
 ## bash_login
 
 Sourcing the `bash_login` file as below can also be done in a `.profile` file

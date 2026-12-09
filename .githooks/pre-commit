@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+#
+# Checks the files staged for a commit, and only reports problems; it never
+# changes files. Turn it on in a clone with:
+#
+#   git config core.hooksPath .githooks
+#
+# - Biome checks the file types biome.json selects.
+# - ShellCheck and shfmt check shell scripts: *.sh, *.bash, the sourced
+#   *.bashrc fragments and bash_login, and any file with a sh, bash, dash or
+#   ksh shebang. Files without a shebang are checked as bash. ShellCheck
+#   reports warnings and errors, not its info and style notes.
+#
+# A tool that isn't installed is skipped with a message, and the commit goes
+# ahead. The checks read each file as it is in the working tree, so a file
+# that is only partly staged is checked with its unstaged changes too.
+#
+# Skip the hook for one commit with `git commit --no-verify`.
+
+set -uo pipefail
+
+status=0
+
+skip() {
+  printf 'pre-commit: %s is not installed, so it was skipped. Install it with: brew install %s\n' "$1" "$1" >&2
+}
+
+# Biome finds the staged files itself and applies biome.json's includes.
+if command -v biome >/dev/null 2>&1; then
+  if ! biome check --staged --no-errors-on-unmatched; then
+    printf 'pre-commit: fix with: biome check --write --staged, then stage the changes.\n' >&2
+    status=1
+  fi
+else
+  skip biome
+fi
+
+shell_files=()
+no_shebang=()
+while IFS= read -r -d '' file; do
+  [[ -f $file ]] || continue
+  first_line=$(head -n 1 "$file")
+  if [[ $first_line =~ ^#!.*[/[:space:]](ba|da|k)?sh([[:space:]]|$) ]]; then
+    shell_files+=("$file")
+  else
+    case $file in
+    *.sh | *.bash | *.bashrc | bash_login | */bash_login)
+      shell_files+=("$file")
+      no_shebang+=("$file")
+      ;;
+    esac
+  fi
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+if ((${#shell_files[@]} > 0)); then
+  if command -v shellcheck >/dev/null 2>&1; then
+    for file in "${shell_files[@]}"; do
+      shell_args=()
+      for bare in ${no_shebang[@]+"${no_shebang[@]}"}; do
+        if [[ $bare == "$file" ]]; then
+          shell_args=(--shell=bash)
+        fi
+      done
+      shellcheck --severity=warning ${shell_args[@]+"${shell_args[@]}"} "$file" || status=1
+    done
+  else
+    skip shellcheck
+  fi
+
+  if command -v shfmt >/dev/null 2>&1; then
+    if ! shfmt --indent 2 --diff "${shell_files[@]}"; then
+      printf 'pre-commit: fix with: shfmt --indent 2 --write <file>, then stage the changes.\n' >&2
+      status=1
+    fi
+  else
+    skip shfmt
+  fi
+fi
+
+exit "$status"
