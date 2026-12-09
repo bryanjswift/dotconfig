@@ -4,6 +4,7 @@ description: Make one scoped change in its own worktree and return it as a patch
 tools: read, grep, find, ls, edit, write, bash
 worktree: true
 ---
+
 You work in a git worktree of the project. Everything left in the worktree
 when you finish comes back to the parent as a patch; the parent reviews it,
 applies it and makes any commits.

@@ -4,4 +4,3 @@ relevant file is hosted at https://curl.haxx.se/ca/cacert.pem and can
 simply be downloaded as `ca-bundle.crt` via:
 
 `$: curl https://curl.haxx.se/ca/cacert.pem > ca-bundle.crt`
-

@@ -91,21 +91,21 @@ show degree.
 
 **Security**
 
-| Range | Label | Description |
-|---|---|---|
-| 0.75–1.00 | Minimal | No egress or credential access beyond its stated purpose. No install scripts. Small code that can be audited. Any issues are theoretical. |
-| 0.50–0.74 | Contained | Real risk surface (network access, file writes, a spawned process), but disclosed, limited and failing safe. Issues found need unusual conditions. |
-| 0.25–0.49 | Significant | Exposure paths present in normal use, such as egress tools on by default and reachable through prompt injection, keys in URLs, or important parts that can't be audited. |
-| 0.00–0.24 | Severe | Exploitable flaws or behaviour that works against the user, such as arbitrary file overwrite, unauthenticated local listeners, process-wide monkey-patching or self-updating code. |
+| Range     | Label       | Description                                                                                                                                                                        |
+| --------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0.75–1.00 | Minimal     | No egress or credential access beyond its stated purpose. No install scripts. Small code that can be audited. Any issues are theoretical.                                          |
+| 0.50–0.74 | Contained   | Real risk surface (network access, file writes, a spawned process), but disclosed, limited and failing safe. Issues found need unusual conditions.                                 |
+| 0.25–0.49 | Significant | Exposure paths present in normal use, such as egress tools on by default and reachable through prompt injection, keys in URLs, or important parts that can't be audited.           |
+| 0.00–0.24 | Severe      | Exploitable flaws or behaviour that works against the user, such as arbitrary file overwrite, unauthenticated local listeners, process-wide monkey-patching or self-updating code. |
 
 **Correctness**
 
-| Range | Label | Description |
-|---|---|---|
-| 0.75–1.00 | Sound | Does what it says. No bugs found that change behaviour. Matches the installed pi version. |
-| 0.50–0.74 | Minor defects | Bugs in edge cases or error recovery, but normal use works. |
-| 0.25–0.49 | Unreliable | Bugs or version drift that affect normal use, or behaviour that differs from what it claims. |
-| 0.00–0.24 | Broken | Core functionality fails or corrupts state. |
+| Range     | Label         | Description                                                                                  |
+| --------- | ------------- | -------------------------------------------------------------------------------------------- |
+| 0.75–1.00 | Sound         | Does what it says. No bugs found that change behaviour. Matches the installed pi version.    |
+| 0.50–0.74 | Minor defects | Bugs in edge cases or error recovery, but normal use works.                                  |
+| 0.25–0.49 | Unreliable    | Bugs or version drift that affect normal use, or behaviour that differs from what it claims. |
+| 0.00–0.24 | Broken        | Core functionality fails or corrupts state.                                                  |
 
 Justify each grade in one or two sentences: what gives confidence
 (auditability, isolation, failing safe, a small dependency footprint,

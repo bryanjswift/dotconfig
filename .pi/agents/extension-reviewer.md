@@ -5,6 +5,7 @@ tools: read, grep, find, ls, bash, write
 skills: ../../config/pi/skills/review-pi-extension/SKILL.md
 worktree: true
 ---
+
 You're running the `review-pi-extension` skill as the extension-reviewer
 subagent. The session that dispatched you finishes the review with the
 user, so follow the skill's instructions for running as a subagent.

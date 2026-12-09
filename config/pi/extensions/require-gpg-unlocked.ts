@@ -6,24 +6,30 @@
 // there). The script stays in config/agents/hooks, where the other harnesses
 // use it, and is found relative to this file's real path.
 
-import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { type ExtensionAPI, isToolCallEventType } from "@earendil-works/pi-coding-agent";
+import {spawnSync} from 'node:child_process';
+import {realpathSync} from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {
+  type ExtensionAPI,
+  isToolCallEventType,
+} from '@earendil-works/pi-coding-agent';
 
 const script = path.join(
   path.dirname(realpathSync(fileURLToPath(import.meta.url))),
-  "../../agents/hooks/require-gpg-unlocked.sh",
+  '../../agents/hooks/require-gpg-unlocked.sh',
 );
 
 export default function (pi: ExtensionAPI) {
-  pi.on("tool_call", (event, ctx) => {
-    if (!isToolCallEventType("bash", event)) return;
+  pi.on('tool_call', (event, ctx) => {
+    if (!isToolCallEventType('bash', event)) return;
 
     const result = spawnSync(script, {
-      input: JSON.stringify({ tool_input: { command: event.input.command }, cwd: ctx.cwd }),
-      encoding: "utf8",
+      input: JSON.stringify({
+        tool_input: {command: event.input.command},
+        cwd: ctx.cwd,
+      }),
+      encoding: 'utf8',
       timeout: 10_000,
     });
 
@@ -35,14 +41,14 @@ export default function (pi: ExtensionAPI) {
         block: true,
         reason:
           `The GPG signing check could not run (${why}): ${script}. ` +
-          "Stop and ask the user to fix the require-gpg-unlocked pi extension.",
+          'Stop and ask the user to fix the require-gpg-unlocked pi extension.',
       };
     }
 
     // Once the script has run, anything other than an explicit denial allows,
     // matching the script's own rule that what it can't check is allowed.
     if (result.status === 2) {
-      return { block: true, reason: result.stderr.trim() };
+      return {block: true, reason: result.stderr.trim()};
     }
   });
 }

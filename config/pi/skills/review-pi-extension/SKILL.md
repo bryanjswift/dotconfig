@@ -75,12 +75,12 @@ Look for installed copies in `~/.pi/agent/npm/node_modules/<name>` and in
 `node_modules/<name>` of each local-path package in `settings.json`. If
 copies with different versions turn up, list them and ask which to review.
 
-| Version given | Installed copy | Review |
-|---|---|---|
-| yes | same version | the installed copy |
-| yes | other version, or none | a download of the given version |
-| no | yes | the installed copy |
-| no | none | a download of the `latest` version |
+| Version given | Installed copy         | Review                             |
+| ------------- | ---------------------- | ---------------------------------- |
+| yes           | same version           | the installed copy                 |
+| yes           | other version, or none | a download of the given version    |
+| no            | yes                    | the installed copy                 |
+| no            | none                   | a download of the `latest` version |
 
 When no version is given and `settings.json` pins an exact version other
 than the installed copy's, stop: report both versions and ask the user how

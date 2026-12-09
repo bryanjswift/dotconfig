@@ -78,27 +78,32 @@
 //
 // Neither kind of rule covers `bash`, whose commands go to the classifier.
 
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import * as piSubagents from "../node_modules/@nicknisi/pi-subagents/index.ts";
-import { runInDispatch } from "./lib/dispatch-context.ts";
+import {existsSync, mkdirSync, realpathSync} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
+import * as piSubagents from '../node_modules/@nicknisi/pi-subagents/index.ts';
+import {runInDispatch} from './lib/dispatch-context.ts';
 
 const here = path.dirname(realpathSync(fileURLToPath(import.meta.url)));
-const gpgCheck = path.join(here, "require-gpg-unlocked.ts");
-const AUTOMODE_TOOL = "automode_inspect";
-const EXA_TOOL = "deep_search_exa";
+const gpgCheck = path.join(here, 'require-gpg-unlocked.ts');
+const AUTOMODE_TOOL = 'automode_inspect';
+const EXA_TOOL = 'deep_search_exa';
 
 function toolSource(pi: ExtensionAPI, name: string): string | undefined {
-  const source = pi.getAllTools().find((tool) => tool.name === name)?.sourceInfo?.path;
-  return source && path.isAbsolute(source) && existsSync(source) ? source : undefined;
+  const source = pi.getAllTools().find((tool) => tool.name === name)
+    ?.sourceInfo?.path;
+  return source && path.isAbsolute(source) && existsSync(source)
+    ? source
+    : undefined;
 }
 
 function guardrailExtensions(pi: ExtensionAPI): string[] {
   if (!existsSync(gpgCheck)) {
-    throw new Error(`Subagents not started: the GPG check is missing at ${gpgCheck}.`);
+    throw new Error(
+      `Subagents not started: the GPG check is missing at ${gpgCheck}.`,
+    );
   }
   const automode = toolSource(pi, AUTOMODE_TOOL);
   if (!automode) {
@@ -114,76 +119,82 @@ function childExtensions(pi: ExtensionAPI): string[] {
   return [...guardrailExtensions(pi), ...(exa ? [exa] : [])];
 }
 
-type Rewrite = { from: string; to: string };
+type Rewrite = {from: string; to: string};
 
 // Each `from` is exact text from the package's `dispatch` tool, with the
 // description's source lines joined by single spaces.
 // Exported for the pi-subagents-patch skill's check-dispatch-text.mjs.
-export const DISPATCH_TEXT: { description: Rewrite[]; promptGuidelines: Rewrite[]; result: Rewrite[] } = {
+export const DISPATCH_TEXT: {
+  description: Rewrite[];
+  promptGuidelines: Rewrite[];
+  result: Rewrite[];
+} = {
   description: [
     {
       from:
-        "Each child runs hermetically (no user extensions/skills/context files) with a read-only tool " +
-        "allowlist unless overridden, and returns its final answer.",
+        'Each child runs hermetically (no user extensions/skills/context files) with a read-only tool ' +
+        'allowlist unless overridden, and returns its final answer.',
       to:
-        "Each child runs without context files or user skills (a profile can attach skills) and loads " +
-        "only the extensions this setup gives every child: pi-automode, a GPG check before bash, and " +
-        "pi-exa when this session has it. Its tools are exactly its `tools` list, read-only by " +
-        "default, and it returns its final answer.",
+        'Each child runs without context files or user skills (a profile can attach skills) and loads ' +
+        'only the extensions this setup gives every child: pi-automode, a GPG check before bash, and ' +
+        'pi-exa when this session has it. Its tools are exactly its `tools` list, read-only by ' +
+        'default, and it returns its final answer.',
     },
   ],
   promptGuidelines: [
     {
-      from: "Children default to read-only tools (read, grep, find, ls). Pass tools explicitly for builders.",
+      from: 'Children default to read-only tools (read, grep, find, ls). Pass tools explicitly for builders.',
       to:
         "A dispatch task's tools list replaces the default read-only list (read, grep, find, ls), so list " +
-        "every tool the child needs. For web access, add web_search_exa and web_fetch_exa to tools " +
+        'every tool the child needs. For web access, add web_search_exa and web_fetch_exa to tools ' +
         '(when this session has them) or use profile: "researcher".',
     },
     {
       from:
-        "Tasks with edit/write/bash tools need allowTreeMutation: true and serialize after the parallel " +
-        "batch — or set worktree: true to isolate them and keep them parallel.",
+        'Tasks with edit/write/bash tools need allowTreeMutation: true and serialize after the parallel ' +
+        'batch — or set worktree: true to isolate them and keep them parallel.',
       to:
-        "A dispatch task that writes files or runs commands needs edit, write or bash in tools, and " +
-        "worktree: true: it runs in parallel in a new git worktree checked out from HEAD, without " +
-        "uncommitted changes, and its changes come back as a patch to apply with /patches. A child " +
-        "that only needs to inspect uncommitted work can get the diff in its task. Use " +
-        "allowTreeMutation: true instead only when the child must work in this working tree, such as " +
-        "running commands against uncommitted changes or changing it directly; it then runs alone " +
-        "after the parallel batch.",
+        'A dispatch task that writes files or runs commands needs edit, write or bash in tools, and ' +
+        'worktree: true: it runs in parallel in a new git worktree checked out from HEAD, without ' +
+        'uncommitted changes, and its changes come back as a patch to apply with /patches. A child ' +
+        'that only needs to inspect uncommitted work can get the diff in its task. Use ' +
+        'allowTreeMutation: true instead only when the child must work in this working tree, such as ' +
+        'running commands against uncommitted changes or changing it directly; it then runs alone ' +
+        'after the parallel batch.',
     },
   ],
   result: [
     {
-      from:
-        "Resubmit with allowTreeMutation: true (the task will run sequentially, after the parallel batch).",
+      from: 'Resubmit with allowTreeMutation: true (the task will run sequentially, after the parallel batch).',
       to:
-        "Resubmit with worktree: true to run it in parallel in a new git worktree checked out from " +
-        "HEAD, without uncommitted changes, and get its changes back as a patch (apply with " +
-        "/patches). If it only needs to inspect uncommitted work, include the diff in its task " +
-        "instead. Use allowTreeMutation: true only if it must work in this working tree, such as " +
-        "running commands against uncommitted changes or changing it directly; it then runs alone " +
-        "after the parallel batch.",
+        'Resubmit with worktree: true to run it in parallel in a new git worktree checked out from ' +
+        'HEAD, without uncommitted changes, and get its changes back as a patch (apply with ' +
+        '/patches). If it only needs to inspect uncommitted work, include the diff in its task ' +
+        'instead. Use allowTreeMutation: true only if it must work in this working tree, such as ' +
+        'running commands against uncommitted changes or changing it directly; it then runs alone ' +
+        'after the parallel batch.',
     },
     {
-      from: "refused: edit/write/bash require allowTreeMutation",
-      to: "refused: edit/write/bash require worktree: true or allowTreeMutation: true",
+      from: 'refused: edit/write/bash require allowTreeMutation',
+      to: 'refused: edit/write/bash require worktree: true or allowTreeMutation: true',
     },
   ],
 };
 
 function rewrite(text: string, rewrites: Rewrite[]): string {
-  return rewrites.reduce((out, { from, to }) => out.replaceAll(from, to), text);
+  return rewrites.reduce((out, {from, to}) => out.replaceAll(from, to), text);
 }
 
 // Rewrites every string in a tool result: the model reads `content`, and the
 // TUI renders each task's error from `details`.
 function rewriteDeep<T>(value: T): T {
-  if (typeof value === "string") return rewrite(value, DISPATCH_TEXT.result) as T;
+  if (typeof value === 'string')
+    return rewrite(value, DISPATCH_TEXT.result) as T;
   if (Array.isArray(value)) return value.map(rewriteDeep) as T;
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewriteDeep(item)])) as T;
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, rewriteDeep(item)]),
+    ) as T;
   }
   return value;
 }
@@ -192,21 +203,26 @@ function rewriteDeep<T>(value: T): T {
 // every registration passes through here. Each call also runs inside
 // runInDispatch(), so its children can tell which task started them.
 function withDispatchText(pi: ExtensionAPI): ExtensionAPI {
-  const registerTool: ExtensionAPI["registerTool"] = (tool) => {
-    if (tool.name !== "dispatch") return pi.registerTool(tool);
+  const registerTool: ExtensionAPI['registerTool'] = (tool) => {
+    if (tool.name !== 'dispatch') return pi.registerTool(tool);
     const execute = tool.execute;
     return pi.registerTool({
       ...tool,
       description: rewrite(tool.description, DISPATCH_TEXT.description),
-      promptGuidelines: tool.promptGuidelines?.map((line) => rewrite(line, DISPATCH_TEXT.promptGuidelines)),
-      execute: async (...args) => rewriteDeep(await runInDispatch(args[1], () => execute.apply(tool, args))),
+      promptGuidelines: tool.promptGuidelines?.map((line) =>
+        rewrite(line, DISPATCH_TEXT.promptGuidelines),
+      ),
+      execute: async (...args) =>
+        rewriteDeep(
+          await runInDispatch(args[1], () => execute.apply(tool, args)),
+        ),
     });
   };
   return new Proxy(pi, {
     get(target, prop) {
-      if (prop === "registerTool") return registerTool;
+      if (prop === 'registerTool') return registerTool;
       const value = Reflect.get(target, prop, target);
-      return typeof value === "function" ? value.bind(target) : value;
+      return typeof value === 'function' ? value.bind(target) : value;
     },
   });
 }
@@ -214,11 +230,18 @@ function withDispatchText(pi: ExtensionAPI): ExtensionAPI {
 export default function (pi: ExtensionAPI) {
   if (piSubagents.OPERATOR_EXTENSION_PATHS_PATCH !== 1) {
     throw new Error(
-      "@nicknisi/pi-subagents is missing the extensionPaths patch, so its subagents would run " +
-        "without guardrails. Run `npm ci` in config/pi; see patches/README.md there.",
+      '@nicknisi/pi-subagents is missing the extensionPaths patch, so its subagents would run ' +
+        'without guardrails. Run `npm ci` in config/pi; see patches/README.md there.',
     );
   }
-  process.env.PI_SUBAGENTS_DIR ??= path.join(os.homedir(), ".local", "state", "pi-subagents");
-  mkdirSync(process.env.PI_SUBAGENTS_DIR, { recursive: true, mode: 0o700 });
-  piSubagents.default(withDispatchText(pi), { extensionPaths: () => childExtensions(pi) });
+  process.env.PI_SUBAGENTS_DIR ??= path.join(
+    os.homedir(),
+    '.local',
+    'state',
+    'pi-subagents',
+  );
+  mkdirSync(process.env.PI_SUBAGENTS_DIR, {recursive: true, mode: 0o700});
+  piSubagents.default(withDispatchText(pi), {
+    extensionPaths: () => childExtensions(pi),
+  });
 }

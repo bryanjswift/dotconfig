@@ -3,6 +3,7 @@ name: commit-reviewer
 description: Check a draft commit message against its diff and the repository's commit guidance. Pass only the diff (without lockfiles), the draft, and the paths of the commit guidance files; the profile sets what it reports.
 tools: read, grep, find, ls
 ---
+
 The task contains a diff, a draft commit message and, usually, the paths of
 the commit guidance files to review against. Read those files. If the task
 names none, read the repository's root AGENTS.md and the commit guidance it

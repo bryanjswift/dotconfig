@@ -61,58 +61,82 @@
 // by every child, and shuts down with the parent session. Children are
 // disposed without `session_shutdown`, so each child run ends with a flush.
 
-import { execFile, execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { promisify } from "node:util";
-import type { Attributes, Histogram } from "@opentelemetry/api";
-import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
-import { defaultResource, resourceFromAttributes } from "@opentelemetry/resources";
-import { MeterProvider, PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { getAgentDir, VERSION, type ExtensionAPI, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { childExtensions } from "@nicknisi/pi-shared";
-import { claimDispatchTask, currentDispatch, type DispatchTask } from "./lib/dispatch-context.ts";
+import {execFile, execFileSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {readFileSync, realpathSync} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {promisify} from 'node:util';
+import type {AssistantMessage} from '@earendil-works/pi-ai';
+import {
+  type ExtensionAPI,
+  type ExtensionFactory,
+  getAgentDir,
+  VERSION,
+} from '@earendil-works/pi-coding-agent';
+import {childExtensions} from '@nicknisi/pi-shared';
+import type {Attributes, Histogram} from '@opentelemetry/api';
+import {OTLPMetricExporter} from '@opentelemetry/exporter-metrics-otlp-http';
+import {
+  defaultResource,
+  resourceFromAttributes,
+} from '@opentelemetry/resources';
+import {
+  MeterProvider,
+  PeriodicExportingMetricReader,
+} from '@opentelemetry/sdk-metrics';
+import {
+  claimDispatchTask,
+  currentDispatch,
+  type DispatchTask,
+} from './lib/dispatch-context.ts';
 
-const CHILD_EXTENSION = "dotconfig-subagent-telemetry";
-const SCOPE = "sigil-pi";
+const CHILD_EXTENSION = 'dotconfig-subagent-telemetry';
+const SCOPE = 'sigil-pi';
 const EXPORT_INTERVAL_MS = 15_000;
 
 // From agento11y-pi's SDK.
-const DURATION_BUCKETS = [0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92];
-const TOKEN_BUCKETS = [1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864];
+const DURATION_BUCKETS = [
+  0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48,
+  40.96, 81.92,
+];
+const TOKEN_BUCKETS = [
+  1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304,
+  16777216, 67108864,
+];
 // Subagent runs take minutes, past the end of DURATION_BUCKETS.
-const RUN_BUCKETS = [1, 2, 5, 10, 20, 30, 60, 120, 180, 300, 600, 900, 1200, 1800, 3600];
+const RUN_BUCKETS = [
+  1, 2, 5, 10, 20, 30, 60, 120, 180, 300, 600, 900, 1200, 1800, 3600,
+];
 
 // ── agento11y settings ──────────────────────────────────────────────────────
 
 function configRoot(): string {
-  const xdg = (process.env.XDG_CONFIG_HOME ?? "").trim();
-  return xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), ".config");
+  const xdg = (process.env.XDG_CONFIG_HOME ?? '').trim();
+  return xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), '.config');
 }
 
 function unquote(value: string): string {
   const v = value.trim();
-  if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v.endsWith(v[0])) return v.slice(1, -1);
+  if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v.endsWith(v[0]))
+    return v.slice(1, -1);
   return v;
 }
 
 /** config.env, or the older sigil one when only that exists. */
 function readConfigEnv(): Record<string, string> {
-  for (const app of ["agento11y", "sigil"]) {
+  for (const app of ['agento11y', 'sigil']) {
     let text: string;
     try {
-      text = readFileSync(path.join(configRoot(), app, "config.env"), "utf8");
+      text = readFileSync(path.join(configRoot(), app, 'config.env'), 'utf8');
     } catch {
       continue;
     }
     const env: Record<string, string> = {};
     for (const raw of text.split(/\r?\n/)) {
-      const line = raw.trim().replace(/^export\s+/, "");
-      if (!line || line.startsWith("#")) continue;
-      const eq = line.indexOf("=");
+      const line = raw.trim().replace(/^export\s+/, '');
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
       if (eq <= 0) continue;
       env[line.slice(0, eq).trim()] = unquote(line.slice(eq + 1));
     }
@@ -121,7 +145,10 @@ function readConfigEnv(): Record<string, string> {
   return {};
 }
 
-type Settings = { get(suffix: string): string | undefined; plain(key: string): string | undefined };
+type Settings = {
+  get(suffix: string): string | undefined;
+  plain(key: string): string | undefined;
+};
 
 function loadSettings(): Settings {
   const file = readConfigEnv();
@@ -138,13 +165,15 @@ function loadSettings(): Settings {
 }
 
 function isTrue(value: string | undefined): boolean {
-  return ["1", "true", "yes", "on"].includes((value ?? "").trim().toLowerCase());
+  return ['1', 'true', 'yes', 'on'].includes(
+    (value ?? '').trim().toLowerCase(),
+  );
 }
 
 function parseHeaders(raw: string | undefined): Record<string, string> {
   const headers: Record<string, string> = {};
-  for (const pair of (raw ?? "").split(",")) {
-    const eq = pair.indexOf("=");
+  for (const pair of (raw ?? '').split(',')) {
+    const eq = pair.indexOf('=');
     if (eq <= 0) continue;
     const key = pair.slice(0, eq).trim();
     const value = pair.slice(eq + 1).trim();
@@ -153,11 +182,17 @@ function parseHeaders(raw: string | undefined): Record<string, string> {
   return headers;
 }
 
-function otlpHeaders(settings: Settings, tenant: string, token: string): Record<string, string> {
-  const headers = parseHeaders(settings.plain("OTEL_EXPORTER_OTLP_HEADERS"));
-  const hasAuth = Object.keys(headers).some((key) => key.toLowerCase() === "authorization");
+function otlpHeaders(
+  settings: Settings,
+  tenant: string,
+  token: string,
+): Record<string, string> {
+  const headers = parseHeaders(settings.plain('OTEL_EXPORTER_OTLP_HEADERS'));
+  const hasAuth = Object.keys(headers).some(
+    (key) => key.toLowerCase() === 'authorization',
+  );
   if (tenant && token && !hasAuth) {
-    headers.Authorization = `Basic ${Buffer.from(`${tenant}:${token}`).toString("base64")}`;
+    headers.Authorization = `Basic ${Buffer.from(`${tenant}:${token}`).toString('base64')}`;
   }
   return headers;
 }
@@ -165,59 +200,75 @@ function otlpHeaders(settings: Settings, tenant: string, token: string): Record<
 function isLoopbackHttp(endpoint: string): boolean {
   try {
     const url = new URL(endpoint);
-    const host = url.hostname.replace(/^\[|\]$/g, "");
-    return url.protocol === "http:" && (host === "localhost" || host === "::1" || host.startsWith("127."));
+    const host = url.hostname.replace(/^\[|\]$/g, '');
+    return (
+      url.protocol === 'http:' &&
+      (host === 'localhost' || host === '::1' || host.startsWith('127.'))
+    );
   } catch {
     return false;
   }
 }
 
-type Otlp = { metricsUrl: string; headers: Record<string, string> };
+type Otlp = {metricsUrl: string; headers: Record<string, string>};
 
 async function localReceiver(settings: Settings): Promise<string> {
-  const bin = settings.get("BIN") ?? "agento11y";
-  const { stdout } = await promisify(execFile)(bin, ["local", "status", "--json"], { timeout: 5_000 });
-  const status = JSON.parse(stdout) as { running?: boolean; endpoint?: string };
-  if (!status.running || typeof status.endpoint !== "string") {
-    throw new Error("no agento11y local receiver is running");
+  const bin = settings.get('BIN') ?? 'agento11y';
+  const {stdout} = await promisify(execFile)(
+    bin,
+    ['local', 'status', '--json'],
+    {timeout: 5_000},
+  );
+  const status = JSON.parse(stdout) as {running?: boolean; endpoint?: string};
+  if (!status.running || typeof status.endpoint !== 'string') {
+    throw new Error('no agento11y local receiver is running');
   }
   if (!isLoopbackHttp(status.endpoint)) {
-    throw new Error(`refusing local receiver ${status.endpoint}: not an http loopback address`);
+    throw new Error(
+      `refusing local receiver ${status.endpoint}: not an http loopback address`,
+    );
   }
-  return status.endpoint.replace(/\/+$/, "");
+  return status.endpoint.replace(/\/+$/, '');
 }
 
 /** Where to send metrics, or undefined when agento11y-pi wouldn't send any. */
 async function resolveOtlp(settings: Settings): Promise<Otlp | undefined> {
-  if (isTrue(settings.get("LOCAL"))) {
+  if (isTrue(settings.get('LOCAL'))) {
     const receiver = await localReceiver(settings);
-    const tenant = settings.get("AUTH_TENANT_ID") ?? "local";
-    const token = settings.get("OTEL_AUTH_TOKEN") ?? settings.get("AUTH_TOKEN") ?? "local";
-    return { metricsUrl: `${receiver}/otlp/v1/metrics`, headers: otlpHeaders(settings, tenant, token) };
+    const tenant = settings.get('AUTH_TENANT_ID') ?? 'local';
+    const token =
+      settings.get('OTEL_AUTH_TOKEN') ?? settings.get('AUTH_TOKEN') ?? 'local';
+    return {
+      metricsUrl: `${receiver}/otlp/v1/metrics`,
+      headers: otlpHeaders(settings, tenant, token),
+    };
   }
-  if (!settings.get("ENDPOINT")) return undefined;
-  const endpoint = settings.get("OTEL_EXPORTER_OTLP_ENDPOINT") ?? settings.plain("OTEL_EXPORTER_OTLP_ENDPOINT");
+  if (!settings.get('ENDPOINT')) return undefined;
+  const endpoint =
+    settings.get('OTEL_EXPORTER_OTLP_ENDPOINT') ??
+    settings.plain('OTEL_EXPORTER_OTLP_ENDPOINT');
   if (!endpoint) return undefined;
-  const tenant = settings.get("AUTH_TENANT_ID") ?? "";
-  const token = settings.get("OTEL_AUTH_TOKEN") ?? settings.get("AUTH_TOKEN") ?? "";
+  const tenant = settings.get('AUTH_TENANT_ID') ?? '';
+  const token =
+    settings.get('OTEL_AUTH_TOKEN') ?? settings.get('AUTH_TOKEN') ?? '';
   return {
-    metricsUrl: `${endpoint.replace(/\/+$/, "")}/v1/metrics`,
+    metricsUrl: `${endpoint.replace(/\/+$/, '')}/v1/metrics`,
     headers: otlpHeaders(settings, tenant, token),
   };
 }
 
 // ── Tags, as agento11y-pi resolves them ─────────────────────────────────────
 
-const AUTO_TAGS = { user: "user", repo: "repo", branch: "git.branch" } as const;
+const AUTO_TAGS = {user: 'user', repo: 'repo', branch: 'git.branch'} as const;
 type AutoTag = keyof typeof AUTO_TAGS;
 const MAX_AUTO_TAG_LENGTH = 128;
 
 function runGit(args: string[], cwd: string): string | undefined {
   try {
-    const out = execFileSync("git", args, {
+    const out = execFileSync('git', args, {
       cwd,
-      stdio: ["ignore", "pipe", "ignore"],
-      encoding: "utf8",
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
       timeout: 1_000,
     }).trim();
     return out || undefined;
@@ -227,27 +278,29 @@ function runGit(args: string[], cwd: string): string | undefined {
 }
 
 function gitBranch(cwd: string): string | undefined {
-  const branch = runGit(["rev-parse", "--abbrev-ref", "HEAD"], cwd);
-  if (branch !== "HEAD") return branch;
-  return runGit(["rev-parse", "--short=12", "HEAD"], cwd);
+  const branch = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], cwd);
+  if (branch !== 'HEAD') return branch;
+  return runGit(['rev-parse', '--short=12', 'HEAD'], cwd);
 }
 
-const trimRepoName = (name: string) => name.replace(/\.git$/, "");
-const stripTrailingSlashes = (s: string) => s.replace(/\/+$/, "");
+const trimRepoName = (name: string) => name.replace(/\.git$/, '');
+const stripTrailingSlashes = (s: string) => s.replace(/\/+$/, '');
 
 function repoFromRemoteUrl(raw: string | undefined): string | undefined {
-  const url = (raw ?? "").trim();
+  const url = (raw ?? '').trim();
   if (!url) return undefined;
-  if (url.startsWith("file://")) {
-    return trimRepoName(path.basename(stripTrailingSlashes(url.slice("file://".length))));
+  if (url.startsWith('file://')) {
+    return trimRepoName(
+      path.basename(stripTrailingSlashes(url.slice('file://'.length))),
+    );
   }
   let repoPath: string;
   const scheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.exec(url);
-  const colon = url.indexOf(":");
-  const slash = url.indexOf("/");
+  const colon = url.indexOf(':');
+  const slash = url.indexOf('/');
   if (scheme) {
     const rest = url.slice(scheme[0].length);
-    const pathStart = rest.indexOf("/");
+    const pathStart = rest.indexOf('/');
     if (pathStart === -1) return undefined;
     repoPath = rest.slice(pathStart + 1);
   } else if (colon > 0 && (slash === -1 || colon < slash)) {
@@ -256,48 +309,57 @@ function repoFromRemoteUrl(raw: string | undefined): string | undefined {
   } else {
     return trimRepoName(path.basename(stripTrailingSlashes(url)));
   }
-  repoPath = stripTrailingSlashes(repoPath).replace(/^\/+/, "");
+  repoPath = stripTrailingSlashes(repoPath).replace(/^\/+/, '');
   return repoPath ? trimRepoName(repoPath) : undefined;
 }
 
 function repoFromGitDir(cwd: string): string | undefined {
-  const raw = runGit(["rev-parse", "--git-common-dir"], cwd);
+  const raw = runGit(['rev-parse', '--git-common-dir'], cwd);
   if (!raw) return undefined;
   const gitDir = path.isAbsolute(raw) ? raw : path.resolve(cwd, raw);
   let base = path.basename(gitDir);
-  if (base === ".git") base = path.basename(path.dirname(gitDir));
+  if (base === '.git') base = path.basename(path.dirname(gitDir));
   base = trimRepoName(base);
-  return base && base !== "." && base !== "/" ? base : undefined;
+  return base && base !== '.' && base !== '/' ? base : undefined;
 }
 
 function gitRepo(cwd: string): string | undefined {
-  return repoFromRemoteUrl(runGit(["config", "--get", "remote.origin.url"], cwd)) ?? repoFromGitDir(cwd);
+  return (
+    repoFromRemoteUrl(runGit(['config', '--get', 'remote.origin.url'], cwd)) ??
+    repoFromGitDir(cwd)
+  );
 }
 
-function autoTagValue(tag: AutoTag, settings: Settings, cwd: string): string | undefined {
+function autoTagValue(
+  tag: AutoTag,
+  settings: Settings,
+  cwd: string,
+): string | undefined {
   switch (tag) {
-    case "user":
-      if (settings.get("USER_ID")) return settings.get("USER_ID");
+    case 'user':
+      if (settings.get('USER_ID')) return settings.get('USER_ID');
       try {
         return os.userInfo().username;
       } catch {
         return undefined;
       }
-    case "repo":
+    case 'repo':
       return gitRepo(cwd);
-    case "branch":
+    case 'branch':
       return gitBranch(cwd);
   }
 }
 
 /** The automatic tags AGENTO11Y_AUTO_CODING_AGENT_TAGS and its _NAMES turn on. */
 function enabledAutoTags(settings: Settings): AutoTag[] {
-  if (!isTrue(settings.get("AUTO_CODING_AGENT_TAGS"))) return [];
+  if (!isTrue(settings.get('AUTO_CODING_AGENT_TAGS'))) return [];
   const all = Object.keys(AUTO_TAGS) as AutoTag[];
-  const names = settings.get("AUTO_CODING_AGENT_TAGS_NAMES");
+  const names = settings.get('AUTO_CODING_AGENT_TAGS_NAMES');
   if (names === undefined) return all;
-  const chosen = new Set(names.split(",").map((name) => name.trim().toLowerCase()));
-  return chosen.has("all") ? all : all.filter((tag) => chosen.has(tag));
+  const chosen = new Set(
+    names.split(',').map((name) => name.trim().toLowerCase()),
+  );
+  return chosen.has('all') ? all : all.filter((tag) => chosen.has(tag));
 }
 
 /** AGENTO11Y_TAGS plus the automatic tags, as agento11y.tag.* attributes. */
@@ -306,8 +368,8 @@ function resolveTags(settings: Settings, cwd: string): Attributes {
   // Explicit tags: the SDK keeps a pair with an empty value; the automatic
   // tags skip only keys with a value.
   const explicitKeys = new Set<string>();
-  for (const part of (settings.get("TAGS") ?? "").split(",")) {
-    const eq = part.indexOf("=");
+  for (const part of (settings.get('TAGS') ?? '').split(',')) {
+    const eq = part.indexOf('=');
     if (eq <= 0) continue;
     const key = part.slice(0, eq).trim();
     const value = part.slice(eq + 1).trim();
@@ -318,9 +380,9 @@ function resolveTags(settings: Settings, cwd: string): Attributes {
   for (const tag of enabledAutoTags(settings)) {
     const key = AUTO_TAGS[tag];
     if (explicitKeys.has(key)) continue;
-    const value = Array.from((autoTagValue(tag, settings, cwd) ?? "").trim())
+    const value = Array.from((autoTagValue(tag, settings, cwd) ?? '').trim())
       .slice(0, MAX_AUTO_TAG_LENGTH)
-      .join("");
+      .join('');
     if (value) tags[key] = value;
   }
   return Object.fromEntries(
@@ -343,7 +405,9 @@ interface Instruments {
 }
 
 class Telemetry {
-  private started: Promise<{ provider: MeterProvider; instruments: Instruments } | undefined> | undefined;
+  private started:
+    | Promise<{provider: MeterProvider; instruments: Instruments} | undefined>
+    | undefined;
   private closed = false;
   private tags: Attributes = {};
 
@@ -365,46 +429,56 @@ class Telemetry {
     if (!otlp || this.closed) return undefined;
     const provider = new MeterProvider({
       resource: defaultResource().merge(
-        resourceFromAttributes({ "service.name": SCOPE, "service.instance.id": randomUUID() }),
+        resourceFromAttributes({
+          'service.name': SCOPE,
+          'service.instance.id': randomUUID(),
+        }),
       ),
       readers: [
         new PeriodicExportingMetricReader({
-          exporter: new OTLPMetricExporter({ url: otlp.metricsUrl, headers: otlp.headers }),
+          exporter: new OTLPMetricExporter({
+            url: otlp.metricsUrl,
+            headers: otlp.headers,
+          }),
           exportIntervalMillis: EXPORT_INTERVAL_MS,
           exportTimeoutMillis: EXPORT_INTERVAL_MS,
         }),
       ],
     });
     const meter = provider.getMeter(SCOPE);
-    const version = settings.get("AGENT_VERSION") ?? VERSION;
+    const version = settings.get('AGENT_VERSION') ?? VERSION;
     const instruments: Instruments = {
       identity: {
-        "gen_ai.agent.name": settings.get("AGENT_NAME") ?? "pi",
-        ...(version ? { "gen_ai.agent.version": version } : {}),
+        'gen_ai.agent.name': settings.get('AGENT_NAME') ?? 'pi',
+        ...(version ? {'gen_ai.agent.version': version} : {}),
         ...this.tags,
       },
-      duration: meter.createHistogram("gen_ai.client.operation.duration", {
-        description: "GenAI operation duration.",
-        unit: "s",
-        advice: { explicitBucketBoundaries: DURATION_BUCKETS },
+      duration: meter.createHistogram('gen_ai.client.operation.duration', {
+        description: 'GenAI operation duration.',
+        unit: 's',
+        advice: {explicitBucketBoundaries: DURATION_BUCKETS},
       }),
-      tokens: meter.createHistogram("gen_ai.client.token.usage", {
-        description: "Number of input and output tokens used.",
-        unit: "{token}",
-        advice: { explicitBucketBoundaries: TOKEN_BUCKETS },
+      tokens: meter.createHistogram('gen_ai.client.token.usage', {
+        description: 'Number of input and output tokens used.',
+        unit: '{token}',
+        advice: {explicitBucketBoundaries: TOKEN_BUCKETS},
       }),
-      ttft: meter.createHistogram("gen_ai.client.time_to_first_token", {
-        unit: "s",
-        advice: { explicitBucketBoundaries: DURATION_BUCKETS },
+      ttft: meter.createHistogram('gen_ai.client.time_to_first_token', {
+        unit: 's',
+        advice: {explicitBucketBoundaries: DURATION_BUCKETS},
       }),
-      toolCalls: meter.createHistogram("gen_ai.client.tool_calls_per_operation", { unit: "count" }),
-      run: meter.createHistogram("pi.subagent.run.duration", {
-        description: "Duration of one subagent run, from its start to when it settles.",
-        unit: "s",
-        advice: { explicitBucketBoundaries: RUN_BUCKETS },
+      toolCalls: meter.createHistogram(
+        'gen_ai.client.tool_calls_per_operation',
+        {unit: 'count'},
+      ),
+      run: meter.createHistogram('pi.subagent.run.duration', {
+        description:
+          'Duration of one subagent run, from its start to when it settles.',
+        unit: 's',
+        advice: {explicitBucketBoundaries: RUN_BUCKETS},
       }),
     };
-    return { provider, instruments };
+    return {provider, instruments};
   }
 
   async flush(): Promise<void> {
@@ -431,21 +505,24 @@ function statusCode(message: string): number | undefined {
 
 function errorCategory(message: string): string {
   const lower = message.toLowerCase();
-  if (lower.includes("timeout") || lower.includes("deadline exceeded")) return "timeout";
+  if (lower.includes('timeout') || lower.includes('deadline exceeded'))
+    return 'timeout';
   const code = statusCode(message);
-  if (code === 429) return "rate_limit";
-  if (code === 401 || code === 403) return "auth_error";
-  if (code === 408) return "timeout";
-  if (code !== undefined && code >= 500) return "server_error";
-  if (code !== undefined && code >= 400) return "client_error";
-  return "sdk_error";
+  if (code === 429) return 'rate_limit';
+  if (code === 401 || code === 403) return 'auth_error';
+  if (code === 408) return 'timeout';
+  if (code !== undefined && code >= 500) return 'server_error';
+  if (code !== undefined && code >= 400) return 'client_error';
+  return 'sdk_error';
 }
 
 // ── Child side ──────────────────────────────────────────────────────────────
 
 function worktreeRoot(): string {
   const dir = process.env.PI_SUBAGENTS_DIR;
-  return dir ? path.join(dir, "worktrees") : path.join(getAgentDir(), "subagent-worktrees");
+  return dir
+    ? path.join(dir, 'worktrees')
+    : path.join(getAgentDir(), 'subagent-worktrees');
 }
 
 function realpath(p: string): string {
@@ -458,26 +535,31 @@ function realpath(p: string): string {
 
 function inWorktree(cwd: string): boolean {
   const relative = path.relative(realpath(worktreeRoot()), realpath(cwd));
-  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+  return (
+    relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
+  );
 }
 
-function subagentAttributes(task: DispatchTask | undefined, cwd: string): Attributes {
+function subagentAttributes(
+  task: DispatchTask | undefined,
+  cwd: string,
+): Attributes {
   return {
-    "pi.subagent.origin": task ? "dispatch" : "other",
-    ...(task?.profile ? { "pi.subagent.profile": task.profile } : {}),
-    ...(task ? { "pi.subagent.background": task.background === true } : {}),
-    "pi.subagent.worktree": inWorktree(cwd),
+    'pi.subagent.origin': task ? 'dispatch' : 'other',
+    ...(task?.profile ? {'pi.subagent.profile': task.profile} : {}),
+    ...(task ? {'pi.subagent.background': task.background === true} : {}),
+    'pi.subagent.worktree': inWorktree(cwd),
   };
 }
 
 function isAssistant(message: unknown): message is AssistantMessage {
-  return (message as { role?: unknown } | undefined)?.role === "assistant";
+  return (message as {role?: unknown} | undefined)?.role === 'assistant';
 }
 
 function modelAttributes(message: AssistantMessage | undefined): Attributes {
   return {
-    "gen_ai.provider.name": (message?.provider ?? "").trim(),
-    "gen_ai.request.model": (message?.model ?? "").trim(),
+    'gen_ai.provider.name': (message?.provider ?? '').trim(),
+    'gen_ai.request.model': (message?.model ?? '').trim(),
   };
 }
 
@@ -489,27 +571,34 @@ function recordGeneration(
   completedAt: number,
   firstTokenAt: number,
 ): void {
-  const identity = { ...modelAttributes(message), ...m.identity, ...subagent };
-  const failed = message.errorMessage !== undefined && message.errorMessage !== "";
+  const identity = {...modelAttributes(message), ...m.identity, ...subagent};
+  const failed =
+    message.errorMessage !== undefined && message.errorMessage !== '';
   m.duration.record(Math.max(0, (completedAt - startedAt) / 1000), {
-    "gen_ai.operation.name": "streamText",
+    'gen_ai.operation.name': 'streamText',
     ...identity,
-    "error.type": failed ? "provider_call_error" : "",
-    "error.category": failed ? errorCategory(message.errorMessage!) : "",
+    'error.type': failed ? 'provider_call_error' : '',
+    'error.category': failed ? errorCategory(message.errorMessage!) : '',
   });
   const usage = message.usage;
   const tokenTypes: Array<[string, number | undefined]> = [
-    ["input", usage?.input],
-    ["output", usage?.output],
-    ["cache_read", usage?.cacheRead],
-    ["cache_write", usage?.cacheWrite],
-    ["reasoning", usage?.reasoning],
+    ['input', usage?.input],
+    ['output', usage?.output],
+    ['cache_read', usage?.cacheRead],
+    ['cache_write', usage?.cacheWrite],
+    ['reasoning', usage?.reasoning],
   ];
   for (const [type, value] of tokenTypes) {
     if (!value) continue;
-    m.tokens.record(value, { "gen_ai.operation.name": "streamText", ...identity, "gen_ai.token.type": type });
+    m.tokens.record(value, {
+      'gen_ai.operation.name': 'streamText',
+      ...identity,
+      'gen_ai.token.type': type,
+    });
   }
-  const toolCalls = message.content.filter((block) => block.type === "toolCall").length;
+  const toolCalls = message.content.filter(
+    (block) => block.type === 'toolCall',
+  ).length;
   m.toolCalls.record(toolCalls, identity);
   if (firstTokenAt > 0 && firstTokenAt >= startedAt) {
     m.ttft.record((firstTokenAt - startedAt) / 1000, identity);
@@ -529,48 +618,61 @@ function childTelemetry(telemetry: Telemetry): ExtensionFactory {
     let lastAssistant: AssistantMessage | undefined;
     const toolStarts = new Map<string, number>();
 
-    const attributes = (cwd: string) => (subagent ??= subagentAttributes(undefined, cwd));
+    const attributes = (cwd: string) =>
+      (subagent ??= subagentAttributes(undefined, cwd));
 
-    pi.on("input", (event, ctx) => {
+    pi.on('input', (event, ctx) => {
       // The first input is the task; later ones are pi-shared's follow-ups.
-      subagent ??= subagentAttributes(claimDispatchTask(dispatch, event.text), ctx.cwd);
-      return { action: "continue" };
+      subagent ??= subagentAttributes(
+        claimDispatchTask(dispatch, event.text),
+        ctx.cwd,
+      );
+      return {action: 'continue'};
     });
 
-    pi.on("agent_start", () => {
+    pi.on('agent_start', () => {
       runStartedAt = Date.now();
     });
 
-    pi.on("turn_start", () => {
+    pi.on('turn_start', () => {
       turnStartedAt = Date.now();
       firstTokenAt = 0;
       assistantEndedAt = 0;
     });
 
-    pi.on("message_update", (event) => {
-      if (firstTokenAt === 0 && isAssistant(event.message)) firstTokenAt = Date.now();
+    pi.on('message_update', (event) => {
+      if (firstTokenAt === 0 && isAssistant(event.message))
+        firstTokenAt = Date.now();
     });
 
-    pi.on("message_end", (event) => {
+    pi.on('message_end', (event) => {
       if (!isAssistant(event.message)) return;
       if (assistantEndedAt === 0) assistantEndedAt = Date.now();
       lastAssistant = event.message;
     });
 
-    pi.on("turn_end", async (event, ctx) => {
+    pi.on('turn_end', async (event, ctx) => {
       if (!isAssistant(event.message)) return;
       const m = await telemetry.instruments();
       if (!m) return;
-      const completedAt = assistantEndedAt > 0 ? assistantEndedAt : event.message.timestamp;
+      const completedAt =
+        assistantEndedAt > 0 ? assistantEndedAt : event.message.timestamp;
       const startedAt = Math.min(turnStartedAt || completedAt, completedAt);
-      recordGeneration(m, attributes(ctx.cwd), event.message, startedAt, completedAt, firstTokenAt);
+      recordGeneration(
+        m,
+        attributes(ctx.cwd),
+        event.message,
+        startedAt,
+        completedAt,
+        firstTokenAt,
+      );
     });
 
-    pi.on("tool_execution_start", (event) => {
+    pi.on('tool_execution_start', (event) => {
       toolStarts.set(event.toolCallId, Date.now());
     });
 
-    pi.on("tool_execution_end", async (event, ctx) => {
+    pi.on('tool_execution_end', async (event, ctx) => {
       const startedAt = toolStarts.get(event.toolCallId);
       toolStarts.delete(event.toolCallId);
       if (startedAt === undefined) return;
@@ -578,28 +680,32 @@ function childTelemetry(telemetry: Telemetry): ExtensionFactory {
       const m = await telemetry.instruments();
       if (!m) return;
       m.duration.record(Math.max(0, (completedAt - startedAt) / 1000), {
-        "gen_ai.operation.name": "execute_tool",
-        "gen_ai.tool.name": event.toolName.trim(),
+        'gen_ai.operation.name': 'execute_tool',
+        'gen_ai.tool.name': event.toolName.trim(),
         ...modelAttributes(lastAssistant),
         ...m.identity,
         ...attributes(ctx.cwd),
-        "error.type": event.isError ? "tool_execution_error" : "",
-        "error.category": event.isError ? "sdk_error" : "",
+        'error.type': event.isError ? 'tool_execution_error' : '',
+        'error.category': event.isError ? 'sdk_error' : '',
       });
     });
 
-    pi.on("agent_settled", async (event, ctx) => {
+    pi.on('agent_settled', async (event, ctx) => {
       if (runStartedAt === 0) return;
       const startedAt = runStartedAt;
       runStartedAt = 0;
       const m = await telemetry.instruments();
       if (!m) return;
-      const outcome = event.aborted ? "aborted" : lastAssistant?.stopReason === "error" ? "error" : "completed";
+      const outcome = event.aborted
+        ? 'aborted'
+        : lastAssistant?.stopReason === 'error'
+          ? 'error'
+          : 'completed';
       m.run.record((Date.now() - startedAt) / 1000, {
         ...modelAttributes(lastAssistant),
         ...m.identity,
         ...attributes(ctx.cwd),
-        "pi.subagent.run.outcome": outcome,
+        'pi.subagent.run.outcome': outcome,
       });
       await telemetry.flush();
     });
@@ -613,13 +719,14 @@ export default function (pi: ExtensionAPI) {
   const factory = childTelemetry(telemetry);
   childExtensions().set(CHILD_EXTENSION, factory);
 
-  pi.on("session_start", () => {
+  pi.on('session_start', () => {
     telemetry.setTags(resolveTags(loadSettings(), process.cwd()));
   });
 
-  pi.on("session_shutdown", async () => {
+  pi.on('session_shutdown', async () => {
     // A reloaded copy of this extension may have registered its own already.
-    if (childExtensions().get(CHILD_EXTENSION) === factory) childExtensions().delete(CHILD_EXTENSION);
+    if (childExtensions().get(CHILD_EXTENSION) === factory)
+      childExtensions().delete(CHILD_EXTENSION);
     await telemetry.shutdown();
   });
 }

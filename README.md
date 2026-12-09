@@ -163,12 +163,14 @@ reads `config.env`. Claude Code reads it too, through the
    from creating another token, and the other values come from the saved
    connection:
 
-       cfg=~/.config/agento11y/config.env
-       op read 'op://Private/Grafana agento11y Token/credential' |
-         agento11y login --token-stdin \
-           --endpoint "$(sed -n 's/^AGENTO11Y_ENDPOINT=//p' "$cfg")" \
-           --tenant "$(sed -n 's/^AGENTO11Y_AUTH_TENANT_ID=//p' "$cfg")" \
-           --otlp-endpoint "$(sed -n 's/^AGENTO11Y_OTEL_EXPORTER_OTLP_ENDPOINT=//p' "$cfg")"
+   ```sh
+   cfg=~/.config/agento11y/config.env
+   op read 'op://Private/Grafana agento11y Token/credential' |
+     agento11y login --token-stdin \
+       --endpoint "$(sed -n 's/^AGENTO11Y_ENDPOINT=//p' "$cfg")" \
+       --tenant "$(sed -n 's/^AGENTO11Y_AUTH_TENANT_ID=//p' "$cfg")" \
+       --otlp-endpoint "$(sed -n 's/^AGENTO11Y_OTEL_EXPORTER_OTLP_ENDPOINT=//p' "$cfg")"
+   ```
 
 4. Run `agento11y login` again, choose **Keep this connection** and set
    **Local web UI** back to **Yes**. Login with flags always turns local
@@ -269,5 +271,5 @@ and config files are cribbed from [yoshuawuyts][yoshuawuyts-gpg].
 
 # Get Applications from web
 
-* [1Password](https://agilebits.com/downloads)
-* [Visual Studio Code](https://code.visualstudio.com)
+- [1Password](https://agilebits.com/downloads)
+- [Visual Studio Code](https://code.visualstudio.com)

@@ -18,12 +18,12 @@
 // `packages` in ~/.pi/agent/settings.json, or two copies register the same
 // provider and run separate Claude Code process pools.
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import subscription from "../node_modules/pi-claude-subscription/src/index.ts";
-import { registerClaudeSdkUpdateCheck } from "./lib/claude-sdk-update-check.ts";
+import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
+import subscription from '../node_modules/pi-claude-subscription/src/index.ts';
+import {registerClaudeSdkUpdateCheck} from './lib/claude-sdk-update-check.ts';
 
 export default function (pi: ExtensionAPI): ReturnType<typeof subscription> {
-	const result = subscription(pi);
-	registerClaudeSdkUpdateCheck(pi);
-	return result;
+  const result = subscription(pi);
+  registerClaudeSdkUpdateCheck(pi);
+  return result;
 }

@@ -14,7 +14,7 @@
 // so a child has to match against the text its `input` event gets, which
 // comes before expansion.
 
-import { AsyncLocalStorage } from "node:async_hooks";
+import {AsyncLocalStorage} from 'node:async_hooks';
 
 /** The fields of one `dispatch` task that its child reads. */
 export interface DispatchTask {
@@ -29,26 +29,31 @@ export interface DispatchCall {
   readonly claimed: Set<number>;
 }
 
-const STORAGE = Symbol.for("dotconfig/pi/dispatch-context");
+const STORAGE = Symbol.for('dotconfig/pi/dispatch-context');
 
 function storage(): AsyncLocalStorage<DispatchCall> {
-  const g = globalThis as { [STORAGE]?: AsyncLocalStorage<DispatchCall> };
+  const g = globalThis as {[STORAGE]?: AsyncLocalStorage<DispatchCall>};
   g[STORAGE] ??= new AsyncLocalStorage<DispatchCall>();
   return g[STORAGE];
 }
 
 function toTask(value: unknown): DispatchTask {
-  const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const raw = (value && typeof value === 'object' ? value : {}) as Record<
+    string,
+    unknown
+  >;
   return {
-    task: typeof raw.task === "string" ? raw.task : "",
-    ...(typeof raw.profile === "string" ? { profile: raw.profile } : {}),
-    ...(typeof raw.background === "boolean" ? { background: raw.background } : {}),
+    task: typeof raw.task === 'string' ? raw.task : '',
+    ...(typeof raw.profile === 'string' ? {profile: raw.profile} : {}),
+    ...(typeof raw.background === 'boolean'
+      ? {background: raw.background}
+      : {}),
   };
 }
 
 /** Runs `fn`, one `dispatch` call's execution, with `params` as its call. */
 export function runInDispatch<T>(params: unknown, fn: () => T): T {
-  const tasks = (params as { tasks?: unknown } | undefined)?.tasks;
+  const tasks = (params as {tasks?: unknown} | undefined)?.tasks;
   const call: DispatchCall = {
     tasks: Array.isArray(tasks) ? tasks.map(toTask) : [],
     claimed: new Set(),
@@ -66,9 +71,14 @@ export function currentDispatch(): DispatchCall | undefined {
  * with the same text in one call go to their children in the order the
  * children claim them.
  */
-export function claimDispatchTask(call: DispatchCall | undefined, prompt: string): DispatchTask | undefined {
+export function claimDispatchTask(
+  call: DispatchCall | undefined,
+  prompt: string,
+): DispatchTask | undefined {
   if (!call) return undefined;
-  const index = call.tasks.findIndex((task, i) => !call.claimed.has(i) && task.task === prompt);
+  const index = call.tasks.findIndex(
+    (task, i) => !call.claimed.has(i) && task.task === prompt,
+  );
   if (index === -1) return undefined;
   call.claimed.add(index);
   return call.tasks[index];
