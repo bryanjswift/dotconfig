@@ -1,13 +1,13 @@
 ---
 name: specify-ticket
-description: Read a ticket in full, then grill until the questions implementation depends on are answered.
+description: Read a ticket in full, then grill until the questions that need the user's judgement are answered.
 argument-hint: "<ticket reference>"
 disable-model-invocation: true
 ---
 
 Specify a ticket: answer the questions about its implementation that need
-answering before work can start. A handoff packet is written from this
-conversation afterward; implementation comes later, outside this skill.
+the user's judgement before work can start. A handoff packet is written from
+this conversation afterward; implementation comes later, outside this skill.
 
 ## 1. Identify the ticket
 
@@ -31,8 +31,19 @@ Load the `grilling` and `domain-modeling` skills. If either can't be loaded,
 stop and tell the user which one.
 
 Follow them as written to grill the user about the ticket's implementation,
-with one exception: while grilling, record only what was true before this
-session and can be checked without it, in the tracker or anywhere else.
+with two exceptions.
+
+First, keep the questions at the ticket's altitude: what the change does,
+what it covers, and which part of the system is responsible for what. Each
+question should be one the user can weigh from the ticket, the code as it
+stands and what this session has settled. How the code gets there is the
+implementer's call. A decision of that kind is a **leaf** of the design
+tree, as is one whose answer follows from what's already settled or from the
+project's conventions: note it and move on. When you ask whether you share
+an understanding, list the leaves, so the user can take any of them back.
+
+Second, while grilling, record only what was true before this session and
+can be checked without it, in the tracker or anywhere else.
 What the user clarifies or decides here, glossary terms and ADRs included,
 waits until they confirm you share an understanding.
 
