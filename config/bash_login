@@ -1,66 +1,8 @@
-# Regular Colors
-NONE="\[\033[0;0m\]"    # Color Off
-GREEN="\[\033[0;32m\]"  # Green
-YELLOW="\[\033[0;33m\]" # Yellow
-PURPLE="\[\033[0;35m\]" # Purple
-CYAN="\[\033[0;36m\]"   # Cyan
-###### Prompt Setup ######
-function ps1_git_info {
-  # Parse the active branch from the list of branches
-  function get_git_branch {
-    git branch | awk '/^\*/ { print substr($0, 3, (length - 2)) }'
-  }
-  # Find any tags that point at the current HEAD commit
-  function get_git_tag {
-    git tag --points-at=HEAD | awk '{ printf "["; printf $1; print "]"; }'
-  }
-  # Determine if there are uncommitted changes
-  function get_git_dirty {
-    [[ 0 -eq $(git status --porcelain | wc -l) ]] || echo '*'
-  }
-  # Get the hash of the current commit
-  function get_git_sha {
-    git rev-parse --short HEAD | tr -d "\n"
-  }
-  ## Use the above functions to create a dynamic prompt with git information
-  git branch &>/dev/null
-  if [ 0 -eq $? ]; then
-    echo "$(get_git_tag)($CYAN$(get_git_branch)$PURPLE$(get_git_dirty)$NONE)"
-  else
-    printf ""
-  fi
-}
-function ps1_with_host {
-  PS1="\h$YELLOW \w$NONE$(ps1_git_info): "
-}
-function ps1_with_node {
-  function get_node_hex {
-    echo -n "${GREEN}⬢ ${NONE}$(node -v)"
-  }
-  # Get the current, active, version of node
-  function get_node_version {
-    hash node 2>/dev/null \
-      && get_node_hex \
-      || echo "\h"
-  }
-  PS1="$(get_node_version)${YELLOW} \w$NONE$(ps1_git_info): "
-}
-function ps1_with_python {
-  function get_python_version {
-    echo -n "🐍 $(python --version 2>&1 | cut -d' ' -f2)"
-  }
-  function get_python_info {
-    hash python 2>/dev/null \
-      && get_python_version \
-      || "\h"
-  }
-  PS1="$(get_python_info)${YELLOW} \w$NONE$(ps1_git_info): "
-}
-
-PROMPT_COMMAND=ps1_with_host
-
 ###### Command Line ######
 set -o vi
+# Drop a PROMPT_COMMAND inherited from a parent shell, which exports its
+# own below; otherwise each nested shell adds the same hooks again.
+PROMPT_COMMAND=
 
 ###### Environment Variables ######
 # Source Control variables
