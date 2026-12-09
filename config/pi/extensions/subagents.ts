@@ -46,6 +46,12 @@
 // pi-subagents-patch skill's check-dispatch-text.mjs checks every `from`
 // against the package.
 //
+// Every `dispatch` call also runs inside runInDispatch() from
+// lib/dispatch-context.ts, which keeps the call's tasks where its children's
+// extensions can read them. subagent-telemetry.ts uses them to label each
+// child's metrics with the task that started it. Nothing else depends on it:
+// without it, children run the same and only lose those labels.
+//
 // The runtime's files (run records, patch state, child sessions, workflow
 // runs and worktrees) go under ~/.local/state/pi-subagents instead of
 // ~/.pi/agent, through PI_SUBAGENTS_DIR, unless the environment already sets
@@ -78,6 +84,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as piSubagents from "../node_modules/@nicknisi/pi-subagents/index.ts";
+import { runInDispatch } from "./lib/dispatch-context.ts";
 
 const here = path.dirname(realpathSync(fileURLToPath(import.meta.url)));
 const gpgCheck = path.join(here, "require-gpg-unlocked.ts");
@@ -182,7 +189,8 @@ function rewriteDeep<T>(value: T): T {
 }
 
 // The package registers `dispatch` at load and again on `session_start`, so
-// every registration passes through here.
+// every registration passes through here. Each call also runs inside
+// runInDispatch(), so its children can tell which task started them.
 function withDispatchText(pi: ExtensionAPI): ExtensionAPI {
   const registerTool: ExtensionAPI["registerTool"] = (tool) => {
     if (tool.name !== "dispatch") return pi.registerTool(tool);
@@ -191,7 +199,7 @@ function withDispatchText(pi: ExtensionAPI): ExtensionAPI {
       ...tool,
       description: rewrite(tool.description, DISPATCH_TEXT.description),
       promptGuidelines: tool.promptGuidelines?.map((line) => rewrite(line, DISPATCH_TEXT.promptGuidelines)),
-      execute: async (...args) => rewriteDeep(await execute.apply(tool, args)),
+      execute: async (...args) => rewriteDeep(await runInDispatch(args[1], () => execute.apply(tool, args))),
     });
   };
   return new Proxy(pi, {

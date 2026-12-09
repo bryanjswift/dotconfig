@@ -27,6 +27,13 @@ The examples below assume this repository is checked out at
   [`../agents/hooks/README.md`](../agents/hooks/README.md). If
   the script can't start or doesn't finish, every bash call is blocked until
   that's fixed.
+- `subagent-telemetry.ts` records OpenTelemetry metrics for subagents,
+  which `@grafana/agento11y-pi` doesn't see, with the same metric names and
+  attributes it uses, plus `pi.subagent.*` attributes that tell subagent
+  usage apart and a `pi.subagent.run.duration` histogram. It sends them where
+  agento11y-pi sends its own, and only when agento11y-pi would. Its header
+  comment lists the metrics and attributes, and what to check after updating
+  agento11y-pi.
 - `subagents.ts` loads
   [`@nicknisi/pi-subagents`](https://github.com/nicknisi/pi-extensions/tree/main/packages/subagents),
   which adds the `dispatch` and `fleet` tools for running subagents, so that
@@ -35,7 +42,10 @@ The examples below assume this repository is checked out at
   depends on a local patch to the package, described in
   [`patches/README.md`](patches/README.md), and needs `npm ci` (see Setup).
   Its header comment explains which extensions subagents load and why, and
-  why it rewrites parts of the `dispatch` tool's text to match.
+  why it rewrites parts of the `dispatch` tool's text to match. It also runs
+  each `dispatch` call inside `lib/dispatch-context.ts`, so that
+  `subagent-telemetry.ts` can tell which task started each child. pi doesn't
+  load `lib/` as an extension.
 
 ## Skills
 
