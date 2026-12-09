@@ -41,8 +41,8 @@
 // branch.
 //
 // The copied semantics come from agento11y-pi 0.28.0 (and its SDK). An update
-// can change them without breaking anything here, so check them against the
-// new version after updating it.
+// can change them without breaking anything here; the pi-subagent-telemetry
+// skill (.agents/skills/pi-subagent-telemetry) says how to match them again.
 //
 // The exporter follows agento11y-pi's settings, read the way it reads them:
 // a non-empty environment variable wins over ~/.config/agento11y/config.env,

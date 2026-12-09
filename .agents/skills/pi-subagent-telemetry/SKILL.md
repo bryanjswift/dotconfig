@@ -1,0 +1,100 @@
+---
+name: pi-subagent-telemetry
+description: Keep config/pi's subagent-telemetry.ts matching @grafana/agento11y-pi, so subagents' OpenTelemetry metrics add up with pi's own. Use when updating @grafana/agento11y-pi, pi or @nicknisi/pi-subagents; when subagent metrics in Grafana are missing or differ from the parent session's; or when changing subagent-telemetry.ts or the dispatch context it reads.
+---
+
+# Keeping subagent telemetry matched to agento11y-pi
+
+`@grafana/agento11y-pi` records pi's OpenTelemetry metrics from the events of
+the session it's loaded into. Subagents from `@nicknisi/pi-subagents` run as
+separate sessions in the same process without it, so
+`config/pi/extensions/subagent-telemetry.ts` records their metrics instead.
+`config/pi/extensions/subagents.ts` runs each `dispatch` call inside
+`config/pi/extensions/lib/dispatch-context.ts`, which tells each child the
+task that started it.
+
+Paths are relative to the repository root.
+
+## Derive from agento11y-pi as installed
+
+The current `subagent-telemetry.ts` was written against agento11y-pi 0.28.0.
+Treat it as one past answer, possibly stale, never as the reference. The
+reference is what the installed agento11y-pi does now: read its code and work
+out, from first principles, every metric it records, and when, how and with
+what. Then make the extension meet the objectives below for that behaviour,
+restructuring or rewriting it as freely as the new behaviour calls for. Its
+header comment should describe the result, including the agento11y-pi
+version it was matched against.
+
+## Objectives
+
+These are the specification. Every one holds after your change.
+
+1. **Subagent usage is pi usage.** For a model call or tool call a child
+   makes, the child's points are indistinguishable from the points
+   agento11y-pi would record for the same call in the parent session, apart
+   from the `pi.subagent.*` attributes. Same metric names, units,
+   descriptions and bucket boundaries; same attribute keys and the same
+   values for them (operation names, token types, error types and
+   categories, model and provider, agent name and version, and every tag
+   agento11y-pi attaches, resolved at the same moment it resolves them); same
+   resource and instrumentation scope, so queries over pi's metrics include
+   the children's. When agento11y-pi records a metric the extension doesn't,
+   add it for children.
+2. **Subagent attributes.** Every child point carries `pi.subagent.origin`:
+   `dispatch` when the child matched a task of the `dispatch` call that
+   started it, `other` otherwise (inline `&` tasks, `/again`, resumed runs).
+   A matched child adds `pi.subagent.profile` when its task named a profile,
+   and `pi.subagent.background`. `pi.subagent.worktree` reflects whether the
+   child actually runs in a pi-subagents worktree, since a profile can turn
+   one on without the task saying so. Metrics carry only attributes with a
+   small, fixed set of values: a task's label, a tool call's id and similar
+   per-call text belong on spans if anywhere, because each distinct value is
+   a new series.
+3. **Run metric.** `pi.subagent.run.duration` records one point per child
+   run, with `pi.subagent.run.outcome` of `completed`, `error` or `aborted`,
+   and bucket boundaries that span runs of seconds to an hour.
+4. **Same destination, same conditions.** The extension exports exactly when
+   agento11y-pi exports metrics, to the same place with the same
+   authentication, reading agento11y-pi's settings with its precedence and
+   following its local mode. Use agento11y-pi's own meter if a version
+   exposes one; until then, the extension runs its own pipeline.
+5. **One count per call.** If agento11y-pi starts recording subagents itself,
+   the extension steps aside for whatever it covers, so nothing is counted
+   twice.
+6. **Telemetry never changes subagents.** Exporting failures stay silent and
+   children run the same with or without the dispatch context. One pipeline
+   serves every child in the process. Children are disposed without
+   `session_shutdown`, so each child run ends with a flush, and the pipeline
+   shuts down with the parent session.
+
+## Checking
+
+Run `npm run check` in `config/pi`, then, from the repository root:
+
+```sh
+node .agents/skills/pi-subagent-telemetry/scripts/compare-metrics.mjs
+```
+
+It runs one `pi -p --no-session` session with the user's pi setup and a
+cheap model (`--model provider/id` picks another when the default isn't
+available). Environment overrides send both agento11y-pi's and
+the extension's exports to a local endpoint the script starts, so nothing
+reaches Grafana. The parent dispatches four tasks: plain with a tool call,
+with a profile, in a worktree, and in the background. The script takes the
+parent's points as the reference and lists every difference in the
+children's: missing metrics, attribute keys, session-level values, units,
+scope, resource, and the `pi.subagent.*` attributes and run count. It exits
+0 with no differences, 1 with differences and 2 when inconclusive, and
+writes `report.txt` and the raw `requests.jsonl` to the run folder it prints.
+
+The script compares only what this run exercises. A difference is acceptable
+only when it comes from something the children didn't do in this run, such
+as a skill load. Cover what the run doesn't exercise, such as error and
+aborted outcomes, `origin=other`, and any new agento11y-pi behaviour, by
+reading the code paths or by extending the script's tasks.
+
+You're done when `npm run check` passes, the script reports no differences
+(or only differences you've explained as above), and you've checked every
+objective against the installed agento11y-pi's behaviour, not just the
+script's output.

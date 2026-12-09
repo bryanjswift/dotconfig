@@ -32,8 +32,9 @@ The examples below assume this repository is checked out at
   attributes it uses, plus `pi.subagent.*` attributes that tell subagent
   usage apart and a `pi.subagent.run.duration` histogram. It sends them where
   agento11y-pi sends its own, and only when agento11y-pi would. Its header
-  comment lists the metrics and attributes, and what to check after updating
-  agento11y-pi.
+  comment lists the metrics and attributes. The `pi-subagent-telemetry`
+  skill in `../../.agents/skills` keeps it matched to agento11y-pi after
+  updates.
 - `subagents.ts` loads
   [`@nicknisi/pi-subagents`](https://github.com/nicknisi/pi-extensions/tree/main/packages/subagents),
   which adds the `dispatch` and `fleet` tools for running subagents, so that
