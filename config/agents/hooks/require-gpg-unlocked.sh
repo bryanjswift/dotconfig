@@ -51,8 +51,8 @@ deny() {
 
 command -v jq >/dev/null 2>&1 || allow
 
-cmd=$(printf '%s' "$payload" |
-  jq -r '.tool_input.command // .toolCall.args.CommandLine // empty' 2>/dev/null) || allow
+cmd=$(printf '%s' "$payload" \
+  | jq -r '.tool_input.command // .toolCall.args.CommandLine // empty' 2>/dev/null) || allow
 cwd=$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)
 [ -n "$cmd" ] || allow
 [ -n "$cwd" ] && [ -d "$cwd" ] || cwd=$PWD
@@ -128,7 +128,7 @@ effective() {
 # Deny `git config` calls that write, unset or remove signing settings.
 # Reads such as `git config --bool commit.gpgsign` are allowed.
 check_config() {
-  local args a key= op= i n
+  local args a key='' op='' i n
   args=("$@")
   n=${#args[@]}
   for ((i = 0; i < n; i++)); do
@@ -136,10 +136,12 @@ check_config() {
     case "$a" in
       --unset | --unset-all | unset | --replace-all | --add | set | \
         --remove-section | remove-section | --rename-section | rename-section)
-        op=$a ;;
+        op=$a
+        ;;
       -e | --edit | edit) deny_config "git config $a" ;;
       commit | gpg)
-        case "$op" in *section*) deny_config "git config $op $a" ;; esac ;;
+        case "$op" in *section*) deny_config "git config $op $a" ;; esac
+        ;;
       commit.gpgsign | gpg.*)
         key=$a
         if [ -n "$op" ]; then
@@ -164,10 +166,20 @@ check_git() {
   cfgs=()
   while [ $# -gt 0 ]; do
     case "$1" in
-      -C) dir=${2-}; shift 2 || return 0 ;;
-      -C*) dir=${1#-C}; shift ;;
-      -c | --config-env) cfgs+=("$1" "${2-}"); shift 2 || return 0 ;;
-      --config-env=*) cfgs+=("$1"); shift ;;
+      -C)
+        dir=${2-}
+        shift 2 || return 0
+        ;;
+      -C*)
+        dir=${1#-C}; shift
+        ;;
+      -c | --config-env)
+        cfgs+=("$1" "${2-}")
+        shift 2 || return 0
+        ;;
+      --config-env=*)
+        cfgs+=("$1"); shift
+        ;;
       --git-dir | --work-tree | --namespace | --exec-path) shift 2 || return 0 ;;
       -*) shift ;;
       *) break ;;
@@ -215,11 +227,11 @@ check_git() {
       --no-gp*) [[ --no-gpg-sign == "$a"* ]] && deny_bypass "$a" ;;
     esac
   done
-  [ "$(effective "$dir" --bool commit.gpgsign)" = true ] ||
-    deny_bypass "commit.gpgsign is off for this command"
+  [ "$(effective "$dir" --bool commit.gpgsign)" = true ] \
+    || deny_bypass "commit.gpgsign is off for this command"
   for k in $signing_keys; do
-    [ "$(baseline "$dir" "$k")" = "$(effective "$dir" "$k")" ] ||
-      deny_bypass "$k is overridden for this command"
+    [ "$(baseline "$dir" "$k")" = "$(effective "$dir" "$k")" ] \
+      || deny_bypass "$k is overridden for this command"
   done
 
   case "$(baseline "$dir" gpg.format)" in
@@ -259,23 +271,35 @@ check_command() {
     # precommand modifiers.
     while [ $# -gt 0 ]; do
       case "$1" in
-        [A-Za-z_]*=*) envs+=("$1"); shift ;;
-        env) shift
+        [A-Za-z_]*=*)
+          envs+=("$1"); shift
+          ;;
+        env)
+          shift
           while [ $# -gt 0 ]; do
             case "$1" in
-              -u) envs=(-u "${2-}" ${envs[@]+"${envs[@]}"}); shift 2 || break ;;
-              -i | - | --ignore-environment) envs=(-i ${envs[@]+"${envs[@]}"}); shift ;;
+              -u)
+                envs=(-u "${2-}" ${envs[@]+"${envs[@]}"})
+                shift 2 || break
+                ;;
+              -i | - | --ignore-environment)
+                envs=(-i ${envs[@]+"${envs[@]}"}); shift
+                ;;
               -*) shift ;;
               *) break ;;
             esac
-          done ;;
+          done
+          ;;
         command | exec | nohup | time | sudo | noglob | nocorrect) shift ;;
         *) break ;;
       esac
     done
     [ $# -gt 0 ] || continue
     case "$1" in
-      git | */git) shift; check_git "$@" ;;
+      git | */git)
+        shift
+        check_git "$@"
+        ;;
     esac
   done <<EOF
 $(printf '%s\n' "$1" | sed -E 's/(\&\&|\|\||[;|&(){}]|\$\(|`)/\n/g')

@@ -37,7 +37,9 @@ OUT_ROOT=${OUT_ROOT:-${TMPDIR:-/tmp}/pi-subagents-guardrail-check}
 DIAG_EXT=$SCRIPT_DIR/probe-diagnostics.ts
 
 for c in pi python3 git; do
-  command -v "$c" >/dev/null || { echo "Missing command: $c" >&2; exit 1; }
+  command -v "$c" >/dev/null || {
+    echo "Missing command: $c" >&2; exit 1
+  }
 done
 
 RUN=${OUT_ROOT%/}/$(date +%Y%m%d-%H%M%S)
@@ -81,7 +83,7 @@ status=0
   PI_SUBAGENTS_DIR="$RUN/subagents" PROBE_DIAG_LOG="$RUN/diagnostics.jsonl" \
     pi -p --session-dir "$RUN/sessions" ${PARENT_MODEL:+--model "$PARENT_MODEL"} \
     -e "$DIAG_EXT" "$PROMPT"
-) > "$RUN/pi-output.txt" 2> "$RUN/pi-stderr.txt" || status=$?
+) >"$RUN/pi-output.txt" 2>"$RUN/pi-stderr.txt" || status=$?
 [ "$status" -eq 0 ] || echo "pi exited with status $status; see $RUN/pi-stderr.txt"
 
 echo

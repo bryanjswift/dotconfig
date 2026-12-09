@@ -90,8 +90,8 @@ token_from_config_env() {
     value=$(trim "${line#*=}")
     quote=${value:0:1}
     rest=${value:1}
-    if [ ${#value} -ge 2 ] && { [ "$quote" = '"' ] || [ "$quote" = "'" ]; } &&
-      [ "${rest#*"$quote"}" != "$rest" ]; then
+    if [ ${#value} -ge 2 ] && { [ "$quote" = '"' ] || [ "$quote" = "'" ]; } \
+      && [ "${rest#*"$quote"}" != "$rest" ]; then
       value=${rest%%"$quote"*}
     elif [ "${value#* \#}" != "$value" ]; then
       value=${value%%" #"*}

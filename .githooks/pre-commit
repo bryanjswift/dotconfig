@@ -9,7 +9,9 @@
 # - ShellCheck and shfmt check shell scripts: *.sh, *.bash, the sourced
 #   *.bashrc fragments and bash_login, and any file with a sh, bash, dash or
 #   ksh shebang. Files without a shebang are checked as bash. ShellCheck
-#   reports warnings and errors, not its info and style notes.
+#   reports warnings and errors, not its info and style notes. shfmt
+#   expects two-space indentation, indented case branches, and operators
+#   such as && and | at the start of a continuation line.
 #
 # A tool that isn't installed is skipped with a message, and the commit goes
 # ahead. The checks read each file as it is in the working tree, so a file
@@ -44,10 +46,10 @@ while IFS= read -r -d '' file; do
     shell_files+=("$file")
   else
     case $file in
-    *.sh | *.bash | *.bashrc | bash_login | */bash_login)
-      shell_files+=("$file")
-      no_shebang+=("$file")
-      ;;
+      *.sh | *.bash | *.bashrc | bash_login | */bash_login)
+        shell_files+=("$file")
+        no_shebang+=("$file")
+        ;;
     esac
   fi
 done < <(git diff --cached --name-only --diff-filter=ACMR -z)
@@ -68,8 +70,9 @@ if ((${#shell_files[@]} > 0)); then
   fi
 
   if command -v shfmt >/dev/null 2>&1; then
-    if ! shfmt --indent 2 --diff "${shell_files[@]}"; then
-      printf 'pre-commit: fix with: shfmt --indent 2 --write <file>, then stage the changes.\n' >&2
+    shfmt_args=(--indent 2 --case-indent --binary-next-line)
+    if ! shfmt "${shfmt_args[@]}" --diff "${shell_files[@]}"; then
+      printf 'pre-commit: fix with: shfmt %s --write <file>, then stage the changes.\n' "${shfmt_args[*]}" >&2
       status=1
     fi
   else

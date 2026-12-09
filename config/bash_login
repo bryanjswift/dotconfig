@@ -1,13 +1,9 @@
 # Regular Colors
-NONE="\[\033[0;0m\]"          # Color Off
-BLACK="\[\033[0;30m\]"        # Black
-RED="\[\033[0;31m\]"          # Red
-GREEN="\[\033[0;32m\]"        # Green
-YELLOW="\[\033[0;33m\]"       # Yellow
-BLUE="\[\033[0;34m\]"         # Blue
-PURPLE="\[\033[0;35m\]"       # Purple
-CYAN="\[\033[0;36m\]"         # Cyan
-WHITE="\[\033[0;37m\]"        # White
+NONE="\[\033[0;0m\]"    # Color Off
+GREEN="\[\033[0;32m\]"  # Green
+YELLOW="\[\033[0;33m\]" # Yellow
+PURPLE="\[\033[0;35m\]" # Purple
+CYAN="\[\033[0;36m\]"   # Cyan
 ###### Prompt Setup ######
 function ps1_git_info {
   # Parse the active branch from the list of branches
@@ -20,18 +16,18 @@ function ps1_git_info {
   }
   # Determine if there are uncommitted changes
   function get_git_dirty {
-    [[ 0 -eq `git status --porcelain | wc -l` ]] || echo '*'
+    [[ 0 -eq $(git status --porcelain | wc -l) ]] || echo '*'
   }
   # Get the hash of the current commit
   function get_git_sha {
     git rev-parse --short HEAD | tr -d "\n"
   }
   ## Use the above functions to create a dynamic prompt with git information
-  git branch &> /dev/null;
+  git branch &>/dev/null
   if [ 0 -eq $? ]; then
-    echo "$(get_git_tag)($CYAN$(get_git_branch)$PURPLE$(get_git_dirty)$NONE)";
+    echo "$(get_git_tag)($CYAN$(get_git_branch)$PURPLE$(get_git_dirty)$NONE)"
   else
-    printf "";
+    printf ""
   fi
 }
 function ps1_with_host {
