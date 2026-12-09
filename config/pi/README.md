@@ -17,7 +17,12 @@ The examples below assume this repository is checked out at
   from `node_modules` with a local patch that lists Claude models newer than
   the package's bundled snapshot when pi starts. The patch is described in
   [`patches/README.md`](patches/README.md); it needs `npm ci` (see Setup),
-  and the package must not also be listed in pi's `packages`.
+  and the package must not also be listed in pi's `packages`. It also runs
+  `lib/claude-sdk-update-check.ts`, which warns once per pi launch when npm's
+  `latest` `@anthropic-ai/claude-agent-sdk` is newer than the installed copy,
+  whose bundled `claude` binary the provider runs. The lookup runs in the
+  background, and a failed or slow lookup shows nothing. Its header comment
+  explains why it compares with npm and not with the `claude` on `$PATH`.
 - `lmstudio.ts` adds the `lmstudio` provider for LM Studio on
   `ncase.home.arpa:1234`, listing the models currently loaded there. Its
   header comment explains the host name and the request settings it relies

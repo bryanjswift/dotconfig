@@ -126,4 +126,8 @@ The package ships only TypeScript source, so there's no `dist/` to patch.
 
 Delete the patch and `../extensions/claude-subscription.ts`, and list the
 package in pi's `packages` again, if a release registers its models from
-pi's catalog at load.
+pi's catalog at load. That also drops the Agent SDK update check that
+`claude-subscription.ts` sets up (`../extensions/lib/claude-sdk-update-check.ts`):
+it finds the SDK through this package's `node_modules`, so it can't follow
+the package to `packages`. Decide then whether to keep loading the package
+from here, unpatched, to keep the check.
