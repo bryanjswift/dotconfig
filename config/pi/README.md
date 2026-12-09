@@ -59,6 +59,10 @@ pi loads each folder in `skills/` that holds a `SKILL.md`. These skills use
 pi's subagents or are about pi itself, so they live here instead of with the
 skills shared with Claude Code in [`../agents/skills`](../agents/skills).
 
+- `council` asks Claude Fable, GPT Astra and Gemini Neon, as parallel
+  subagents, for independent advice on a design decision, then reports where
+  they agree and disagree. `SOURCE.md` records the upstream skill it's
+  adapted from.
 - `supervise-ticket` follows `implement-ticket`, but hands each step of the
   work plan to a `worker-bee` subagent (`agents/worker-bee.md`) and commits
   the diffs that come back.
