@@ -572,13 +572,13 @@ function recordGeneration(
   firstTokenAt: number,
 ): void {
   const identity = {...modelAttributes(message), ...m.identity, ...subagent};
-  const failed =
-    message.errorMessage !== undefined && message.errorMessage !== '';
+  const errorMessage = message.errorMessage ?? '';
+  const failed = errorMessage !== '';
   m.duration.record(Math.max(0, (completedAt - startedAt) / 1000), {
     'gen_ai.operation.name': 'streamText',
     ...identity,
     'error.type': failed ? 'provider_call_error' : '',
-    'error.category': failed ? errorCategory(message.errorMessage!) : '',
+    'error.category': failed ? errorCategory(errorMessage) : '',
   });
   const usage = message.usage;
   const tokenTypes: Array<[string, number | undefined]> = [

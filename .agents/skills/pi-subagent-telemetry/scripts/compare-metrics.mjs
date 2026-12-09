@@ -41,7 +41,7 @@ const say = (line = '') => {
   console.log(line);
 };
 function finish(code) {
-  fs.writeFileSync(path.join(outDir, 'report.txt'), report.join('\n') + '\n');
+  fs.writeFileSync(path.join(outDir, 'report.txt'), `${report.join('\n')}\n`);
   console.log(`\nRun folder: ${outDir}`);
   process.exit(code);
 }
@@ -56,11 +56,11 @@ const server = http.createServer((req, res) => {
     const body = Buffer.concat(chunks);
     fs.appendFileSync(
       requestsFile,
-      JSON.stringify({
+      `${JSON.stringify({
         url: req.url,
         type,
         body: body.toString(type.includes('json') ? 'utf8' : 'base64'),
-      }) + '\n',
+      })}\n`,
     );
     res.writeHead(200, {'content-type': 'application/json'});
     res.end('{}');
