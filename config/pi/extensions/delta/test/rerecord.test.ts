@@ -234,7 +234,6 @@ describe('a reply in flight when pi exited (part 1)', () => {
   for (const [method, nth, timing, step] of [
     ['markFenced', 1, 'after', 'after the first record is marked at connect'],
     ['markFenced', 4, 'after', 'after the last record is marked at connect'],
-    ['markFenced', 5, 'after', 'after a fenced user message is marked'],
     ['rewriteTail', 1, 'before', 'before the new turn is journalled'],
     ['rewriteTail', 1, 'after', 'after the new turn is journalled'],
     ['markSent', 2, 'after', 'after the new turn was handed to delta'],
@@ -260,33 +259,10 @@ describe('a reply in flight when pi exited (part 1)', () => {
     });
   }
 
-  it('loses only a fenced user message to a crash before it is marked', async () => {
-    // The one window: Delta answered `fenced` and pi died before reading the
-    // answer, so a resend comes back `duplicate`. Other records of an ended
-    // turn are marked before they are sent and are safe; a user message is
-    // not, because Delta has been seen to record one that names an ended
-    // turn (e2e3), although the contract says it is fenced, as here.
+  it('records the user message once, in the turn it was said in', async () => {
+    // Delta records a user message whatever turn it names (contract 3.2).
     await withFake(async (fake, sessions) => {
       await cutShort(fake);
-      fake.script({receiptDelayMs: 30});
-      const b = newSession(fake, {
-        checkout: REPO_CHECKOUT(fake.root),
-        pid: 3_999_951,
-      });
-      const crash = crashWhen(fake, b.session, 'markFenced', 5, 'before');
-      await waitFor(crash.crashed, 'the crash');
-      await sleep(100);
-      fake.script({});
-      const {session} = privateSession(fake, sessions);
-      await drained(session, 'drained after the crash');
-      assert.deepEqual(written(fake), EXPECTED.slice(1));
-    });
-  });
-
-  it('records the rest once where Delta records the user message (live)', async () => {
-    await withFake(async (fake, sessions) => {
-      await cutShort(fake);
-      fake.script({recordUserMessagesInEndedTurns: true});
       const {session} = privateSession(fake, sessions);
       await drained(session);
       assert.deepEqual(written(fake), EXPECTED);

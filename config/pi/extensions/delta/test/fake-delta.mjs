@@ -32,10 +32,6 @@
 //   watchReadyDelayMs: n          thread watch waits n ms before `ready`
 //   delays: {"<group> <command>": n}  one-shot commands wait n ms first;
 //                                 their PIDs go to oneshot-pids.jsonl
-//   recordUserMessagesInEndedTurns: true  a `user_message` naming a turn
-//                                 that has ended is recorded, as the e2e3
-//                                 live run saw; by default it is fenced, as
-//                                 the contract's turn-protocol table says
 //   capture: {                    `thread capture`; its PIDs go to
 //     startDelayMs, stopDelayMs   oneshot-pids.jsonl. Wait before doing
 //                                 anything,
@@ -73,6 +69,19 @@
 // `producer.turn` events only for its own producer (events stored with a
 // `producer` key), and `turn` events for the whole thread, starting with the
 // thread's state after `live`.
+//
+// What a record does follows the resend probe (contract 3.2 and 3.10): agent
+// records (`agent_message`, `agent_thought`, `tool_call_update`, `idle`)
+// naming a turn that isn't running are `fenced`, but a `user_message` is
+// recorded whatever turn it names. A `tool_call_update` for a call that a
+// different turn of the producer stored is `fenced` even while its own turn
+// runs, and writes nothing. A message sent again under the same `messageId`,
+// in any turn, replaces that message where it first appeared; `content` that
+// is `null`, `[]` or only empty text removes it, and omitting `content`
+// changes nothing. What the thread shows as a result is kept per thread in
+// `shown` (one entry per message or tool call, in the order they first
+// appeared, removed ones marked); the fake doesn't merge adjacent messages
+// as Delta does.
 
 import {
   appendFileSync,
@@ -980,7 +989,20 @@ function appendOne(line, source, externalId, given) {
         user: null,
       });
     } else if (ts !== undefined) {
-      if (p.turn?.sequence === ts && p.turn.status === 'running') {
+      if (
+        u.sessionUpdate === 'tool_call_update' &&
+        p.records.some(
+          (r) =>
+            r.disposition === 'recorded' &&
+            r.update?.sessionUpdate === 'tool_call_update' &&
+            r.update.toolCallId === u.toolCallId &&
+            r.turnSequence !== ts,
+        )
+      ) {
+        // Stored by another turn, which has ended: Delta takes no more
+        // updates to the call, and the running turn carries on.
+        disposition = 'fenced';
+      } else if (p.turn?.sequence === ts && p.turn.status === 'running') {
         if (u.sessionUpdate === 'state_update' && u.state === 'idle') {
           p.turn.status = 'finished';
           pushEvent(
@@ -996,12 +1018,7 @@ function appendOne(line, source, externalId, given) {
             user: null,
           });
         }
-      } else if (
-        !(
-          u.sessionUpdate === 'user_message' &&
-          sc.recordUserMessagesInEndedTurns
-        )
-      ) {
+      } else if (u.sessionUpdate !== 'user_message') {
         disposition = 'fenced';
       }
     } else if (
@@ -1013,11 +1030,60 @@ function appendOne(line, source, externalId, given) {
     }
     p.nextSequence++;
     p.records.push({...rec, disposition});
+    if (disposition === 'recorded') show(t, k, u);
     if (u.sessionUpdate === 'session_info_update' && u.title) t.title = u.title;
     t.url ??= `https://delta.dev/join/${threadId}`;
     t.uploadedAt ??= Date.now();
     return {receipt: receipt(disposition)};
   });
+}
+
+/** Text of a message's content, or undefined when it clears the message. */
+function messageText(content) {
+  if (!Array.isArray(content)) return undefined;
+  const text = content
+    .filter((b) => b?.type === 'text' && typeof b.text === 'string')
+    .map((b) => b.text)
+    .join('');
+  return text === '' ? undefined : text;
+}
+
+/** Updates what thread `t` shows for a record producer `k` got recorded. */
+function show(t, k, u) {
+  t.shown ??= [];
+  if (
+    ['user_message', 'agent_message', 'agent_thought'].includes(u.sessionUpdate)
+  ) {
+    if (!('content' in u)) return; // unchanged
+    const key = `${k}|message|${u.messageId}`;
+    let entry = t.shown.find((e) => e.key === key);
+    if (!entry) {
+      entry = {key, kind: u.sessionUpdate, id: u.messageId};
+      t.shown.push(entry);
+    }
+    const text = messageText(u.content);
+    entry.removed = text === undefined;
+    entry.text = text ?? '';
+    return;
+  }
+  if (u.sessionUpdate === 'tool_call_update') {
+    const key = `${k}|tool|${u.toolCallId}`;
+    let entry = t.shown.find((e) => e.key === key);
+    if (!entry) {
+      entry = {key, kind: 'tool_call', id: u.toolCallId, removed: false};
+      t.shown.push(entry);
+    }
+    for (const field of ['name', 'title', 'kind', 'status', 'rawInput']) {
+      if (u[field] !== undefined) {
+        entry[field === 'kind' ? 'toolKind' : field] = u[field];
+      }
+    }
+    if (Array.isArray(u.content)) {
+      entry.output = u.content
+        .map((c) => (c?.content?.type === 'text' ? c.content.text : ''))
+        .join('');
+    }
+  }
 }
 
 async function append() {

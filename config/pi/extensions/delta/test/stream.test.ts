@@ -42,14 +42,9 @@ function text(r: DeltaRecord): string {
   return c?.[0]?.text ?? '';
 }
 
-/** What the thread shows for each message ID: its last recorded content. */
-function thread(fake: FakeDelta): Map<string, string> {
-  const shown = new Map<string, string>();
-  for (const r of records(fake)) {
-    const id = messageId(r);
-    if (r.disposition === 'recorded' && id) shown.set(id, text(r));
-  }
-  return shown;
+/** What the thread shows, as the fake models Delta: [kind, text] in order. */
+function thread(fake: FakeDelta): [string, string | undefined][] {
+  return fake.shown().map((item) => [item.kind, item.text]);
 }
 
 /** A clock that runs with real time and can be moved forward. */
@@ -169,7 +164,8 @@ describe('streaming replies (part 2)', () => {
       );
       assert.deepEqual(finals, expected);
       assert.equal(
-        thread(fake).get(messageId(answer[0] as DeltaRecord) as string),
+        fake.shown().find((m) => m.id === messageId(answer[0] as DeltaRecord))
+          ?.text,
         'Hello world',
       );
       assert.ok(contiguous(records(fake).map((r) => r.sequence)));
@@ -178,7 +174,7 @@ describe('streaming replies (part 2)', () => {
 
   it('records the same thread as before when every partial is skipped', async () => {
     const run = async (intervalMs: number) => {
-      let shown: Map<string, string> = new Map();
+      let shown: [string, string | undefined][] = [];
       await withFake(async (fake, sessions) => {
         const c = clock();
         const {session, host} = privateSession(fake, sessions, {
@@ -207,7 +203,11 @@ describe('streaming replies (part 2)', () => {
     };
     const off = await run(0);
     const on = await run(1000);
-    assert.deepEqual([...on.values()], [...off.values()]);
+    assert.deepEqual(on, off);
+    assert.deepEqual(off, [
+      ['user_message', 'a question'],
+      ['agent_message', 'xyzw'],
+    ]);
   });
 
   it('widens the interval as the reply grows, and stops streaming a long one', async () => {

@@ -54,6 +54,8 @@ export interface FakeState {
       /** A child's reference, `<root>#s=<shareKey>`. */
       reference?: string;
       worktreeMode?: 'shared' | 'isolated' | 'none';
+      /** What the thread shows; see `FakeDelta.shown`. */
+      shown?: (ShownItem & {key: string; removed: boolean})[];
     }
   >;
   producers: Record<string, FakeProducer>;
@@ -69,6 +71,22 @@ export interface FakeState {
   conflicts?: {sequence: number; stored: unknown; sent: unknown}[];
   /** `thread capture`: running while it has `startedAt` and no `endedAt`. */
   captures?: FakeCapture[];
+}
+
+/**
+ * A message or tool call as the thread shows it: a message's last text, a
+ * tool call's fields as its updates left them. In the order each first
+ * appeared.
+ */
+export interface ShownItem {
+  kind: 'user_message' | 'agent_message' | 'agent_thought' | 'tool_call';
+  /** The `messageId` or `toolCallId`. */
+  id: string;
+  text?: string;
+  status?: string;
+  title?: string;
+  /** A tool call's output text. */
+  output?: string;
 }
 
 export interface FakeCapture {
@@ -162,6 +180,18 @@ export class FakeDelta {
 
   threadOf(externalId: string): string | undefined {
     return this.producer(externalId)?.threadId;
+  }
+
+  /**
+   * What the thread shows, as the fake models Delta: each message and tool
+   * call once, where it first appeared, as later records left it; removed
+   * messages left out. Session 1's thread unless another is named.
+   */
+  shown(threadId = this.threadOf('session-1')): ShownItem[] {
+    if (!threadId) return [];
+    return (this.state().threads[threadId]?.shown ?? [])
+      .filter((e) => !e.removed)
+      .map(({key: _key, removed: _removed, ...item}) => item);
   }
 
   /** One-shot commands slowed down by the `delays` script key. */

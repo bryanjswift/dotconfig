@@ -429,7 +429,8 @@ describe('sequence and durability', () => {
       );
       assert.ok(late, 'sent');
       assert.equal(late.turnSequence, 1);
-      assert.equal(late.disposition, 'fenced');
+      // Delta records a user message whatever turn it names (contract 3.2).
+      assert.equal(late.disposition, 'recorded');
     });
   });
 });
