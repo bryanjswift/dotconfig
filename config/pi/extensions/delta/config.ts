@@ -25,6 +25,8 @@ export interface DeltaConfig {
   deltaBinary: string;
   /** `--source` for every producer command. `thread capture` accepts only `pi`. */
   source: string;
+  /** Whether the footer shows the state as one symbol or in words, after `Δ`. */
+  footer: 'symbol' | 'words';
   /** `--participate` name shown to collaborators while the watch runs. */
   participateName: string;
   /** `--acknowledge` for `thread append`. */
@@ -55,6 +57,7 @@ export function defaultConfig(agentDir: string): DeltaConfig {
     defaultMode: 'manual',
     deltaBinary: 'delta',
     source: 'pi',
+    footer: 'symbol',
     participateName: 'pi',
     acknowledge: 'server',
     pausePolicy: 'queue',
@@ -171,6 +174,8 @@ function applyFile(
   config.participateName = str('participateName') ?? config.participateName;
   config.acknowledge =
     oneOf('acknowledge', ['server', 'local'] as const) ?? config.acknowledge;
+  config.footer =
+    oneOf('footer', ['symbol', 'words'] as const) ?? config.footer;
   config.pausePolicy =
     oneOf('pausePolicy', ['queue'] as const) ?? config.pausePolicy;
   config.remoteActivity =

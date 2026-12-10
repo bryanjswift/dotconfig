@@ -242,7 +242,7 @@ stops it.
 
 ### Footer
 
-The footer shows `Δ` and one symbol, and `/delta status` has the words:
+The footer shows `Δ` and one symbol, and `/delta status` has the detail:
 
 | Footer | Meaning                                                                                                                                                         |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -255,6 +255,10 @@ The footer shows `Δ` and one symbol, and `/delta status` has the words:
 
 A number after the symbol counts the records waiting to be sent. Connected,
 it appears from 10 up.
+
+With `"footer": "words"` in `~/.pi/agent/delta.json` the state is spelled out
+after the `Δ`: `Δ synced`, `Δ synced, no file sync`, `Δ connecting`,
+`Δ not shared`, `Δ offline`, `Δ paused (3 queued)`, `Δ signed out` and so on.
 
 ### Commands
 
@@ -300,6 +304,7 @@ from the thread. The pi session still has it.
 | `defaultMode`          | `"manual"`  | The mode for a checkout with a remote whose settings name none. `"manual"` or `"private"`. |
 | `remoteActivity`       | `"context"` | `"off"` keeps other participants' activity out of the agent's context.                     |
 | `toolOutputLimit`      | `100000`    | Bytes of output sent per tool call.                                                        |
+| `footer`               | `"symbol"`  | `"words"` spells the footer's state out after the `Δ`.                                     |
 | `participateName`      | `"pi"`      | The name collaborators see for this session.                                               |
 | `deltaBinary`          | `"delta"`   | The `delta` executable to run.                                                             |
 | `stateDir`             | `"delta"`   | Where journals and state go, relative to `~/.pi/agent`.                                    |

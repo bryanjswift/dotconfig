@@ -806,3 +806,26 @@ describe('a computer without delta', () => {
     });
   });
 });
+
+describe('the footer setting', () => {
+  it('shows the state in words after the mark when set to words', async () => {
+    await withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions, {
+        config: testConfig(fake, {footer: 'words'}),
+      });
+      simpleRun(session, host, 'hello', 'hi');
+      await waitFor(
+        () =>
+          session.status().connection === 'connected' &&
+          session.status().queued === 0 &&
+          session.status().mount.state === 'mounted',
+        'synced',
+      );
+      assert.equal(session.statusLine(), 'Δ synced');
+      session.pause();
+      await waitFor(() => session.status().connection === 'paused', 'paused');
+      simpleRun(session, host, 'more', 'ok');
+      assert.match(session.statusLine() ?? '', /^Δ paused \(\d+ queued\)$/);
+    });
+  });
+});

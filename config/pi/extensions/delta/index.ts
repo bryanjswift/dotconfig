@@ -36,7 +36,8 @@
 // The footer shows `Δ` and one symbol: `●` connected, `◐` connected but the
 // checkout's files aren't syncing (a notice gives the reason once), `◌`
 // connecting, `○` not connected, `‖` paused, `!` a problem. A number after
-// it counts the records waiting to be sent.
+// it counts the records waiting to be sent. The `footer` setting can spell
+// the state out in words instead.
 //
 // State is per session in `<agentDir>/delta/` (the `stateDir` setting): the
 // thread's identity, a journal of records written before they are sent, a

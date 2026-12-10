@@ -290,20 +290,57 @@ const GIVE_UP_STATES = new Set<ConnectionState>([
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** The footer's mark and state symbols. See `statusLine`. */
+/** What the footer can say. See `statusLine`. */
+type FooterState =
+  | 'synced'
+  | 'conversationOnly'
+  | 'connecting'
+  | 'manual'
+  | 'idle'
+  | 'offline'
+  | 'notInstalled'
+  | 'elsewhere'
+  | 'pausing'
+  | 'paused'
+  | 'signedOut'
+  | 'incompatible'
+  | 'error';
+
 export const FOOTER_MARK = 'Δ';
-export const FOOTER = {
-  /** Connected, conversation and files syncing. */
+
+/** The `footer: "symbol"` setting: one symbol, several states share one. */
+const FOOTER_SYMBOL: Record<FooterState, string> = {
   synced: '●',
-  /** Connected, but the checkout's files aren't syncing. */
   conversationOnly: '◐',
   connecting: '◌',
-  /** Not connected: manual, nothing sent yet, offline, or no `delta`. */
-  off: '○',
+  manual: '○',
+  idle: '○',
+  offline: '○',
+  notInstalled: '○',
+  elsewhere: '○',
+  pausing: '‖',
   paused: '‖',
-  /** Signed out, versions incompatible, or an error. */
-  problem: '!',
-} as const;
+  signedOut: '!',
+  incompatible: '!',
+  error: '!',
+};
+
+/** The `footer: "words"` setting. */
+const FOOTER_WORDS: Record<FooterState, string> = {
+  synced: 'synced',
+  conversationOnly: 'synced, no file sync',
+  connecting: 'connecting',
+  manual: 'not shared',
+  idle: 'on',
+  offline: 'offline',
+  notInstalled: 'not installed',
+  elsewhere: 'in use by another pi',
+  pausing: 'pausing',
+  paused: 'paused',
+  signedOut: 'signed out',
+  incompatible: 'update needed',
+  error: 'error',
+};
 
 // ---------------------------------------------------------------------------
 
@@ -2059,42 +2096,59 @@ export class DeltaSession {
 
   /** A short string for the footer indicator. */
   /**
-   * The footer text: the mark and one symbol, so it takes little room.
-   * `/delta status` has the words. A number is the count of records waiting
-   * to be sent.
+   * The footer text: the mark, then the state as one symbol or in words (the
+   * `footer` setting), then the count of records waiting to be sent when
+   * that is worth showing. `/delta status` has the detail.
    */
   statusLine(): string | undefined {
     if (this.stopped) return undefined;
-    if (this.ownerPid !== undefined) return FOOTER_MARK + FOOTER.off;
     const queued = this.store.queued;
-    const waiting = queued > 0 ? String(queued) : '';
-    if (this.store.state.paused) {
-      return FOOTER_MARK + FOOTER.paused + (this.pausePending ? '' : waiting);
+    let state: FooterState;
+    let waiting = 0;
+    if (this.ownerPid !== undefined) state = 'elsewhere';
+    else if (this.store.state.paused) {
+      state = this.pausePending ? 'pausing' : 'paused';
+      if (!this.pausePending) waiting = queued;
+    } else {
+      switch (this.conn) {
+        case 'manual':
+          state = 'manual';
+          break;
+        case 'idle':
+          state = 'idle';
+          break;
+        case 'not_installed':
+          state = 'notInstalled';
+          break;
+        case 'connecting':
+          state = 'connecting';
+          break;
+        case 'connected':
+          state = this.fileSyncOff() ? 'conversationOnly' : 'synced';
+          if (queued >= 10) waiting = queued;
+          break;
+        case 'offline':
+          state = 'offline';
+          waiting = queued;
+          break;
+        case 'signed_out':
+          state = 'signedOut';
+          break;
+        case 'incompatible':
+          state = 'incompatible';
+          break;
+        case 'error':
+          state = 'error';
+          break;
+        default:
+          return undefined;
+      }
     }
-    switch (this.conn) {
-      case 'starting':
-        return undefined;
-      case 'manual':
-      case 'idle':
-      case 'not_installed':
-        return FOOTER_MARK + FOOTER.off;
-      case 'connecting':
-        return FOOTER_MARK + FOOTER.connecting;
-      case 'connected':
-        return (
-          FOOTER_MARK +
-          (this.fileSyncOff() ? FOOTER.conversationOnly : FOOTER.synced) +
-          (queued >= 10 ? waiting : '')
-        );
-      case 'offline':
-        return FOOTER_MARK + FOOTER.off + waiting;
-      case 'signed_out':
-      case 'incompatible':
-      case 'error':
-        return FOOTER_MARK + FOOTER.problem;
-      default:
-        return undefined;
+    if (this.config.footer === 'words') {
+      const count = waiting > 0 ? ` (${waiting} queued)` : '';
+      return `${FOOTER_MARK} ${FOOTER_WORDS[state]}${count}`;
     }
+    return FOOTER_MARK + FOOTER_SYMBOL[state] + (waiting > 0 ? waiting : '');
   }
 
   private inactiveResult(): ActionResult {
