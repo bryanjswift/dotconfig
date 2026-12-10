@@ -725,4 +725,32 @@ describe('removeStaleJournals', () => {
     assert.deepEqual(removed.sort(), ['later', 'never', 'orphan']);
     assert.equal(existsSync(connected.stateFile), true);
   });
+
+  it('keeps a subagent’s unsent records only while its parent’s state is there', () => {
+    const dir = path.join(tmp, 'stale-child');
+    const parent = new SessionStore(dir, 'parent');
+    parent.load();
+    parent.saveState();
+    const old = Date.now() / 1000 - 40 * 24 * 3600;
+    for (const id of ['child-kept', 'child-orphaned']) {
+      const state = path.join(dir, `${id}.json`);
+      const journal = path.join(dir, `${id}.journal.jsonl`);
+      writeFileSync(
+        state,
+        JSON.stringify({
+          sessionId: id,
+          child: {
+            parentSessionId: id === 'child-kept' ? 'parent' : 'parent-gone',
+          },
+        }),
+      );
+      writeFileSync(journal, '{"unsent":true}\n');
+      utimesSync(state, old, old);
+      utimesSync(journal, old, old);
+    }
+    assert.deepEqual(removeStaleJournals(dir, 'me', Date.now(), 30 * DAY), [
+      'child-orphaned',
+    ]);
+    assert.equal(existsSync(path.join(dir, 'child-kept.journal.jsonl')), true);
+  });
 });

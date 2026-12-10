@@ -171,7 +171,8 @@ When requirements conflict, the earlier one wins.
   `journalRetentionDays` without changes. Nothing in Delta is ever deleted by
   the extension, and the journal of a session that has a thread is never
   deleted by this rule, nor are the files of a recorded subagent while its
-  journal holds records that weren't sent (S11.8), thread or not.
+  journal holds records that weren't sent (S11.8), thread or not, for as
+  long as the files of the session that started it are kept.
 - **S6.9** Durability across a power failure or a full disk isn't promised. A
   journal that can't be written is reported as an error.
 

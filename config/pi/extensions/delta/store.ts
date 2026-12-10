@@ -30,6 +30,7 @@ import {randomUUID} from 'node:crypto';
 import {
   chmodSync,
   closeSync,
+  existsSync,
   fstatSync,
   linkSync,
   mkdirSync,
@@ -1401,7 +1402,8 @@ function hasRecords(dir: string, files: string[]): boolean {
 /**
  * Deletes the files of sessions untouched for `maxAgeMs` that never
  * connected to a thread, except a recorded subagent's whose journal still
- * holds records. Returns the session file bases removed.
+ * holds records and whose parent session's state is still there. Returns
+ * the session file bases removed.
  */
 export function removeStaleJournals(
   dir: string,
@@ -1441,8 +1443,14 @@ export function removeStaleJournals(
     const state = readState(path.join(dir, `${base}.json`));
     if (state?.threadId) continue;
     // A recorded subagent's records go out when its parent session is next
-    // opened (`subagentLeftovers`), with or without a thread yet.
-    if (state?.child && hasRecords(dir, list)) continue;
+    // opened (`subagentLeftovers`), with or without a thread yet. Once the
+    // parent's own state is gone there is no thread for them to go under.
+    if (
+      state?.child &&
+      hasRecords(dir, list) &&
+      existsSync(path.join(dir, `${safeId(state.child.parentSessionId)}.json`))
+    )
+      continue;
     for (const f of list) rmSync(f, {force: true});
     removed.push(base);
   }
