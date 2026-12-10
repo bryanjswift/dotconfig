@@ -408,12 +408,15 @@ Against the real service, as of 2026-12-10:
   and organization sharing, unsharing, invitations, and organization mode from
   `.delta/settings.json`. A subagent's conversation was recorded as a child
   thread through pi (two runs). Edit attribution was checked with the `delta`
-  tool directly, not yet through pi.
-- **Not yet checked:** streaming (S5.3), recording refused turns again (S6.5,
-  S6.6), edit attribution through pi (section 10, S11.4), a "tool call
-  ended" message told again (S10.6), several subagents at once
-  and a subagent cut off by pi exiting (S11.5), continuing in a new thread (S6.7), signed-out and offline behaviour, and pi
-  1.9.0.
+  tool directly, not yet through pi. Crash recovery and unsharing were
+  checked before the changes that S6.5, S6.6 and S8.5 now describe.
+- **Not yet checked:** streaming and clearing what streamed (S5.3), recording
+  again what Delta refused or may have refused (S6.5, S6.6, L15.1), unsharing
+  as S8.5 now confirms it, edit attribution through pi (section 10, S11.4),
+  a "tool call ended" message told again (S10.6), stopping a killed pi's
+  `thread append` and a wrapper `deltaBinary`'s children (S13.3), several
+  subagents at once and a subagent cut off by pi exiting (S11.5), continuing
+  in a new thread (S6.7), signed-out and offline behaviour, and pi 1.9.0.
 - **Can't be checked with one account:** what an invited person or another
   member of the organization sees, and a real second person taking over a
   turn (simulated with a second producer on the same account).
