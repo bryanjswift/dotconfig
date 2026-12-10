@@ -9,6 +9,7 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -144,18 +145,31 @@ export class FakeDelta {
     }
   }
 
-  /** Read-modify-write under the fake's lock. */
-  update(fn: (state: FakeState) => void): void {
+  /**
+   * Takes the fake's lock, breaking one left by a fake `delta` killed while
+   * holding it, as the fake does (`withLock` in `fake-delta.mjs`).
+   */
+  private lock(): string {
     const lock = path.join(this.dir, 'lock.d');
     for (let i = 0; ; i++) {
       try {
         mkdirSync(lock);
-        break;
+        return lock;
       } catch {
         if (i > 2000) throw new Error('lock timeout');
+        try {
+          if (Date.now() - statSync(lock).mtimeMs > 2000) rmdirSync(lock);
+        } catch {
+          // gone already
+        }
         sleepSync(2);
       }
     }
+  }
+
+  /** Read-modify-write under the fake's lock. */
+  update(fn: (state: FakeState) => void): void {
+    const lock = this.lock();
     try {
       const s = this.state();
       s.threads ??= {};
@@ -323,14 +337,23 @@ export class FakeDelta {
     return id;
   }
 
+  /**
+   * Kills every long-lived fake `delta` at once, as a crash of pi would.
+   * Done holding the fake's lock, so that none dies holding it.
+   */
   killLiveChildren(): void {
-    const s = this.state();
-    for (const pid of [...s.pids.watch, ...s.pids.mount, ...s.pids.append]) {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        // gone
+    const lock = this.lock();
+    try {
+      const s = this.state();
+      for (const pid of [...s.pids.watch, ...s.pids.mount, ...s.pids.append]) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // gone
+        }
       }
+    } finally {
+      rmdirSync(lock);
     }
   }
 

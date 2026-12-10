@@ -90,6 +90,7 @@ import {
   readFileSync,
   renameSync,
   rmdirSync,
+  statSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
@@ -109,6 +110,13 @@ const sleepSync = (ms) =>
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Takes the lock. One older than `STALE_LOCK_MS` was left by a fake that
+ * was killed holding it (every holder lets go within milliseconds), and is
+ * broken. The tests' side (`helpers.ts`) does the same.
+ */
+const STALE_LOCK_MS = 2000;
+
 function withLock(fn) {
   for (let i = 0; ; i++) {
     try {
@@ -116,6 +124,13 @@ function withLock(fn) {
       break;
     } catch {
       if (i > 2000) throw new Error('lock timeout');
+      try {
+        if (Date.now() - statSync(lockDir).mtimeMs > STALE_LOCK_MS) {
+          rmdirSync(lockDir);
+        }
+      } catch {
+        // gone already
+      }
       sleepSync(2);
     }
   }
