@@ -203,8 +203,11 @@ When requirements conflict, the earlier one wins.
 - **S8.5** `/delta unshare` and `/delta share private` make the thread
   private. They must report success only when Delta has confirmed that the
   thread is private now, including when it was shared from the Delta app or
-  another session. When that can't be confirmed, they say that the thread may
-  still be visible to the organization.
+  another session. Confirmed means that Delta reports the thread private;
+  that Delta accepted the unshare and then doesn't report it visible to the
+  organization; or that a thread this session created private has no Cloud
+  record yet, so nobody can have shared it. When that can't be confirmed,
+  they say that the thread may still be visible to the organization.
 - **S8.6** After an invitation the user is told, address by address, who was
   invited and who wasn't, with Delta's reason. If nobody was invited, the
   command is reported as failed.
@@ -391,8 +394,6 @@ say that they exist.
 
 Kept current until empty. As of 2026-12-10:
 
-- **S8.5**: two cases remain in which unsharing reports success without
-  confirmation from Delta.
 - **S11** hasn't been reviewed. **S11.4** failed in the one run against
   Delta: a subagent's edit was attributed to no tool call. S11.7 is the fix
   and hasn't been run against Delta.

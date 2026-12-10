@@ -9,10 +9,11 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import {describe, it} from 'node:test';
-import {startDeltaSession} from '../session.ts';
+import {type DeltaSession, startDeltaSession} from '../session.ts';
 import {
   contiguous,
   FAST_TIMING,
+  type FakeDelta,
   journalLines,
   NO_CHECKOUT,
   newSession,
@@ -844,6 +845,92 @@ describe('the footer setting', () => {
       await waitFor(() => session.status().connection === 'paused', 'paused');
       simpleRun(session, host, 'more', 'ok');
       assert.match(session.statusLine() ?? '', /^Δ paused \(\d+ queued\)$/);
+    });
+  });
+});
+
+describe('unsharing says private only when Delta does (D1)', () => {
+  async function uploaded(fake: FakeDelta, sessions: DeltaSession[]) {
+    const result = privateSession(fake, sessions);
+    const {session, host} = result;
+    simpleRun(session, host, 'hello', 'hi');
+    const threadId = () => session.status().threadId ?? '';
+    await waitFor(
+      () =>
+        session.status().queued === 0 &&
+        !!fake.state().threads[threadId()]?.url,
+      'the first upload',
+    );
+    return {...result, threadId: threadId()};
+  }
+
+  /** Replaces the session's `thread status` with `fn` around the real one. */
+  function wrapStatus(
+    session: DeltaSession,
+    fn: (real: () => Promise<unknown>, n: number) => Promise<unknown>,
+  ): void {
+    // biome-ignore lint/suspicious/noExplicitAny: replacing a CLI call
+    const cli = (session as any).cli;
+    const real = cli.threadStatus.bind(cli);
+    let n = 0;
+    cli.threadStatus = (...args: unknown[]) => fn(() => real(...args), ++n);
+  }
+
+  it('never says private again with the thread visible to the organization (R3-8)', async () => {
+    await withFake(async (fake, sessions) => {
+      const {session, threadId} = await uploaded(fake, sessions);
+      // Shared from elsewhere right after the session asked.
+      wrapStatus(session, (real, n) => {
+        if (n === 2) {
+          fake.update((s) => {
+            const t = s.threads[threadId];
+            if (t) t.visibility = 'organization';
+          });
+        }
+        return real();
+      });
+      const result = await session.unshare();
+      assert.equal(result.ok, true, result.message);
+      assert.match(result.message, /private again/);
+      assert.equal(result.visibility, 'private');
+    });
+  });
+
+  it('unshares an uploaded thread whose status gives no visibility (R3-8)', async () => {
+    await withFake(async (fake, sessions) => {
+      const {session, threadId} = await uploaded(fake, sessions);
+      fake.update((s) => {
+        const t = s.threads[threadId];
+        if (t) t.visibility = 'organization';
+      });
+      fake.script({noVisibility: true});
+      const result = await session.unshare();
+      assert.equal(result.ok, true, result.message);
+      assert.equal(fake.calls().filter((c) => c.includes('unshare')).length, 1);
+      assert.equal(fake.state().threads[threadId]?.visibility, 'private');
+    });
+  });
+
+  it('does not say private when the read after unsharing fails', async () => {
+    await withFake(async (fake, sessions) => {
+      const {session, threadId} = await uploaded(fake, sessions);
+      fake.update((s) => {
+        const t = s.threads[threadId];
+        if (t) t.visibility = 'organization';
+      });
+      wrapStatus(session, async (real) => {
+        if (fake.calls().some((c) => c.includes('unshare'))) {
+          return {
+            ok: false,
+            error: {code: 'failed', message: 'unreachable', retryable: true},
+          };
+        }
+        return real();
+      });
+      const result = await session.unshare();
+      assert.equal(result.ok, false);
+      assert.match(result.message, /could not be asked to confirm/);
+      assert.match(result.message, /\/delta unshare/);
     });
   });
 });

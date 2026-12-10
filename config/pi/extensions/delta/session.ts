@@ -3127,8 +3127,8 @@ export class DeltaSession {
     const threadId = this.store.state.threadId;
     if (!threadId)
       return {ok: false, message: 'This session has no Delta thread.'};
+    // Reported as `makePrivate` found it, with no read after.
     const made = await this.makePrivate(threadId, '/delta unshare');
-    await this.refreshStatus();
     if (!made.ok) {
       return {ok: false, message: made.message, details: made.details};
     }
@@ -3143,13 +3143,17 @@ export class DeltaSession {
   }
 
   /**
-   * Makes the thread private, deciding by what Delta says now. A thread
-   * this extension created private and never shared needs nothing, once
-   * `thread status` has shown that nobody else shared it. One that may
-   * be visible to the organization is unshared once Delta reports it
-   * uploaded (Delta refuses `unshare` before its Cloud record exists),
-   * waiting up to `uploadWaitMs` for that, and then confirmed from `thread
-   * status`. Success is never reported unless it is known.
+   * Makes the thread private, deciding only by what Delta says now, never by
+   * what this session remembers: the thread can have been shared from the
+   * Delta app or another session. It is private when `thread status` says so;
+   * when this session created it private and Delta shows it has no Cloud
+   * record yet (local only, or its upload still queued), so nobody can have
+   * shared it; or once `thread unshare` succeeded and a status read after it
+   * doesn't say `organization`. Otherwise it is unshared once Delta reports
+   * it uploaded (Delta refuses `unshare` before its Cloud record exists),
+   * waiting up to `uploadWaitMs` for that. A status that doesn't give the
+   * visibility of an uploaded thread proves nothing. Success is never
+   * reported unless it is known.
    */
   private async makePrivate(
     threadId: string,
@@ -3159,33 +3163,33 @@ export class DeltaSession {
     | {ok: false; message: string; details?: unknown}
   > {
     const state = this.store.state;
-    if (state.audience === 'private') {
-      // What this session remembers isn't enough to answer from: the thread
-      // can have been shared from the Delta app or another session since.
-      const status = await this.call(() =>
-        this.cli.threadStatus(threadId, this.externalId()),
-      );
-      if (this.stopped) return {ok: false, message: 'pi is shutting down.'};
-      if (!status.ok) {
-        return {
-          ok: false,
-          message: `Delta could not be asked whether this thread is private (${status.error.message}). This session never shared it with your organization, but it can have been shared elsewhere. Run ${retry} again in a minute.`,
-          details: status.error,
-        };
-      }
-      this.applyThreadStatus(status.value);
-      // Not uploaded yet counts as private: it uploads as it was created.
-      if (status.value.visibility !== 'organization') return {ok: true};
-    }
+    const created = state.createdVisibility === 'private';
+    const read = () =>
+      this.call(() => this.cli.threadStatus(threadId, this.externalId()));
+    const isPrivate = (details?: unknown) => {
+      state.audience = 'private';
+      this.save();
+      return {ok: true as const, details};
+    };
     const deadline = this.nowFn() + this.timing.uploadWaitMs;
-    for (;;) {
-      const status = await this.call(() =>
-        this.cli.threadStatus(threadId, this.externalId()),
-      );
+    for (let first = true; ; first = false) {
+      const status = await read();
       if (this.stopped) return {ok: false, message: 'pi is shutting down.'};
       if (status.ok) {
         this.applyThreadStatus(status.value);
-        if (status.value.upload?.state === 'uploaded') break;
+        const v = status.value;
+        if (v.visibility === 'private') return isPrivate();
+        const noCloudRecord =
+          v.visibility !== 'organization' &&
+          (v.access?.state === 'local_only' || v.upload?.state === 'queued');
+        if (created && noCloudRecord) return isPrivate();
+        if (v.upload?.state === 'uploaded') break;
+      } else if (first) {
+        return {
+          ok: false,
+          message: `Delta could not be asked whether this thread is private (${status.error.message}). Run ${retry} again in a minute.`,
+          details: status.error,
+        };
       }
       const left = deadline - this.nowFn();
       if (left <= 0) {
@@ -3196,40 +3200,35 @@ export class DeltaSession {
       }
       await sleep(Math.min(250, left), this.halt.signal);
     }
-    if (state.visibility === 'private') {
-      state.audience = 'private';
-      this.save();
-      return {ok: true};
-    }
     const result = await this.call(() => this.cli.threadUnshare(threadId));
+    if (this.stopped) return {ok: false, message: 'pi is shutting down.'};
     if (!result.ok) {
       const noRecord =
         result.error.code === 'not_shared' ||
         /no Cloud record/i.test(result.error.message);
-      if (!(noRecord && state.createdVisibility === 'private')) {
-        return {
-          ok: false,
-          message: result.error.message,
-          details: result.error,
-        };
-      }
-      // Created private, with no Cloud record yet: private already.
+      // Created private, and Delta says it has no Cloud record: private.
+      if (noRecord && created) return isPrivate();
+      return {ok: false, message: result.error.message, details: result.error};
     }
     // Confirm: the visibility seen before the unshare is stale now.
     state.visibility = undefined;
-    const confirmed = await this.call(() =>
-      this.cli.threadStatus(threadId, this.externalId()),
-    );
-    if (confirmed.ok) this.applyThreadStatus(confirmed.value);
-    if (state.visibility === 'organization') {
+    const confirmed = await read();
+    if (this.stopped) return {ok: false, message: 'pi is shutting down.'};
+    if (!confirmed.ok) {
+      return {
+        ok: false,
+        message: `Delta accepted the unshare, but could not be asked to confirm that the thread is private (${confirmed.error.message}). Run ${retry} again in a minute.`,
+        details: confirmed.error,
+      };
+    }
+    this.applyThreadStatus(confirmed.value);
+    if (confirmed.value.visibility === 'organization') {
       return {
         ok: false,
         message: `Delta still reports the thread as visible to your organization. Run ${retry} again.`,
       };
     }
-    state.audience = 'private';
-    this.save();
-    return {ok: true, details: result.ok ? result.value : undefined};
+    return isPrivate(result.value);
   }
 
   /** Asks Delta for the thread's URL, visibility and upload state. */
