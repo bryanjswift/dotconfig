@@ -388,9 +388,10 @@ as Delta intends, and a notice says so; the pi session still has it.
 - `!` and `!!` shell commands, compaction and branch summaries, and other
   extensions' messages aren't recorded.
 - A tool call appears in Delta once the model has written it, not while its
-  input streams. A reply's text after a tool call in the same message, and a
-  reply longer than 65,536 characters, appear only when the message ends.
-  A reply streams only while nothing else is waiting to be sent.
+  input streams. A reply's text after a tool call in the same message appears
+  only when the message ends. Once a reply passes 65,536 characters it stops
+  updating: what was already shown stays until the finished message replaces
+  it. A reply streams only while nothing else is waiting to be sent.
 - A subagent started with `worktree: true` isn't credited in `delta blame`
   with its edits, which reach Delta only when its patch is applied.
 - Anything said before the extension was turned on isn't sent.

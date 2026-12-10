@@ -52,8 +52,9 @@
 // - compaction and branch summaries
 // - other extensions' custom messages
 // - tool calls while they stream, text after a tool call in the same
-//   message, and replies over 65,536 characters: these are recorded when
-//   their message ends (other replies and thinking stream, see `session.ts`)
+//   message, and what a reply adds after it passes 65,536 characters: these
+//   are recorded when their message ends (until then the thread shows what
+//   streamed before; other replies and thinking stream, see `session.ts`)
 // - tool calls made from inside another tool
 // - edits a `worktree: true` subagent makes, until its patch is applied
 //

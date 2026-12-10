@@ -461,3 +461,100 @@ describe('streaming replies (part 2)', () => {
     });
   });
 });
+
+describe('what streamed and is not in the finished reply (B1)', () => {
+  /** Streams each of `steps` as the reply so far, a second apart. */
+  async function stream(
+    session: DeltaSession,
+    c: {advance: (ms: number) => void},
+    steps: PiMessage[],
+  ): Promise<void> {
+    session.onMessageStart({role: 'assistant', content: []});
+    for (const step of steps) {
+      c.advance(1000);
+      session.onMessageUpdate(step);
+      await drained(session);
+    }
+  }
+
+  async function end(
+    session: DeltaSession,
+    host: RecordingHost,
+    message: PiMessage,
+  ): Promise<void> {
+    session.onMessageEnd(message);
+    host.idle = true;
+    session.onAgentSettled({aborted: false});
+    await drained(session);
+  }
+
+  it('clears a streamed block the finished message leaves empty (R3-5)', async () => {
+    await withFake(async (fake) => {
+      const {session, host, clock: c} = streaming(fake);
+      await startRun(session, host);
+      await stream(session, c, [reply('', 'partial later removed')]);
+      assert.deepEqual(thread(fake), [
+        ['user_message', 'a question'],
+        ['agent_message', 'partial later removed'],
+      ]);
+      await end(session, host, {...reply('', ''), stopReason: 'stop'});
+      assert.deepEqual(thread(fake), [['user_message', 'a question']]);
+    });
+  });
+
+  it('clears streamed thinking the finished message drops', async () => {
+    await withFake(async (fake) => {
+      const {session, host, clock: c} = streaming(fake);
+      await startRun(session, host);
+      await stream(session, c, [reply('pondering', 'an ans')]);
+      await end(session, host, {
+        role: 'assistant',
+        content: [
+          {type: 'thinking', thinking: '', redacted: true},
+          {type: 'text', text: 'an answer'},
+        ],
+        stopReason: 'stop',
+      });
+      assert.deepEqual(thread(fake), [
+        ['user_message', 'a question'],
+        ['agent_message', 'an answer'],
+      ]);
+    });
+  });
+
+  it('does not reuse a streamed ID for a block of another kind', async () => {
+    await withFake(async (fake) => {
+      const {session, host, clock: c} = streaming(fake);
+      await startRun(session, host);
+      await stream(session, c, [
+        {role: 'assistant', content: [{type: 'text', text: 'first'}]},
+      ]);
+      await end(session, host, {
+        role: 'assistant',
+        content: [{type: 'thinking', thinking: 'first, thought over'}],
+        stopReason: 'stop',
+      });
+      assert.deepEqual(thread(fake), [
+        ['user_message', 'a question'],
+        ['agent_thought', 'first, thought over'],
+      ]);
+    });
+  });
+
+  it('clears a reply that streamed and never ended', async () => {
+    // pi replaces a run that failed with a message of its own.
+    await withFake(async (fake) => {
+      const {session, host, clock: c} = streaming(fake);
+      await startRun(session, host);
+      await stream(session, c, [reply('', 'cut off mid')]);
+      const failure: PiMessage = {
+        role: 'assistant',
+        content: [{type: 'text', text: ''}],
+        stopReason: 'aborted',
+      };
+      session.onMessageStart(failure);
+      await end(session, host, failure);
+      assert.deepEqual(thread(fake), [['user_message', 'a question']]);
+    });
+  });
+});

@@ -353,8 +353,8 @@ say that they exist.
   named for the others' edits.
 - **L15.6** Text of a reply that follows a tool call in the same message, and
   tool calls themselves, appear when the message ends, not while they stream.
-  A reply stops streaming once it passes 65,536 characters and is completed
-  when it ends. Streaming also pauses while other records are waiting to be
+  A reply stops updating once it passes 65,536 characters: what was already
+  shown stays until the finished message replaces it. Streaming also pauses while other records are waiting to be
   sent.
 - **L15.7** The footer's audience is what the session last learned. A share
   made in the Delta app shows after the next command that asks Delta.
@@ -383,8 +383,6 @@ say that they exist.
 
 Kept current until empty. As of 2026-12-10:
 
-- **S5.3**: a streamed block that the finished message leaves empty stays
-  visible in the thread.
 - **S8.5**: two cases remain in which unsharing reports success without
   confirmation from Delta.
 - **S10.6**: a failed "tool call ended" message to Delta isn't retried.

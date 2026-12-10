@@ -30,6 +30,9 @@
 // every `streamIntervalMs` (wider as it grows). A partial is made only when
 // it can go out at once, and is never queued, never waited for at exit and
 // never recorded again: its message's final record carries what it did.
+// A block that streamed and that the finished message drops, leaves empty
+// or turns into the other kind is removed then, by a record with its ID and
+// no content; so is a message that streamed and never ended.
 //
 // Connecting, tearing down, pausing, resuming and switching to a new
 // generation all run one at a time through a single queue (`serial`), so a
@@ -376,6 +379,9 @@ const GIVE_UP_STATES = new Set<ConnectionState>([
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** What a streamed block is shown as. */
+type StreamKind = 'agent_message' | 'agent_thought';
+
 /** What the footer can say. See `statusLine`. */
 type FooterState =
   | 'synced'
@@ -560,13 +566,15 @@ export class DeltaSession {
   private ownOrphansStopped: Promise<void> = Promise.resolve();
   /**
    * The assistant message streaming now: the message ID given to each of its
-   * blocks by a partial (its final record keeps it), the text last sent per
-   * block, when partials were last considered and last sent, and whether it
-   * grew too long to stream.
+   * blocks by a partial (its final record keeps it when it is of the same
+   * kind), the kind and text last sent per block, when partials were last
+   * considered and last sent, and whether it grew too long to stream.
    */
   private stream:
     | {
         ids: Map<number, string>;
+        kinds: Map<number, StreamKind>;
+        retired: Map<string, StreamKind>;
         sent: Map<number, string>;
         checkedAt: number;
         sentAt: number;
@@ -867,13 +875,20 @@ export class DeltaSession {
     });
   }
 
-  /** An assistant message starts streaming. */
+  /**
+   * An assistant message starts streaming. One that streamed and never
+   * ended (pi replaces a run that failed with a message of its own) is
+   * cleared from the thread: the pi session doesn't keep it.
+   */
   onMessageStart(message: PiMessage): void {
     this.guard(() => {
       if (message.role !== 'assistant') return;
+      this.clearStreamed(new Set());
       const now = this.nowFn();
       this.stream = {
         ids: new Map(),
+        kinds: new Map(),
+        retired: new Map(),
         sent: new Map(),
         checkedAt: now,
         sentAt: now,
@@ -915,15 +930,46 @@ export class DeltaSession {
             : '';
         if (stream.sent.get(block.index) === text) continue;
         let id = stream.ids.get(block.index);
+        // Thinking or text: `streamedBlocks` makes nothing else.
+        const kind = block.update.sessionUpdate as StreamKind;
+        const was = stream.kinds.get(block.index);
+        if (id && was && was !== kind) {
+          // No longer what it streamed as: cleared when the message ends.
+          stream.retired.set(id, was);
+          id = undefined;
+        }
         if (!id) {
           id = `pi-m${this.store.takeMessageId()}`;
           stream.ids.set(block.index, id);
+          stream.kinds.set(block.index, kind);
         }
         this.journal({...block.update, messageId: id}, turn, {partial: true});
         stream.sent.set(block.index, text);
         stream.sentAt = now;
       }
     });
+  }
+
+  /**
+   * Ends the streaming message: each block that streamed, other than those
+   * in `kept`, is removed from the thread (Delta removes an item whose
+   * content is empty). Journalled as a final record, so it is sent and
+   * recorded again like the rest of the reply.
+   */
+  private clearStreamed(kept: Set<number>): void {
+    const stream = this.stream;
+    this.stream = undefined;
+    if (!stream) return;
+    const turn = this.currentTurn();
+    if (turn === undefined) return;
+    const gone = new Map(stream.retired);
+    for (const [index, id] of stream.ids) {
+      if (!kept.has(index))
+        gone.set(id, stream.kinds.get(index) ?? 'agent_message');
+    }
+    for (const [id, kind] of gone) {
+      this.journal({sessionUpdate: kind, messageId: id, content: []}, turn);
+    }
   }
 
   /**
@@ -972,23 +1018,34 @@ export class DeltaSession {
         case 'assistant': {
           // Agent output is only accepted inside the current turn; after a
           // takeover it would be fenced, so it is not journalled. A block
-          // that streamed keeps the message ID its partials had.
-          const ids = this.stream?.ids;
-          this.stream = undefined;
+          // that streamed keeps the message ID its partials had, if it is
+          // still of the same kind; what streamed and is now gone or empty
+          // is cleared after the finished blocks.
+          const stream = this.stream;
           const turn = this.currentTurn();
-          if (turn === undefined) return;
+          if (turn === undefined) {
+            this.stream = undefined;
+            return;
+          }
+          const used = new Set<number>();
           for (const {index, update: block} of assistantBlocks(
             message,
             this.cwd,
           )) {
-            const id = index === undefined ? undefined : ids?.get(index);
-            const update =
-              id && isMessageUpdate(block) ? {...block, messageId: id} : block;
+            const id = index === undefined ? undefined : stream?.ids.get(index);
+            const reuse =
+              id !== undefined &&
+              index !== undefined &&
+              isMessageUpdate(block) &&
+              stream?.kinds.get(index) === block.sessionUpdate;
+            if (reuse) used.add(index);
+            const update = reuse ? {...block, messageId: id} : block;
             this.journal(update, turn);
             if (update.sessionUpdate === 'tool_call_update') {
               this.announced.add(update.toolCallId);
             }
           }
+          this.clearStreamed(used);
           return;
         }
         case 'custom': {
