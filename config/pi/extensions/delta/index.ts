@@ -74,7 +74,9 @@
 // and stops at `session_shutdown`. Only two event handlers wait on `delta`.
 // `tool_call` waits for `thread capture start` before a tool that can write
 // files, for at most a second, and only while the checkout is mounted
-// (`capture.ts`; `"attributeEdits": false` turns it off). `session_shutdown`
+// (`capture.ts`; `"attributeEdits": false` turns it off); in a subagent
+// whose thread is still being set up, it waits for that setup and the
+// capture together for at most five seconds. `session_shutdown`
 // waits up to `shutdownFlushMs` (15 s) for queued records to be
 // acknowledged, so the end of a short session isn't lost, and prints one line
 // to stderr about any it couldn't send. It leaves no timer or child behind,

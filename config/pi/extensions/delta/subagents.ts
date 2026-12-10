@@ -289,18 +289,25 @@ export class SubagentRecorder {
       const on = (
         ctx: ChildContext,
         apply: (session: DeltaSession) => void,
-        first?: {text?: string},
       ): void => {
         try {
-          const found = find(ctx, first?.text);
+          const found = find(ctx);
           if (found) this.deliver(found, apply);
         } catch (err) {
           this.problem(`the subagent extension failed: ${String(err)}`);
         }
       };
+      // A prompt only names the subagent's thread: nothing is set up until
+      // its run starts, since pi may still refuse the prompt (no model, no
+      // auth) and then runs nothing.
       pi.on('input', (event, ctx) => {
-        on(ctx, () => {}, {text: event.text});
-        if (entry && !entry.name) entry.name = deriveTitle(event.text) ?? '';
+        try {
+          const text = typeof event?.text === 'string' ? event.text : '';
+          const found = find(ctx, text);
+          if (found && !found.name) found.name = deriveTitle(text) ?? '';
+        } catch (err) {
+          this.problem(`the subagent extension failed: ${String(err)}`);
+        }
       });
       pi.on('agent_start', (_event, ctx) => {
         on(ctx, (s) => s.onAgentStart());
@@ -403,9 +410,12 @@ export class SubagentRecorder {
     if (entry.decision === 'skip') return undefined;
     const closing = entry.closing;
     if (!closing) return this.sessionOf(entry)?.onToolCall(event);
+    // One wait in all: for the shutdown, then for the new thread's setup.
+    const deadline = Date.now() + this.waitMs();
     return raceTimeout(closing, this.waitMs(), undefined).then(() => {
-      if (this.closed || entry.closing) return undefined;
-      return this.sessionOf(entry)?.onToolCall(event);
+      const left = deadline - Date.now();
+      if (this.closed || entry.closing || left <= 0) return undefined;
+      return this.sessionOf(entry)?.onToolCall(event, left);
     });
   }
 
@@ -516,9 +526,13 @@ export class SubagentRecorder {
   private drained(entry: Entry): void {
     // Not from inside the controller's own event handling.
     queueMicrotask(() => {
-      const session = entry.session;
-      if (!session || session.running || session.queued > 0) return;
-      void this.close(entry);
+      try {
+        const session = entry.session;
+        if (!session || session.running || session.queued > 0) return;
+        void this.close(entry);
+      } catch (err) {
+        this.problem(String(err));
+      }
     });
   }
 
@@ -533,7 +547,13 @@ export class SubagentRecorder {
       .finally(() => {
         if (entry.session === session) entry.session = undefined;
         entry.closing = undefined;
-        if (!this.closed) this.replay(entry);
+        // What came meanwhile goes to the next controller. Nothing may
+        // escape: the promise is not always awaited.
+        try {
+          if (!this.closed) this.replay(entry);
+        } catch (err) {
+          this.problem(String(err));
+        }
       });
     entry.closing = closing;
     return closing;

@@ -436,3 +436,212 @@ describe('a subagent’s records are not lost', () => {
       await shutdown(parent);
     }));
 });
+
+/** How long a subagent's tool call made pi wait, in ms. */
+async function timedTool(
+  child: Subagent,
+  id: string,
+  name: string,
+): Promise<number> {
+  const started = Date.now();
+  await child.emit('tool_call', {
+    toolCallId: id,
+    toolName: name,
+    input: {path: 'a.txt'},
+  });
+  return Date.now() - started;
+}
+
+describe('a subagent’s tool calls wait only as long as they may (R4-7, R4-12, R4-14)', () => {
+  for (const [what, config, tool] of [
+    ['a read-only tool', {}, 'read'],
+    ['a tool with attributeEdits off', {attributeEdits: false}, 'write'],
+  ] as const) {
+    it(`does not wait for ${what}`, () =>
+      withFake(async (fake, sessions) => {
+        const parent = startParent(fake, sessions, {
+          config,
+          timing: {childConnectWaitMs: 1500},
+        });
+        await parentReady(parent);
+        fake.script({watchReadyDelayMs: 800});
+        const child = new Subagent('child-1', parent.root).load(
+          parent.registry,
+        );
+        child.start('A task');
+        const waited = await timedTool(child, 'c-1', tool);
+        assert.ok(waited < 200, `${tool} waited ${waited} ms`);
+        assert.deepEqual(fake.state().captures ?? [], []);
+        child.settle();
+        await shutdown(parent);
+      }));
+  }
+
+  it('waits for the setup and the capture together at most childConnectWaitMs', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions, {
+        timing: {childConnectWaitMs: 800, captureStartTimeoutMs: 900},
+      });
+      await parentReady(parent);
+      fake.script({watchReadyDelayMs: 500, capture: {startDelayMs: 1000}});
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('A task');
+      const waited = await timedTool(child, 'c-1', 'write');
+      assert.ok(waited < 1100, `waited ${waited} ms`);
+      child.settle();
+      await shutdown(parent);
+    }));
+
+  it('waits for the session’s worktree to reach the subagent’s thread (R4-12)', () =>
+    withFake(async (fake, sessions) => {
+      // `worktree attach` is slow: the subagent's thread is created and
+      // connected before the session's worktree is attached, and then gets
+      // it by an attach of its own, which is still running when the session
+      // has mounted and the subagent's tool call comes.
+      fake.script({delays: {'worktree attach': 600}});
+      const parent = startParent(fake, sessions);
+      simpleRun(parent.session, parent.host, 'parent', 'answer');
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('A task');
+      await waitFor(
+        // biome-ignore lint/suspicious/noExplicitAny: watching the subagent's setup
+        () => (entryOf(parent, 'child-1')?.session as any)?.attaching === true,
+        'the subagent’s thread getting the worktree',
+      );
+      await waitFor(
+        () => parent.session.status().mount.state === 'mounted',
+        'the session mounted',
+      );
+      await child.tool('c-1', 'write', {path: 'a.txt', content: 'x'});
+      child.toolEnd('c-1', 'write', 'written');
+      child.settle();
+      await childDone(parent);
+      const capture = (fake.state().captures ?? []).find(
+        (c) => c.toolCallId === 'c-1',
+      );
+      assert.ok(capture?.startedAt, JSON.stringify(fake.state().captures));
+      assert.equal(capture.externalId, 'child-1');
+      await shutdown(parent);
+    }));
+
+  it('stops waiting when the session pauses (R4-14)', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions, {
+        timing: {childConnectWaitMs: 3000},
+      });
+      await parentReady(parent);
+      fake.script({watchReadyDelayMs: 5000});
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('A task');
+      const wait = timedTool(child, 'c-1', 'write');
+      await sleep(100);
+      assert.equal(parent.session.pause().ok, true);
+      const waited = await wait;
+      assert.ok(waited < 600, `waited ${waited} ms`);
+      child.settle();
+      await shutdown(parent);
+    }));
+});
+
+describe('a subagent is not harmed (R4-8, R4-10, R4-13)', () => {
+  it('never throws into pi on an input event it doesn’t expect', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      await parentReady(parent);
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      const handlers = child.handlers.get('input') ?? [];
+      for (const event of [undefined, {}, {text: 123}, {text: null}]) {
+        for (const handler of handlers) {
+          assert.doesNotThrow(() => handler(event, child.ctx));
+        }
+      }
+      await shutdown(parent);
+    }));
+
+  it('releases a waiting tool call when the session shuts down', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions, {
+        timing: {childConnectWaitMs: 4000, shutdownFlushMs: 100},
+      });
+      await parentReady(parent);
+      fake.script({watchReadyDelayMs: 6000});
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('A task');
+      let released = false;
+      const wait = timedTool(child, 'c-1', 'write').then(() => {
+        released = true;
+      });
+      await sleep(100);
+      await shutdown(parent);
+      await sleep(50);
+      assert.equal(released, true, 'the tool call runs');
+      await wait;
+    }));
+
+  it('lets nothing escape when what waited for a controller fails', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      await parentReady(parent);
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('A task');
+      await waitFor(
+        () => (fake.producer('child-1')?.records.length ?? 0) >= 2,
+        'started',
+      );
+      // biome-ignore lint/suspicious/noExplicitAny: a replayed event that throws
+      const recorder = parent.recorder as any;
+      const entry = recorder.entries.get('child-1');
+      entry.waiting.push(() => {
+        throw new Error('boom from a replayed event');
+      });
+      await assert.doesNotReject(recorder.close(entry));
+      assert.equal(parent.notes.length, 1);
+      await shutdown(parent);
+    }));
+
+  it('leaves nothing behind for a prompt pi refuses before the run (R4-10)', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      await parentReady(parent);
+      const child = new Subagent('child-refused', parent.root).load(
+        parent.registry,
+      );
+      child.emit('input', {text: 'A prompt with no model', source: 'x'});
+      await sleep(300);
+      assert.deepEqual(stateFiles(fake, 'child-refused'), []);
+      assert.deepEqual(parent.recorder.status(), {
+        state: 'on',
+        recorded: 0,
+        recording: 0,
+      });
+      // The prompt still names the thread once the run starts.
+      child.start('A prompt with no model');
+      child.answer('Ran after all');
+      child.settle();
+      await childDone(parent);
+      assert.equal(
+        fake.state().threads[fake.threadOf('child-refused') as string]?.title,
+        'A prompt with no model',
+      );
+      await shutdown(parent);
+    }));
+
+  it('gives up waiting at exit when the session can’t send (R4-13)', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions, {
+        timing: {shutdownFlushMs: 3000},
+      });
+      await parentReady(parent);
+      fake.script({delays: {'thread create': 6000}});
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.run('A task', 'An answer');
+      await sleep(100);
+      // The session went offline after it got its thread.
+      // biome-ignore lint/suspicious/noExplicitAny: putting the session offline
+      (parent.session as any).setConn('offline', {message: 'offline'});
+      const started = Date.now();
+      await shutdown(parent);
+      const took = Date.now() - started;
+      assert.ok(took < 1500, `shutdown took ${took} ms`);
+    }));
+});

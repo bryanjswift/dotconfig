@@ -322,6 +322,8 @@ extension never shares or unshares a child thread itself.
 A subagent working in the session's checkout has its tool calls attributed
 in `delta blame` to its own thread, and the session's `dispatch` call isn't
 captured, so the session isn't credited with the subagent's edits. A
+subagent's thread is set up when it starts, so a tool call of its that can
+write files may wait for that, up to five seconds in all. A
 subagent started with `worktree: true` edits a separate checkout, which
 Delta doesn't see: its edits reach Delta only once its patch is applied in
 the session's checkout, and are then not attributed to it.

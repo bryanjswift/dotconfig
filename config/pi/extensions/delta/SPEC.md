@@ -144,7 +144,8 @@ When requirements conflict, the earlier one wins.
 - **S6.4** When pi exits, it waits up to `shutdownFlushMs` for Delta to
   acknowledge what is queued, and not at all when waiting can't help
   (offline, signed out, paused, not syncing, or a refusal can't be noted in
-  the journal). Anything still unsent is
+  the journal); nor for a subagent's records when the session that started
+  it can't send for one of these reasons. Anything still unsent is
   reported in one line on stderr and sent when the session is resumed.
 - **S6.5** If Delta ended a turn while pi was gone and therefore refuses the
   rest of it, the rest is recorded again as a new turn, with the same messages
@@ -277,13 +278,19 @@ When requirements conflict, the earlier one wins.
   worked in is gone (a cancelled `worktree: true` subagent).
 - **S11.6** Recording subagents changes nothing in how they are set up or
   run. A failure to record one never stops it or changes what it does, and
-  produces at most one notice per session.
+  produces at most one notice per session. A subagent whose prompt pi
+  refuses before it runs leaves nothing behind.
 - **S11.7** A subagent's thread is set up when the subagent starts, and its
   first tool call often comes before that is done. So that the call's edits
   can be attributed (S11.4), a tool call that could write files waits for the
-  setup, for at most five seconds, and then runs whether or not it finished.
-  Tool calls of a subagent that isn't recorded, or whose edits can't be
-  attributed, never wait.
+  setup (the connection, and the session's worktree being attached to the
+  subagent's thread), and then runs whether or not it finished. The whole
+  wait for one tool call, the setup and telling Delta that the call started
+  together, is at most five seconds. Tool calls of a subagent that isn't
+  recorded, or whose edits can't be attributed (pi's read-only tools,
+  `attributeEdits` off, its edits don't sync), never wait for the setup, and
+  a waiting call stops waiting once the session's files no longer sync
+  (`/delta pause`). No call is told to Delta as started after it ended.
 - **S11.8** What a subagent said that wasn't sent before pi exited is sent
   the next time its parent session is opened. pi reports the number in one
   line on stderr when it exits; records Delta refuses for good are reported

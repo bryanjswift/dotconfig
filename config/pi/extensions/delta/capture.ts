@@ -119,15 +119,32 @@ export class EditCapture {
   }
 
   /**
+   * Whether a call of `toolName` would be captured, given somewhere to
+   * capture it: attribution is on and the tool can write files.
+   */
+  wouldCapture(toolName: string): boolean {
+    return (
+      this.options.enabled &&
+      !this.off &&
+      !this.closed &&
+      !READ_ONLY_TOOLS.has(toolName)
+    );
+  }
+
+  /**
    * Starts capturing a tool call. Returns undefined when the call isn't
    * captured, so there is nothing to wait for; otherwise a promise that
    * resolves, and never rejects, once the capture is running, has failed, or
-   * has used up `captureStartTimeoutMs`.
+   * has used up `captureStartTimeoutMs` (or `waitMs`, when that is less: the
+   * command goes on, and the call is captured from when it succeeds).
    */
-  start(toolCallId: string, toolName: string): Promise<void> | undefined {
-    const {enabled, timing} = this.options;
-    if (!enabled || this.off || this.closed) return undefined;
-    if (READ_ONLY_TOOLS.has(toolName) || this.captures.has(toolCallId)) {
+  start(
+    toolCallId: string,
+    toolName: string,
+    waitMs?: number,
+  ): Promise<void> | undefined {
+    const {timing} = this.options;
+    if (!this.wouldCapture(toolName) || this.captures.has(toolCallId)) {
       return undefined;
     }
     const target = this.options.target();
@@ -137,10 +154,8 @@ export class EditCapture {
     this.captures.set(toolCallId, {call, started});
     // A rejection would block the tool, so none gets out.
     const done = () => undefined;
-    return raceTimeout(started, timing.captureStartTimeoutMs, undefined).then(
-      done,
-      done,
-    );
+    const wait = Math.min(timing.captureStartTimeoutMs, waitMs ?? Infinity);
+    return raceTimeout(started, wait, undefined).then(done, done);
   }
 
   /** The tool call ended, however it ended. Does nothing if not captured. */
