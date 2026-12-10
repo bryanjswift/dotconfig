@@ -132,6 +132,9 @@ function entryOf(parent: Parent, sessionId: string) {
     | undefined;
 }
 
+const kindOf = (r: {update: unknown}) =>
+  (r.update as {sessionUpdate: string}).sessionUpdate;
+
 /** The texts a producer got recorded, in order. */
 function recordedTexts(fake: FakeDelta, externalId: string): string[] {
   return (fake.producer(externalId)?.records ?? [])
@@ -847,6 +850,139 @@ describe('what a killed pi left of a subagent (R4-9, R4-11, R4-14)', () => {
         parent.host.notes.filter((n) => /subagent/.test(n.message)),
         [],
       );
+      await shutdown(parent);
+    }));
+});
+
+describe('a subagent’s session, like a top-level one', () => {
+  it('records again, as a new turn, what Delta refused after pi was killed', () =>
+    withFake(async (fake, sessions) => {
+      // Delta takes a while over each record, so what is sent just before
+      // the crash isn't recorded.
+      fake.script({receiptDelayMs: 150});
+      const a = startParent(fake, sessions, {pid: 3_999_980});
+      await parentReady(a);
+      const child = new Subagent('child-1', a.root).load(a.registry);
+      child.start('Task before the crash');
+      await waitFor(
+        () => recordedTexts(fake, 'child-1').includes('Task before the crash'),
+        'the prompt recorded',
+      );
+      // Journalled, and killed before any of it was sent.
+      child.answer('Answer never sent');
+      crash(fake, a);
+      assert.equal(fake.producer('child-1')?.turn?.status, 'superseded');
+      assert.ok(!recordedTexts(fake, 'child-1').includes('Answer never sent'));
+
+      fake.script({});
+      const b = startParent(fake, sessions, {pid: 3_999_981});
+      await childDone(b, 'the leftover closed');
+      const records = childRecords(fake, 'child-1');
+      // Delta refused it once, in the turn it ended.
+      assert.deepEqual(
+        records.filter((r) => r.disposition === 'fenced').map(kindOf),
+        ['agent_message'],
+      );
+      assert.ok(contiguous(records.map((r) => r.sequence)));
+      assert.deepEqual(
+        recordedTexts(fake, 'child-1').filter((t) => t === 'Answer never sent'),
+        ['Answer never sent'],
+      );
+      // In a turn of its own, which ended.
+      const turn = fake.producer('child-1')?.turn;
+      assert.equal(turn?.status, 'finished', JSON.stringify(turn));
+      const shown = fake
+        .shown(childThreads(fake, b.session.status().threadId as string)[0]?.id)
+        .map((i) => i.text);
+      assert.deepEqual(
+        shown.filter((t) => t === 'Answer never sent'),
+        ['Answer never sent'],
+      );
+      await shutdown(b);
+    }));
+
+  it('clears a streamed block the finished message leaves empty', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions, {
+        config: {streamIntervalMs: 1},
+      });
+      const parentThread = await parentReady(parent);
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('A question');
+      await waitFor(
+        () => recordedTexts(fake, 'child-1').includes('A question'),
+        'the prompt recorded',
+      );
+      const thread = () =>
+        fake
+          .shown(childThreads(fake, parentThread)[0]?.id)
+          .map((i) => [i.kind, i.text]);
+      child.emit('message_start', {message: {role: 'assistant', content: []}});
+      await sleep(20);
+      child.emit('message_update', {
+        message: {
+          role: 'assistant',
+          content: [{type: 'text', text: 'partial later removed'}],
+        },
+      });
+      await waitFor(
+        () => thread().some(([, t]) => t === 'partial later removed'),
+        'the partial streamed',
+      );
+      child.emit('message_end', {
+        message: {
+          role: 'assistant',
+          content: [{type: 'text', text: ''}],
+          stopReason: 'stop',
+        },
+      });
+      child.settle();
+      await childDone(parent);
+      assert.deepEqual(thread(), [['user_message', 'A question']]);
+      await shutdown(parent);
+    }));
+
+  it('tells Delta again that a tool call ended, with the time it ended', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      await parentReady(parent);
+      await waitFor(
+        () => parent.session.status().mount.state === 'mounted',
+        'the session mounted',
+      );
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('Edit a file');
+      await waitFor(
+        () => (fake.producer('child-1')?.records.length ?? 0) >= 2,
+        'the subagent connected',
+      );
+      fake.script({
+        capture: {
+          stopError: {code: 'disconnected', message: 'x', retryable: true},
+          stopErrorTimes: 1,
+        },
+      });
+      await child.tool('c-1', 'write', {path: 'a.txt', content: 'x'});
+      const capture = () =>
+        (fake.state().captures ?? []).find((c) => c.toolCallId === 'c-1');
+      assert.ok(capture()?.startedAt, 'captured');
+      child.toolEnd('c-1', 'write', 'written');
+      const stops = () =>
+        fake
+          .calls()
+          .filter((c) => c.includes('capture') && c.includes('stop'))
+          .map((c) => c[c.indexOf('--ended-at') + 1]);
+      await waitFor(() => stops().length === 1, 'the stop that fails');
+      assert.equal(capture()?.endedAt, undefined, 'still open in Delta');
+      child.answer('done');
+      child.settle();
+      await childDone(parent);
+      assert.equal(stops().length, 2);
+      assert.equal(stops()[1], stops()[0]);
+      assert.equal(String(capture()?.endedAt), stops()[0]);
+      // Said once, under the one notice about subagents.
+      assert.equal(parent.notes.length, 1, parent.notes.join('\n'));
+      assert.match(parent.notes[0] ?? '', /tool call ended/);
       await shutdown(parent);
     }));
 });

@@ -436,9 +436,13 @@ say that they exist.
 
 Kept current until empty. As of 2026-12-10:
 
-- **S11** hasn't been reviewed. **S11.4** failed in the one run against
-  Delta: a subagent's edit was attributed to no tool call. S11.7 is the fix
-  and hasn't been run against Delta.
+- **S11.4** failed in the one run against Delta: a subagent's edit was
+  attributed to no tool call. S11.7 is the fix and hasn't been run against
+  Delta.
+- **S11.7** A subagent's tool call that comes before the session's mode is
+  known (the moment after pi starts, while the checkout is being examined)
+  doesn't wait for the setup and isn't captured. A subagent normally starts
+  only after the session's first reply, by which time the mode is known.
 
 ## 17. What has been checked against Delta itself
 

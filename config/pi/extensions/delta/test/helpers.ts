@@ -403,7 +403,13 @@ export class FakeDelta {
 
   cleanup(): void {
     this.killLiveChildren();
-    rmSync(this.root, {recursive: true, force: true});
+    // A child killed just now may still be writing its last file.
+    rmSync(this.root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
   }
 }
 

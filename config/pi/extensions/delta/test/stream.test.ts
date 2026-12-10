@@ -489,8 +489,9 @@ describe('what streamed and is not in the finished reply (B1)', () => {
   }
 
   it('clears a streamed block the finished message leaves empty (R3-5)', async () => {
-    await withFake(async (fake) => {
+    await withFake(async (fake, sessions) => {
       const {session, host, clock: c} = streaming(fake);
+      sessions.push(session);
       await startRun(session, host);
       await stream(session, c, [reply('', 'partial later removed')]);
       assert.deepEqual(thread(fake), [
@@ -503,8 +504,9 @@ describe('what streamed and is not in the finished reply (B1)', () => {
   });
 
   it('clears streamed thinking the finished message drops', async () => {
-    await withFake(async (fake) => {
+    await withFake(async (fake, sessions) => {
       const {session, host, clock: c} = streaming(fake);
+      sessions.push(session);
       await startRun(session, host);
       await stream(session, c, [reply('pondering', 'an ans')]);
       await end(session, host, {
@@ -523,8 +525,9 @@ describe('what streamed and is not in the finished reply (B1)', () => {
   });
 
   it('does not reuse a streamed ID for a block of another kind', async () => {
-    await withFake(async (fake) => {
+    await withFake(async (fake, sessions) => {
       const {session, host, clock: c} = streaming(fake);
+      sessions.push(session);
       await startRun(session, host);
       await stream(session, c, [
         {role: 'assistant', content: [{type: 'text', text: 'first'}]},
@@ -543,8 +546,9 @@ describe('what streamed and is not in the finished reply (B1)', () => {
 
   it('clears a reply that streamed and never ended', async () => {
     // pi replaces a run that failed with a message of its own.
-    await withFake(async (fake) => {
+    await withFake(async (fake, sessions) => {
       const {session, host, clock: c} = streaming(fake);
+      sessions.push(session);
       await startRun(session, host);
       await stream(session, c, [reply('', 'cut off mid')]);
       const failure: PiMessage = {
