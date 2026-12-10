@@ -213,8 +213,12 @@ function describeAttribution({attribution}: StatusSnapshot): string {
       return "off (this delta can't run `thread capture`)";
     case 'turned_off':
       return `turned off after errors (${attribution.reason})`;
-    case 'stop_pending':
-      return `unreliable: Delta hasn't been told that ${attribution.calls === 1 ? 'a tool call' : `${attribution.calls} tool calls`} ended, so edits made now may be credited to ${attribution.calls === 1 ? 'it' : 'them'}; pi tells Delta again when it reconnects`;
+    case 'stop_pending': {
+      const pending = `Delta hasn't been told that ${attribution.calls === 1 ? 'a tool call' : `${attribution.calls} tool calls`} ended, so edits made now may be credited to ${attribution.calls === 1 ? 'it' : 'them'}; pi tells Delta again when it reconnects`;
+      return attribution.turnedOff === undefined
+        ? `unreliable: ${pending}`
+        : `turned off after errors (${attribution.turnedOff}); also, ${pending}`;
+    }
   }
 }
 

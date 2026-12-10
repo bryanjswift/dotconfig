@@ -254,8 +254,10 @@ When requirements conflict, the earlier one wins.
   with one notice. `/delta status` says whether edits are being attributed.
 - **S10.6** No edit may be attributed to a tool call that had already ended.
   When Delta can't be told that a call ended, it is told again, with the
-  time the call ended, until it can be. Until then the user has been told
-  once, and `/delta status` doesn't say attribution is on. (Limit: L15.15.)
+  time the call ended, until it can be: a reconnect while it is being told
+  tells it again. Until then the user has been told once, and `/delta
+  status` doesn't say attribution is on, and says so if it has been turned
+  off after errors meanwhile. (Limit: L15.15.)
 
 ## 11. Subagents
 

@@ -39,6 +39,7 @@
 //                                 anything,
 //     startReplyDelayMs           or after recording the start, before exiting
 //     startError, stopError       print this error object, exit 1
+//     stopErrorTimes: n           stopError for the next n stops only
 //     unknownCommand: true        as a `delta` without the command: usage on
 //                                 stderr, exit 2
 //     ignoreTerm: true            ignore SIGTERM
@@ -204,6 +205,18 @@ function failFirst(name) {
     const used = s.consumed[`failFirst.${name}`] ?? 0;
     if (used >= n) return false;
     s.consumed[`failFirst.${name}`] = used + 1;
+    return true;
+  });
+}
+
+/** Whether this `stop` fails: always, or the first `times` while scripted. */
+function stopFails(times) {
+  if (times === undefined) return true;
+  return withLock((s) => {
+    norm(s);
+    const used = s.consumed['capture.stopError'] ?? 0;
+    if (used >= times) return false;
+    s.consumed['capture.stopError'] = used + 1;
     return true;
   });
 }
@@ -807,7 +820,7 @@ async function capture() {
     });
   }
   const error = start ? sc.startError : sc.stopError;
-  if (error) fail(error);
+  if (error && (start || stopFails(sc.stopErrorTimes))) fail(error);
   const known = withLock((s) => {
     norm(s);
     const id = resolve(s, threadId);

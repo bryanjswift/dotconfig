@@ -452,8 +452,13 @@ describe('capture that is slow or failing', () => {
         await sleep(50);
       }
       assert.equal(attributionNotes(host).length, 1);
-      // Said first while Delta still has the captures open (C1).
+      // Said first while Delta still has the captures open (C1), and that
+      // attribution is off all the same.
       assert.equal(session.status().attribution.state, 'stop_pending');
+      assert.match(
+        formatStatus(session.status()),
+        /^Edit attribution: turned off after errors \(.+\); also, Delta hasn't been told that 3 tool calls ended, so edits made now may be credited to them; pi tells Delta again when it reconnects$/m,
+      );
       fake.script({});
       host.idle = true;
       session.onAgentSettled({aborted: false});
@@ -653,6 +658,11 @@ describe('a stop that fails (C1)', () => {
       .filter((c) => c[3] === 'stop' && c.includes(id))
       .map((c) => c[c.indexOf('--ended-at') + 1]);
 
+  /** No run of the owed stops is under way. */
+  const retryDone = (session: DeltaSession) =>
+    // biome-ignore lint/suspicious/noExplicitAny: reading the capture's state
+    !(session as any).capture.retrying;
+
   /** A capture of `a` whose stop failed: open in Delta, owed by pi. */
   async function owed(fake: FakeDelta, sessions: DeltaSession[]) {
     const result = await mounted(fake, sessions);
@@ -696,11 +706,10 @@ describe('a stop that fails (C1)', () => {
       host.idle = true;
       session.onAgentSettled({aborted: false});
       await waitFor(() => stopTimes(fake, 'a').length === 2, 'a retry');
-      await waitFor(() => leftover(fake).length === 0, 'it to exit');
-      await sleep(50);
+      await waitFor(() => retryDone(session), 'the retry to fail');
       assert.equal(session.pause().ok, true);
       await waitFor(() => stopTimes(fake, 'a').length === 3, 'one more');
-      await waitFor(() => leftover(fake).length === 0, 'them to exit');
+      await waitFor(() => retryDone(session), 'that to fail');
       assert.deepEqual(running(fake), ['a']);
       const before = stopTimes(fake, 'a').length;
       fake.script({});
@@ -709,6 +718,26 @@ describe('a stop that fails (C1)', () => {
       const times = stopTimes(fake, 'a');
       assert.equal(times.length, before + 1);
       assert.ok(times.every((t) => t === times[0]));
+    }));
+
+  it('is run again when asked while a run of it that fails is under way', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host} = await owed(fake, sessions);
+      // The next stop fails after a while; any after it succeeds.
+      fake.script({
+        capture: {stopError: disconnect, stopErrorTimes: 1, stopDelayMs: 400},
+      });
+      host.idle = true;
+      session.onAgentSettled({aborted: false});
+      await waitFor(() => stopTimes(fake, 'a').length === 2, 'a retry');
+      // Asked again while that one is still running.
+      assert.equal(session.pause().ok, true);
+      await waitFor(() => running(fake).length === 0, 'the capture ended');
+      const times = stopTimes(fake, 'a');
+      assert.equal(times.length, 3);
+      assert.ok(times.every((t) => t === times[0]));
+      await waitFor(() => retryDone(session), 'the retries to settle');
+      assert.notEqual(session.status().attribution.state, 'stop_pending');
     }));
 
   it('is run again at shutdown, within the stop timeout', () =>

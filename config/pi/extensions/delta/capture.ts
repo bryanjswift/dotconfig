@@ -70,9 +70,10 @@ export type Attribution =
   | {state: 'turned_off'; reason: string}
   /**
    * Delta hasn't been told that a tool call ended, so edits made now may be
-   * credited to it.
+   * credited to it; `turnedOff` says why attribution was turned off since,
+   * when it was.
    */
-  | {state: 'stop_pending'; calls: number};
+  | {state: 'stop_pending'; calls: number; turnedOff?: string};
 
 export interface EditCaptureOptions {
   cli: Pick<DeltaCli, 'captureStart' | 'captureStop'>;
@@ -110,6 +111,8 @@ export class EditCapture {
     {call: Capture['call']; endedAt: number}
   >();
   private retrying: Promise<void> | undefined;
+  /** Asked again while a run was under way: it runs once more after it. */
+  private retryAgain = false;
   private failures = 0;
   private off: Attribution | undefined;
   private closed = false;
@@ -177,11 +180,33 @@ export class EditCapture {
   /**
    * Runs each `stop` that failed again, with the time its call ended; one
    * that succeeds is done with. Resolves, never rejects, within the stop
-   * timeout.
+   * timeout. Asked while a run is under way, it runs again once that one
+   * ends (the connection may have come back meanwhile, or another `stop`
+   * failed), and resolves after that; except once closed, when shutdown
+   * mustn't wait longer.
    */
   retryOwed(): Promise<void> {
+    if (this.retrying) {
+      if (!this.closed) this.retryAgain = true;
+      return this.retrying;
+    }
     if (this.owed.size === 0) return Promise.resolve();
-    this.retrying ??= Promise.all(
+    this.retrying = (async () => {
+      await this.retryOnce();
+      while (this.retryAgain && !this.closed && this.owed.size > 0) {
+        this.retryAgain = false;
+        await this.retryOnce();
+      }
+      this.retryAgain = false;
+      this.retrying = undefined;
+    })();
+    return this.retrying;
+  }
+
+  /** One run of every owed `stop`; resolves, never rejects. */
+  private retryOnce(): Promise<void> {
+    if (this.owed.size === 0) return Promise.resolve();
+    return Promise.all(
       [...this.owed].map(async ([id, {call, endedAt}]) => {
         const result = await this.run(() =>
           this.options.cli.captureStop({
@@ -193,14 +218,9 @@ export class EditCapture {
         if (result.ok || !owedAfter(result.error)) this.owed.delete(id);
       }),
     ).then(
-      () => {
-        this.retrying = undefined;
-      },
-      () => {
-        this.retrying = undefined;
-      },
+      () => undefined,
+      () => undefined,
     );
-    return this.retrying;
   }
 
   /** `endAll`, and nothing is captured from now on. For shutdown. */
@@ -211,8 +231,12 @@ export class EditCapture {
 
   attribution(mounted: boolean): Attribution {
     if (!this.options.enabled) return {state: 'off_by_setting'};
-    if (this.owed.size > 0)
-      return {state: 'stop_pending', calls: this.owed.size};
+    if (this.owed.size > 0) {
+      const off = this.off;
+      return off?.state === 'turned_off'
+        ? {state: 'stop_pending', calls: this.owed.size, turnedOff: off.reason}
+        : {state: 'stop_pending', calls: this.owed.size};
+    }
     if (this.off) return this.off;
     return {state: mounted ? 'on' : 'not_mounted'};
   }
