@@ -58,6 +58,8 @@
 // Delta is capturing the tool's edits by then (`capture.ts`). Teardown and
 // shutdown end every capture while the checkout is still mounted.
 
+import {realpathSync} from 'node:fs';
+import path from 'node:path';
 import {type Attribution, type CaptureTarget, EditCapture} from './capture.ts';
 import {
   type CliResult,
@@ -120,6 +122,7 @@ import {
   realProcessOps,
   removeStaleJournals,
   SessionStore,
+  savedChildState,
   stopOrphans,
 } from './store.ts';
 import {ThreadWatch, type WatchEvent} from './watch.ts';
@@ -227,6 +230,8 @@ export interface StatusSnapshot {
   openTurn: {sequence: number; superseded: boolean} | undefined;
   ownedElsewhere: boolean;
   ownerPid: number | undefined;
+  /** A subagent's session opened on its own: never recorded from here. */
+  subagentSession: boolean;
   remoteActivity: DeltaConfig['remoteActivity'];
   pendingRemoteItems: number;
 }
@@ -320,6 +325,11 @@ export interface SessionOptions {
   stderr?: (line: string) => void;
   /** Set for a subagent's controller. */
   child?: ChildOptions;
+  /**
+   * Where the subagents package keeps its subagents' session files
+   * (`subagentSessionsDir`): a session whose file is there is a subagent's.
+   */
+  subagentSessionsDir?: string;
 }
 
 export interface ToolCallEvent {
@@ -358,6 +368,36 @@ export function startDeltaSession(
   if (!options.config.enabled) return undefined;
   if (!options.sessionFile) return undefined;
   return new DeltaSession(options);
+}
+
+/**
+ * Whether a session is a subagent's: its state says it was recorded as one
+ * (`ChildThreadState`), or its file is where the subagents package keeps its
+ * subagents' sessions. A subagent that was never recorded has no state, so
+ * the state alone can't tell. pi's own forks also name a parent session in
+ * their header, so the header doesn't count.
+ */
+function isSubagentSession(stateDir: string, options: SessionOptions): boolean {
+  if (savedChildState(stateDir, options.sessionId)) return true;
+  const dir = options.subagentSessionsDir;
+  if (!dir || !options.sessionFile) return false;
+  return isInside(realPath(dir), realPath(path.dirname(options.sessionFile)));
+}
+
+function realPath(file: string): string {
+  try {
+    return realpathSync(file);
+  } catch {
+    return path.resolve(file);
+  }
+}
+
+function isInside(root: string, file: string): boolean {
+  const relative = path.relative(root, file);
+  return (
+    relative === '' ||
+    (!relative.startsWith('..') && !path.isAbsolute(relative))
+  );
 }
 
 /** Codes that are about the thread, not one record: never tombstone for these. */
@@ -472,6 +512,8 @@ export class DeltaSession {
 
   private readonly ownerPid: number | undefined;
   private inert: boolean;
+  /** A subagent's session opened on its own (`isSubagentSession`). */
+  private readonly subagentSession: boolean;
   /** Shutdown has stopped everything (or is forcing it). Set by `markStopped`. */
   private stopped = false;
   /** Aborted with `stopped`: ends every sleep, so none outlives shutdown. */
@@ -658,6 +700,26 @@ export class DeltaSession {
     for (const w of options.warnings ?? [])
       this.notifyOnce(w, `Delta: ${w}`, 'warning');
 
+    // A subagent's session opened on its own. Its thread, if it has one, is
+    // a child thread, which must not be recorded into as a top-level one,
+    // nor mounted; and one that was never recorded must not get a thread
+    // now. Decided before the lock or the state is touched, so a recorded
+    // subagent's state stays exactly as its parent left it.
+    this.subagentSession =
+      !this.child && isSubagentSession(this.config.stateDir, options);
+    if (this.subagentSession) {
+      this.inert = true;
+      this.ownerPid = undefined;
+      this.conn = 'inactive';
+      this.error = {
+        message:
+          "This is a subagent's session, so it isn't recorded on its own: a subagent is recorded only as part of the session that started it.",
+      };
+      this.resolveModeReady();
+      this.refreshStatusLine();
+      return;
+    }
+
     let lock: {ok: boolean; ownerPid?: number};
     try {
       lock = this.store.acquireLock(this.pid, this.ops);
@@ -680,22 +742,6 @@ export class DeltaSession {
     this.ownerPid = undefined;
 
     const loaded = this.store.load();
-    if (!this.child && this.store.state.child) {
-      // A subagent's session opened on its own. Its thread is a child
-      // thread, which must not be recorded into as a top-level one, nor
-      // mounted, so it stays as it is.
-      this.inert = true;
-      this.store.freeze();
-      this.store.releaseLock();
-      this.conn = 'inactive';
-      this.error = {
-        message:
-          "This is a subagent's session. Delta records it as part of the session that started the subagent, so it does not sync from here.",
-      };
-      this.resolveModeReady();
-      this.refreshStatusLine();
-      return;
-    }
     for (const problem of loaded.problems) {
       this.notifyOnce(problem, `Delta: ${problem}`, 'warning');
     }
@@ -3271,6 +3317,7 @@ export class DeltaSession {
       openTurn: state.openTurn ? {...state.openTurn} : undefined,
       ownedElsewhere: this.ownerPid !== undefined,
       ownerPid: this.ownerPid,
+      subagentSession: this.subagentSession,
       remoteActivity: this.config.remoteActivity,
       pendingRemoteItems: this.inbox.pendingCount(),
     };

@@ -283,7 +283,11 @@ When requirements conflict, the earlier one wins.
   the next time its parent session is opened. pi reports the number in one
   line on stderr when it exits.
 - **S11.9** A subagent's session file opened directly as a pi session isn't
-  recorded as a thread of its own, and `/delta` says why.
+  recorded as a thread of its own, whether or not the subagent was recorded,
+  and `/delta` says that it is a subagent's session. A subagent's session is
+  recognised by the state its recording left, or by its file being in the
+  subagents package's sessions directory (under `PI_SUBAGENTS_DIR`). Opening
+  it changes nothing in that state. (Limit: L15.16.)
 
 ## 12. What the user sees
 
@@ -389,6 +393,12 @@ say that they exist.
 - **L15.15** While Delta can't be told that a tool call ended (S10.6), edits
   made in the checkout are credited to that call, until Delta can be told or
   pi exits.
+- **L15.16** pi marks a subagent's session file only by where it is: its
+  header names a parent session as pi's own forks do. A subagent that was
+  never recorded is therefore recognised (S11.9) only while
+  `PI_SUBAGENTS_DIR` is set, as `extensions/subagents.ts` sets it, and only
+  in that directory; a copy of its file opened from elsewhere is recorded
+  like any session.
 
 ## 16. Where the code doesn't yet meet this document
 

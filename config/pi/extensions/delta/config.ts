@@ -74,6 +74,19 @@ export interface DeltaConfig {
  */
 export const SUBAGENT_TOOL = 'dispatch';
 
+/**
+ * Where `@nicknisi/pi-subagents` keeps its subagents' session files: under
+ * `PI_SUBAGENTS_DIR`, when the environment sets it (`extensions/subagents.ts`
+ * does, before any session starts). Undefined otherwise: they are then
+ * among pi's own sessions, and only a subagent's saved state tells it apart.
+ */
+export function subagentSessionsDir(
+  env: Record<string, string | undefined>,
+): string | undefined {
+  const root = env.PI_SUBAGENTS_DIR;
+  return root ? path.resolve(root, 'sessions') : undefined;
+}
+
 /** The Delta recording contract this extension was written against. */
 export const CONTRACT_VERSION = 8;
 

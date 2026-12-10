@@ -13,8 +13,9 @@
 // On unless turned off: `"enabled": false` in `<agentDir>/delta.json`, or
 // PI_DELTA=0 in the environment (PI_DELTA=1 turns it on again). Turned off,
 // this registers no handlers or commands and starts nothing. On, it still
-// does nothing for ephemeral (`--no-session`) sessions, or for a session
-// another live pi process is already syncing. Where `delta` isn't installed
+// does nothing for ephemeral (`--no-session`) sessions, for a session
+// another live pi process is already syncing, or for a subagent's session
+// opened on its own (see `subagents.ts`). Where `delta` isn't installed
 // it sends nothing and gives no notice; `/delta status` says why.
 //
 // Each session has a mode, from the checkout's `.delta/settings.json` (read,
@@ -88,7 +89,7 @@ import {
   type ExtensionContext,
   getAgentDir,
 } from '@earendil-works/pi-coding-agent';
-import {loadConfig} from './config.ts';
+import {loadConfig, subagentSessionsDir} from './config.ts';
 import {CONTEXT_MESSAGE_TYPE, type ContextBatch} from './inbox.ts';
 import type {PiMessage} from './records.ts';
 import {registerActivityRenderer} from './render.ts';
@@ -182,6 +183,7 @@ export default function delta(pi: ExtensionAPI): void {
         cwd: ctx.cwd,
         host,
         sessionName: pi.getSessionName(),
+        subagentSessionsDir: subagentSessionsDir(process.env),
       });
       if (!session) {
         inactive =

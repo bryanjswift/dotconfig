@@ -334,7 +334,9 @@ subagents' turns and waits for their records as for its own, within the same
 `shutdownFlushMs`; what is left is sent the next time the session starts.
 
 `/delta status` says how many subagent threads the session has recorded and
-how many are recording now. `"recordSubagents": false` in `delta.json` turns
+how many are recording now. A subagent's own session file, opened with
+`pi --session`, isn't recorded: `/delta status` there says it is a
+subagent's session. `"recordSubagents": false` in `delta.json` turns
 this off; the session's `dispatch` calls are then attributed like any other
 tool call.
 

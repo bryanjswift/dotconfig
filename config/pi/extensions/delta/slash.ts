@@ -244,6 +244,9 @@ function describeMode(s: StatusSnapshot): string {
 
 export function formatStatus(s: StatusSnapshot): string {
   if (s.ownedElsewhere) return ownedElsewhere(s);
+  if (s.subagentSession) {
+    return "Delta is not active in this session: this is a subagent's session, so it isn't recorded on its own. A subagent is recorded only as part of the session that started it, when that session syncs.";
+  }
   const unknown = (without: string) => (s.threadId ? 'unknown' : without);
   const lines = [
     'Delta',

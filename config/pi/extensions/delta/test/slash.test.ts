@@ -43,6 +43,7 @@ function snapshot(over: Partial<StatusSnapshot> = {}): StatusSnapshot {
     openTurn: undefined,
     ownedElsewhere: false,
     ownerPid: undefined,
+    subagentSession: false,
     remoteActivity: 'context',
     pendingRemoteItems: 0,
     ...over,
