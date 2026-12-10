@@ -298,6 +298,7 @@ When requirements conflict, the earlier one wins.
   `attributeEdits` off, its edits don't sync), never wait for the setup, and
   a waiting call stops waiting once the session's files no longer sync
   (`/delta pause`). No call is told to Delta as started after it ended.
+  (Limit: L15.18.)
 - **S11.8** What a subagent said that wasn't sent before pi exited is sent
   the next time its parent session is opened. pi reports the number in one
   line on stderr when it exits, except where `delta` can't be run (S3.5);
@@ -432,6 +433,12 @@ say that they exist.
   try to reach Delta. A subagent started before that try fails is recorded
   into its journal, and kept like any subagent's unsent records (S6.8),
   though nothing about it is printed at exit (S3.5).
+- **L15.18** A subagent's thread can't be set up before the session knows
+  whether it syncs, which it learns by examining the checkout in the moment
+  after pi starts. A subagent's tool call made in that moment doesn't wait
+  (S11.7) and its edits are attributed to no tool call. A subagent starts
+  only from a reply of the session's model, which comes later than that, so
+  this isn't expected to happen.
 
 ## 16. Where the code doesn't yet meet this document
 
@@ -440,10 +447,6 @@ Kept current until empty. As of 2026-12-10:
 - **S11.4** failed in the one run against Delta: a subagent's edit was
   attributed to no tool call. S11.7 is the fix and hasn't been run against
   Delta.
-- **S11.7** A subagent's tool call that comes before the session's mode is
-  known (the moment after pi starts, while the checkout is being examined)
-  doesn't wait for the setup and isn't captured. A subagent normally starts
-  only after the session's first reply, by which time the mode is known.
 
 ## 17. What has been checked against Delta itself
 
