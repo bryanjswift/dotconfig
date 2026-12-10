@@ -52,7 +52,8 @@ export interface FakeState {
     }
   >;
   producers: Record<string, FakeProducer>;
-  events: {thread: string; event: Record<string, unknown>}[];
+  /** `producer`: only that producer's watch sees the event. */
+  events: {thread: string; producer?: string; event: Record<string, unknown>}[];
   worktrees: {id: string; directories: string[]; attached: string[]}[];
   pids: {watch: number[]; mount: number[]; append: number[]};
   consumed: Record<string, unknown>;
@@ -217,6 +218,50 @@ export class FakeDelta {
       s.events.push({
         thread: p.threadId,
         event: {type: 'producer.turn', sequence, status: 'superseded'},
+      });
+    });
+  }
+
+  /**
+   * A teammate starts (`running`) or ends (`idle`) a turn in the thread.
+   * Starting one takes over any producer's running turn, as Delta does.
+   */
+  teammateTurn(threadId: string, state: 'running' | 'idle'): void {
+    this.update((s) => {
+      const k = `teammate|${threadId}`;
+      s.producers[k] ??= {
+        source: 'teammate',
+        externalId: threadId,
+        threadId,
+        nextSequence: 1,
+        records: [],
+        turn: null,
+        turns: [],
+      };
+      const t = s.producers[k];
+      if (state === 'running') {
+        for (const [other, p] of Object.entries(s.producers)) {
+          if (p.threadId !== threadId || p.turn?.status !== 'running') continue;
+          p.turn.status = 'superseded';
+          s.events.push({
+            thread: threadId,
+            producer: other,
+            event: {
+              type: 'producer.turn',
+              sequence: p.turn.sequence,
+              status: 'superseded',
+            },
+          });
+        }
+        const sequence = t.nextSequence++;
+        t.turns.push(sequence);
+        t.turn = {sequence, status: 'running'};
+      } else if (t.turn?.status === 'running') {
+        t.turn.status = 'finished';
+      }
+      s.events.push({
+        thread: threadId,
+        event: {type: 'turn', state, turn_id: null, user: null},
       });
     });
   }

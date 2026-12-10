@@ -65,11 +65,11 @@
 // waits up to `shutdownFlushMs` (15 s) for queued records to be
 // acknowledged, so the end of a short session isn't lost, and prints one line
 // to stderr about any it couldn't send. It leaves no timer or child behind,
-// so `pi -p` exits as soon as it returns. Records of a turn that Delta ended
-// while pi was gone are sent as a new turn on resume. `config.ts` documents
-// the settings, and `session.ts` the behaviour. Nothing in this folder
-// imports from the rest of `extensions/`, so it can be lifted into its own
-// package.
+// so `pi -p` exits as soon as it returns. What Delta refuses of a turn it
+// ended while pi was gone is recorded again as a new turn. `config.ts`
+// documents the settings, and `session.ts` the behaviour. Nothing in this
+// folder imports from the rest of `extensions/`, so it can be lifted into
+// its own package.
 
 import {
   type ExtensionAPI,

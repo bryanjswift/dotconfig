@@ -74,6 +74,48 @@ const livenessOnly = (isAlive: (pid: number) => boolean): LockOps => ({
 });
 
 describe('SessionStore', () => {
+  it('keeps a fenced record, sent unchanged, until it is recorded again (part 1)', () => {
+    const dir = path.join(tmp, 'fenced');
+    const a = new SessionStore(dir, 's1');
+    a.load();
+    for (const r of [
+      message(1, 'one'),
+      message(2, 'two'),
+      message(3, 'three'),
+    ]) {
+      a.takeSequence();
+      a.append(r);
+    }
+    const sent = a.get(2);
+    a.markFenced(2);
+    assert.equal(
+      a.get(2),
+      sent,
+      'what is sent stays the line without the mark',
+    );
+    a.ack(2);
+    a.compact();
+    assert.equal(a.queued, 2, 'the fenced record still counts as not sent');
+
+    // A crash here: the mark survives compaction and reload.
+    const b = new SessionStore(dir, 's1');
+    b.load();
+    assert.deepEqual(
+      b.fencedRecords().map((r) => r.sequence),
+      [2],
+    );
+    assert.equal(b.get(3), JSON.stringify(message(3, 'three')));
+    assert.equal(b.peekSequence(), 4);
+
+    // Recorded again under a new number: the mark goes in the same rewrite.
+    b.rewriteTail(4, [{...message(4, 'two'), sequence: 4}], [2]);
+    assert.deepEqual(b.fencedRecords(), []);
+    const c = new SessionStore(dir, 's1');
+    c.load();
+    assert.deepEqual(c.fencedRecords(), []);
+    assert.equal(c.queued, 2);
+  });
+
   it('never reassigns a sequence number across a crash', () => {
     const dir = path.join(tmp, 'crash');
     const a = new SessionStore(dir, 's1');

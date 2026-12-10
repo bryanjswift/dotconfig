@@ -98,6 +98,12 @@ export interface DeltaRecord {
    * removes the mark. Only ever in the journal; a held record is never sent.
    */
   held?: true;
+  /**
+   * Delta refused it as `fenced` (or certainly will), so nothing was written:
+   * it is to be recorded again in a new turn. Only ever in the journal; the
+   * line sent is the one without the mark.
+   */
+  fenced?: true;
 }
 
 // ---------------------------------------------------------------------------

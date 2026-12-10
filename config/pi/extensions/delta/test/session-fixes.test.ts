@@ -65,7 +65,7 @@ describe('shutdown drains (E1)', () => {
       assert.equal(host.stderr.length, 1);
       assert.match(
         host.stderr[0] ?? '',
-        /5 records .* were not sent\. Resuming the session sends them, but Delta refuses/,
+        /5 records .* were not sent\. Resuming the session sends them; what belongs to a turn Delta has closed since is recorded as a new turn\./,
       );
       assert.equal(journalLines(fake).length, 5);
     });

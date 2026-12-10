@@ -5,6 +5,9 @@
 //   <id>.g<N>.journal.jsonl   line, exactly the bytes sent to `thread append`
 //                             (generation N's outbox). A later line with the
 //                             same sequence replaces an earlier one (tombstones).
+//                             A line marked `fenced` is a record Delta refused
+//                             without writing it; it stays, acknowledged or
+//                             not, until it is recorded again (see `markFenced`).
 //   <id>.lock                 the pi process that owns the session
 //   <id>.rejected.jsonl       records Delta rejected, kept for debugging
 //
@@ -105,6 +108,12 @@ export interface PersistedState {
   paused: boolean;
   /** The user shared the session (so sending is allowed in manual mode). */
   shared: boolean;
+  /**
+   * Records from this sequence on wait until nobody else is running a turn
+   * in the thread: they start a turn that records again what Delta refused,
+   * and starting a turn takes over whichever one is running.
+   */
+  guardFrom?: number;
   /** The last title recorded, if any. */
   titleSent?: string;
   /** The pi process that owns the children below. */
@@ -170,6 +179,7 @@ function parseState(raw: string, sessionId: string): PersistedState {
     generation: int(data.generation) ?? 0,
     nextSequence,
     nextMessageId: Math.max(1, int(data.nextMessageId) ?? 1),
+    guardFrom: int(data.guardFrom),
     ackedThrough,
     // Files from before `sentThrough` existed: assume everything numbered
     // may have been sent, which is what the old check assumed.
@@ -445,6 +455,12 @@ export class SessionStore {
   private readonly pending = new Map<number, string>();
   /** The pending records marked `held` (journalled while paused). */
   private readonly held = new Set<number>();
+  /**
+   * Records Delta refused as `fenced` without writing them, by sequence: the
+   * line as sent, without its mark. Kept after they are acknowledged, until
+   * `rewriteTail` records them again under new numbers.
+   */
+  private readonly fenced = new Map<number, string>();
   private nextSeq = 1;
   private ackedSinceCompact = 0;
   private lockToken: string | undefined;
@@ -526,11 +542,12 @@ export class SessionStore {
     let maxSeq = 0;
     let needsRewrite = raw !== '' && !raw.endsWith('\n');
     let maxMessageId = 0;
-    lines.forEach((line, i) => {
+    lines.forEach((raw, i) => {
+      let line = raw;
       let seq: unknown;
       let parsed: DeltaRecord;
       try {
-        parsed = JSON.parse(line) as DeltaRecord;
+        parsed = JSON.parse(raw) as DeltaRecord;
         seq = parsed.sequence;
       } catch {
         // A torn last line is an append that never finished: its number was
@@ -547,15 +564,22 @@ export class SessionStore {
         return;
       }
       maxSeq = Math.max(maxSeq, seq);
+      maxMessageId = Math.max(maxMessageId, messageIdNumber(parsed) ?? 0);
+      // The mark is journal-only: what is sent is the line without it.
+      const marked = parsed.fenced === true;
+      if (marked) {
+        delete parsed.fenced;
+        line = JSON.stringify(parsed);
+        this.fenced.set(seq, line);
+      } else this.fenced.delete(seq);
       if (seq <= this.state.ackedThrough) {
-        needsRewrite = true;
+        if (!marked) needsRewrite = true;
         return;
       }
       if (this.pending.has(seq)) needsRewrite = true;
       this.pending.set(seq, line);
       if (parsed.held === true) this.held.add(seq);
       else this.held.delete(seq);
-      maxMessageId = Math.max(maxMessageId, messageIdNumber(parsed) ?? 0);
     });
     // A counter lost with the state file must not reuse a carried ID.
     this.state.nextMessageId = Math.max(
@@ -699,8 +723,9 @@ export class SessionStore {
       .map((seq) => JSON.parse(this.pending.get(seq) as string) as DeltaRecord);
   }
 
+  /** Records not yet in the thread: unacknowledged, or fenced and kept. */
   get queued(): number {
-    return this.pending.size;
+    return this.pending.size + this.fencedOnly().length;
   }
 
   /** Whether a pending record is held back until resume. */
@@ -708,9 +733,77 @@ export class SessionStore {
     return this.held.has(sequence);
   }
 
-  /** Unacknowledged records that may be sent now (not held). */
+  /**
+   * Records still to be sent that are not held: unacknowledged ones (below
+   * `before`, when given) and fenced ones waiting to be recorded again.
+   */
+  sendableBelow(before = Number.POSITIVE_INFINITY): number {
+    let n = this.fencedOnly().length;
+    for (const seq of this.pending.keys()) {
+      if (seq < before && !this.held.has(seq)) n++;
+    }
+    return n;
+  }
+
   get sendable(): number {
-    return this.pending.size - this.held.size;
+    return this.sendableBelow();
+  }
+
+  /**
+   * Marks a record Delta refused as `fenced` (or certainly will: its turn has
+   * ended), so that it is recorded again: a copy of its line with the mark is
+   * appended to the journal, and it stays there after it is acknowledged,
+   * until `rewriteTail` gives it a new number. What is sent for it meanwhile
+   * is still the unmarked line, unchanged. Throws when the write fails.
+   */
+  markFenced(sequence: number): void {
+    const line = this.pending.get(sequence) ?? this.fenced.get(sequence);
+    if (line === undefined || this.fenced.has(sequence)) return;
+    const record = JSON.parse(line) as DeltaRecord;
+    if (!this.frozen) {
+      writeFileSync(
+        this.journalFile,
+        `${this.lineBreakNeeded() ? '\n' : ''}${JSON.stringify({...record, fenced: true})}\n`,
+        {mode: 0o600, flag: 'a'},
+      );
+    }
+    this.fenced.set(sequence, line);
+  }
+
+  isFenced(sequence: number): boolean {
+    return this.fenced.has(sequence);
+  }
+
+  /** Fenced records already acknowledged: waiting to be recorded again, in order. */
+  fencedRecords(): DeltaRecord[] {
+    return this.fencedOnly().map(
+      (seq) => JSON.parse(this.fenced.get(seq) as string) as DeltaRecord,
+    );
+  }
+
+  private fencedOnly(): number[] {
+    return [...this.fenced.keys()]
+      .filter((seq) => !this.pending.has(seq))
+      .sort((a, b) => a - b);
+  }
+
+  /** Whether the journal's last byte is not a newline (a torn append). */
+  private lineBreakNeeded(): boolean {
+    let fd: number;
+    try {
+      fd = openSync(this.journalFile, 'r');
+    } catch {
+      return false;
+    }
+    try {
+      const size = fstatSync(fd).size;
+      if (size === 0) return false;
+      const last = Buffer.alloc(1);
+      readSync(fd, last, 0, 1, size - 1);
+      return last[0] !== 0x0a;
+    } finally {
+      closeSync(fd);
+    }
   }
 
   /**
@@ -725,7 +818,9 @@ export class SessionStore {
       delete record.held;
       lines.set(seq, JSON.stringify(record));
     }
-    if (!this.frozen) writeFileAtomic(this.journalFile, journalText(lines));
+    if (!this.frozen) {
+      writeFileAtomic(this.journalFile, journalText(lines, this.fenced));
+    }
     for (const [seq, line] of lines) this.pending.set(seq, line);
     this.held.clear();
   }
@@ -733,9 +828,15 @@ export class SessionStore {
   /**
    * Replaces every pending record from `from` on with `records` (numbered
    * from `from`, contiguous), in one atomic rewrite of the journal, and
-   * continues numbering after them. For records never handed to Delta.
+   * continues numbering after them. For records never handed to Delta. The
+   * acknowledged fenced records in `recorded` are dropped in the same
+   * rewrite: `records` holds them again.
    */
-  rewriteTail(from: number, records: readonly DeltaRecord[]): void {
+  rewriteTail(
+    from: number,
+    records: readonly DeltaRecord[],
+    recorded: readonly number[] = [],
+  ): void {
     const lines = new Map([...this.pending].filter(([seq]) => seq < from));
     records.forEach((record, i) => {
       if (record.sequence !== from + i) {
@@ -743,7 +844,18 @@ export class SessionStore {
       }
       lines.set(record.sequence, JSON.stringify(record));
     });
-    if (!this.frozen) writeFileAtomic(this.journalFile, journalText(lines));
+    const fenced = new Map(this.fenced);
+    for (const seq of fenced.keys()) {
+      if (seq >= from) fenced.delete(seq);
+    }
+    for (const seq of recorded) {
+      if (!this.pending.has(seq)) fenced.delete(seq);
+    }
+    if (!this.frozen) {
+      writeFileAtomic(this.journalFile, journalText(lines, fenced));
+    }
+    this.fenced.clear();
+    for (const [seq, line] of fenced) this.fenced.set(seq, line);
     this.pending.clear();
     this.held.clear();
     for (const [seq, line] of lines) {
@@ -793,7 +905,7 @@ export class SessionStore {
   }
 
   private journalText(): string {
-    return journalText(this.pending);
+    return journalText(this.pending, this.fenced);
   }
 
   writeRejected(line: string, error: unknown): void {
@@ -824,6 +936,7 @@ export class SessionStore {
     const superseded = this.state.openTurn?.superseded ?? false;
     this.pending.clear();
     this.held.clear();
+    this.fenced.clear();
     for (const record of records) {
       this.pending.set(record.sequence, JSON.stringify(record));
       if (record.held === true) this.held.add(record.sequence);
@@ -843,6 +956,7 @@ export class SessionStore {
       supersededTurns: [],
       audience: undefined,
       createdVisibility: undefined,
+      guardFrom: undefined,
       openTurn:
         openTurn === undefined ? undefined : {sequence: openTurn, superseded},
       worktree: this.state.worktree
@@ -858,11 +972,23 @@ export class SessionStore {
   }
 }
 
-/** Journal file text: one line per record, in sequence order. */
-function journalText(lines: ReadonlyMap<number, string>): string {
-  return [...lines.keys()]
+/**
+ * Journal file text: one line per record, in sequence order, with the
+ * `fenced` mark on the records in `fenced` (which may be acknowledged, and
+ * so missing from `lines`).
+ */
+function journalText(
+  lines: ReadonlyMap<number, string>,
+  fenced: ReadonlyMap<number, string> = new Map(),
+): string {
+  const all = new Map(lines);
+  for (const [seq, line] of fenced) {
+    const record = JSON.parse(all.get(seq) ?? line) as DeltaRecord;
+    all.set(seq, JSON.stringify({...record, fenced: true}));
+  }
+  return [...all.keys()]
     .sort((a, b) => a - b)
-    .map((seq) => `${lines.get(seq)}\n`)
+    .map((seq) => `${all.get(seq)}\n`)
     .join('');
 }
 

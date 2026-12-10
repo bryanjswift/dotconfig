@@ -414,7 +414,7 @@ describe('a turn cut short by exit (L3)', () => {
     });
   });
 
-  it('resends records already handed to Delta unchanged', async () => {
+  it('resends records already handed to Delta unchanged, then records them again', async () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake, true);
       const {session} = privateSession(fake, sessions);
@@ -425,9 +425,12 @@ describe('a turn cut short by exit (L3)', () => {
         'drained',
       );
       const records = fake.producer('session-1')?.records ?? [];
-      const reply = records.find((r) => text(r).includes('the reply'));
-      assert.equal(reply?.turnSequence, 1);
-      assert.equal(reply?.disposition, 'fenced');
+      const replies = records.filter((r) => text(r).includes('the reply'));
+      assert.equal(replies[0]?.turnSequence, 1);
+      assert.equal(replies[0]?.disposition, 'fenced');
+      assert.equal(replies.length, 2);
+      assert.equal(replies[1]?.disposition, 'recorded');
+      assert.notEqual(replies[1]?.turnSequence, 1);
     });
   });
 });

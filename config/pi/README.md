@@ -301,10 +301,12 @@ what's queued, and stops waiting early when waiting can't help (signed out,
 offline, paused, or sending not allowed); then pi exits at once. Records
 still unsent are reported in one line on stderr and sent when the session is
 resumed. If pi exited partway through a turn and Delta has ended that turn
-since, the rest of it is sent as a new turn. The exception is a record that
-had been written to `delta` but not acknowledged when pi exited: it's sent
-again unchanged, and Delta refuses it if the turn has ended, so it's missing
-from the thread. The pi session still has it.
+since, Delta refuses the rest of it, so the rest is recorded again as a new
+turn, with the same messages and tool calls. Starting a turn takes over
+whichever turn is running in the thread, so that new turn waits until nobody
+else is running one, or until pi starts a run of its own. What reaches Delta
+after someone else took over a turn while pi was running it isn't recorded,
+as Delta intends, and a notice says so; the pi session still has it.
 
 ### Settings
 

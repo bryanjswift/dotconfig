@@ -32,6 +32,10 @@
 //   watchReadyDelayMs: n          thread watch waits n ms before `ready`
 //   delays: {"<group> <command>": n}  one-shot commands wait n ms first;
 //                                 their PIDs go to oneshot-pids.jsonl
+//   recordUserMessagesInEndedTurns: true  a `user_message` naming a turn
+//                                 that has ended is recorded, as the e2e3
+//                                 live run saw; by default it is fenced, as
+//                                 the contract's turn-protocol table says
 //   capture: {                    `thread capture`; its PIDs go to
 //     startDelayMs, stopDelayMs   oneshot-pids.jsonl. Wait before doing
 //                                 anything,
@@ -51,6 +55,12 @@
 // Worktrees follow Delta's rules: a directory is bound to the first worktree
 // mounted on it, and mounting a different worktree there fails; a thread
 // takes one worktree per repository.
+//
+// Turns follow the contract's turn protocol: a `running` record takes over
+// whatever turn is running in the thread, any producer's, and a watch sees
+// `producer.turn` events only for its own producer (events stored with a
+// `producer` key), and `turn` events for the whole thread, starting with the
+// thread's state after `live`.
 
 import {
   appendFileSync,
@@ -218,8 +228,19 @@ function producerInfo(p) {
   };
 }
 
-function pushEvent(s, threadId, event) {
-  s.events.push({thread: threadId, event});
+function pushEvent(s, threadId, event, producer) {
+  s.events.push(
+    producer === undefined
+      ? {thread: threadId, event}
+      : {thread: threadId, producer, event},
+  );
+}
+
+/** Whether any producer's turn is running in the thread. */
+function threadRunning(s, threadId) {
+  return Object.values(s.producers).some(
+    (p) => p.threadId === threadId && p.turn?.status === 'running',
+  );
 }
 
 async function main() {
@@ -749,20 +770,29 @@ function appendOne(line, source, externalId, threadId) {
     }
     let disposition = 'recorded';
     if (isRunning) {
-      if (p.turn && p.turn.status === 'running') {
-        pushEvent(s, threadId, {
-          type: 'producer.turn',
-          sequence: p.turn.sequence,
-          status: 'superseded',
-        });
+      // Starting a turn takes over the running one, whoever's it is.
+      for (const [other, q] of Object.entries(s.producers)) {
+        if (q.threadId !== threadId || q.turn?.status !== 'running') continue;
+        q.turn.status = 'superseded';
+        pushEvent(
+          s,
+          threadId,
+          {
+            type: 'producer.turn',
+            sequence: q.turn.sequence,
+            status: 'superseded',
+          },
+          other,
+        );
       }
       p.turn = {sequence: seq, status: 'running'};
       p.turns.push(seq);
-      pushEvent(s, threadId, {
-        type: 'producer.turn',
-        sequence: seq,
-        status: 'running',
-      });
+      pushEvent(
+        s,
+        threadId,
+        {type: 'producer.turn', sequence: seq, status: 'running'},
+        k,
+      );
       pushEvent(s, threadId, {
         type: 'turn',
         state: 'running',
@@ -773,11 +803,12 @@ function appendOne(line, source, externalId, threadId) {
       if (p.turn?.sequence === ts && p.turn.status === 'running') {
         if (u.sessionUpdate === 'state_update' && u.state === 'idle') {
           p.turn.status = 'finished';
-          pushEvent(s, threadId, {
-            type: 'producer.turn',
-            sequence: ts,
-            status: 'finished',
-          });
+          pushEvent(
+            s,
+            threadId,
+            {type: 'producer.turn', sequence: ts, status: 'finished'},
+            k,
+          );
           pushEvent(s, threadId, {
             type: 'turn',
             state: 'idle',
@@ -785,7 +816,14 @@ function appendOne(line, source, externalId, threadId) {
             user: null,
           });
         }
-      } else disposition = 'fenced';
+      } else if (
+        !(
+          u.sessionUpdate === 'user_message' &&
+          sc.recordUserMessagesInEndedTurns
+        )
+      ) {
+        disposition = 'fenced';
+      }
     } else if (
       p.turns.length > 0 &&
       u.sessionUpdate !== 'user_message' &&
@@ -855,6 +893,7 @@ async function watch() {
     return {
       producer: producerInfo(s.producers[key(source, externalId)]),
       items: t.items,
+      running: threadRunning(s, threadId),
       cursor: s.events.length,
     };
   });
@@ -871,7 +910,13 @@ async function watch() {
   if (script().watchExitAfterReady) process.exit(0);
   for (const item of start.items) out({type: 'item', item});
   out({type: 'live'});
-  out({type: 'turn', state: 'idle', turn_id: null, user: null});
+  out({
+    type: 'turn',
+    state: start.running ? 'running' : 'idle',
+    turn_id: null,
+    user: null,
+  });
+  const self = key(source, externalId);
   let cursor = start.cursor;
   for (;;) {
     await sleep(25);
@@ -879,7 +924,9 @@ async function watch() {
     const s = norm(readState());
     while (cursor < s.events.length) {
       const e = s.events[cursor++];
-      if (e.thread === threadId) out(e.event);
+      if (e.thread !== threadId) continue;
+      if (e.producer !== undefined && e.producer !== self) continue;
+      out(e.event);
     }
   }
 }
