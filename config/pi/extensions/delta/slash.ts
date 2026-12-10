@@ -69,6 +69,9 @@ export function shareQuestion(hasCheckout: boolean): string {
   return `Who should see this session in Delta?\n\nThey will see ${visibleContents(hasCheckout)}`;
 }
 
+export const CONFIRM_NO = 'No, leave sharing as it is';
+export const CONFIRM_YES = 'Yes, share';
+
 export const PAUSE_NOTE =
   'What is said while paused stays on this computer, and is sent if you resume this session.';
 
@@ -389,7 +392,13 @@ function piUI(ctx: ExtensionCommandContext): SlashUI {
   return {
     hasUI: ctx.hasUI,
     select: (title, options) => ctx.ui.select(title, options),
-    confirm: (title, message) => ctx.ui.confirm(title, message),
+    // A list with "No" first, not pi's confirm dialog: that one preselects
+    // "Yes", so a stray Enter would share.
+    confirm: async (title, message) =>
+      (await ctx.ui.select(`${title}\n\n${message}`, [
+        CONFIRM_NO,
+        CONFIRM_YES,
+      ])) === CONFIRM_YES,
     show(message, level) {
       // stderr: in JSON mode stdout is the protocol.
       if (ctx.hasUI) ctx.ui.notify(message, level);
