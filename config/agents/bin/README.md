@@ -8,12 +8,14 @@ isn't stored in `~/.claude/settings.json`. The script's comments describe
 its arguments and output.
 
 It takes the access-policy token from `~/.config/agento11y/config.env`,
-where `agento11y login` saves it, and from 1Password with `op` when that
-file has no token. `agento11y` already keeps the token there in plain text,
-and reading the file doesn't ask for Touch ID. `op` asks on every run,
-because Claude Code runs the helper without a terminal and 1Password ties
-each approval to one. Without `agento11y`, the token stays only in
-1Password.
+where `agento11y login` saves it. When that file has no token, it uses
+`AGENTO11Y_AUTH_TOKEN` from the environment, as a cloud runner sets it
+(see [`.agents/setup-telemetry.sh`](../../../.agents/setup-telemetry.sh)),
+and then 1Password with `op`, when a secret reference is given.
+`agento11y` already keeps the token in `config.env` in plain text, and
+reading the file doesn't ask for Touch ID. `op` asks on every run, because
+Claude Code runs the helper without a terminal and 1Password ties each
+approval to one. Without `agento11y`, the token stays only in 1Password.
 
 It needs `bash` and `base64` on the helper's `PATH`, and `op` (the
 1Password CLI, with 1Password app integration turned on) as well when the

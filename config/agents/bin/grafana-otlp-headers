@@ -4,7 +4,7 @@
 # so the token isn't stored in any harness's settings file. Claude Code's
 # `otelHeadersHelper` setting runs it; see README.md beside this script.
 #
-# Usage: grafana-otlp-headers <instance-id> <op-secret-reference>
+# Usage: grafana-otlp-headers <instance-id> [<op-secret-reference>]
 #
 #   <instance-id>          the stack's OTLP instance ID, a number shown on the
 #                          OpenTelemetry card in the Grafana Cloud portal. It
@@ -12,16 +12,21 @@
 #   <op-secret-reference>  where the `glc_` token is in 1Password, such as
 #                          op://Private/Grafana agento11y Token/credential
 #
-# The token comes from agento11y's config.env when that file has one, and
-# from 1Password with `op` otherwise. agento11y keeps the token there in
-# plain text anyway, and reading it doesn't ask for Touch ID. `op` asks on
-# every run, because the helper runs without a terminal and 1Password ties
-# each approval to one. The file is read the way agento11y's pi extension
-# reads it: ${XDG_CONFIG_HOME:-~/.config}/agento11y/config.env, taking the
-# first of AGENTO11Y_OTEL_AUTH_TOKEN, SIGIL_OTEL_AUTH_TOKEN,
-# AGENTO11Y_AUTH_TOKEN and SIGIL_AUTH_TOKEN that has a value. Variables
-# already set in the environment are ignored, because a session started
-# with `agento11y <agent>` keeps the token it started with.
+# The token comes from the first of these that has one:
+#
+# 1. agento11y's config.env. agento11y keeps the token there in plain text
+#    anyway, and reading it doesn't ask for Touch ID. The file is read the
+#    way agento11y's pi extension reads it:
+#    ${XDG_CONFIG_HOME:-~/.config}/agento11y/config.env, taking the first of
+#    AGENTO11Y_OTEL_AUTH_TOKEN, SIGIL_OTEL_AUTH_TOKEN, AGENTO11Y_AUTH_TOKEN
+#    and SIGIL_AUTH_TOKEN that has a value.
+# 2. The same variables in the environment, as a cloud runner sets them. They
+#    come after config.env because a session started with `agento11y
+#    <agent>` keeps the token it started with, which goes stale once the
+#    token in config.env is replaced.
+# 3. 1Password, with `op`, when a reference is given. `op` asks on every
+#    run, because the helper runs without a terminal and 1Password ties
+#    each approval to one.
 #
 # The gateway takes Basic auth over "<instance-id>:<token>". The token only
 # leaves this script inside that encoded header on stdout, and never reaches
@@ -39,15 +44,16 @@ fail() {
   exit "${2:-1}"
 }
 
-[ $# -eq 2 ] || fail "usage: $me <instance-id> <op-secret-reference>" 2
+[ $# -eq 1 ] || [ $# -eq 2 ] \
+  || fail "usage: $me <instance-id> [<op-secret-reference>]" 2
 instance_id=$1
-reference=$2
+reference=${2:-}
 
 case "$instance_id" in
   '' | *[!0-9]*) fail "the instance ID must be a number" 2 ;;
 esac
 case "$reference" in
-  op://*) ;;
+  '' | op://*) ;;
   *) fail "the token must be an op:// secret reference" 2 ;;
 esac
 
@@ -111,6 +117,11 @@ token_from_config_env() {
 token=$(token_from_config_env)
 
 if [ -z "$token" ]; then
+  token=${AGENTO11Y_OTEL_AUTH_TOKEN:-${SIGIL_OTEL_AUTH_TOKEN:-${AGENTO11Y_AUTH_TOKEN:-${SIGIL_AUTH_TOKEN:-}}}}
+fi
+
+if [ -z "$token" ]; then
+  [ -n "$reference" ] || fail "no token in $(config_env) or the environment"
   command -v op >/dev/null 2>&1 || fail "op (the 1Password CLI) isn't on PATH"
   # op's own error, if any, goes to stderr. It names the reference, never
   # the secret.
