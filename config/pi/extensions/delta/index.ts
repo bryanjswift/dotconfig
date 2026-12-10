@@ -45,7 +45,8 @@
 // State is per session in `<agentDir>/delta/` (the `stateDir` setting): the
 // thread's identity, a journal of records written before they are sent, a
 // lock, and any records Delta rejected. Journals of sessions that never got a
-// thread are deleted after `journalRetentionDays` (30) without changes.
+// thread are deleted after `journalRetentionDays` (30) without changes,
+// except a subagent's that still holds records to send.
 //
 // Not recorded in this version (see `records.ts`):
 //

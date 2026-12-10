@@ -502,6 +502,8 @@ export class DeltaSession {
   private subagentInfo: () => SubagentStatus;
   /** A subagent's `worktree attach` is running. */
   private attaching = false;
+  /** Delta refused this subagent's thread for good (`identity_mismatch`). */
+  private refusedForGood = false;
   /**
    * Threads of subagents that finished before this session's worktree was
    * attached: they get it once it is (`attachFinishedChildren`).
@@ -671,7 +673,10 @@ export class DeltaSession {
         source: this.config.source,
         acknowledge: this.config.acknowledge,
         participateName: this.config.participateName,
-        cwd: options.cwd,
+        // A subagent may work in a checkout of its own that pi removes when
+        // it is cancelled, before its records are sent: its commands run
+        // where its parent's do. Nothing of a subagent's needs its own.
+        cwd: options.child ? options.child.parent.cwd : options.cwd,
       });
     this.store = new SessionStore(this.config.stateDir, options.sessionId);
     this.capture = new EditCapture({
@@ -1299,6 +1304,15 @@ export class DeltaSession {
     this.subagentInfo = info;
   }
 
+  /**
+   * What resuming the session does for the records still unsent:
+   * `resend` sends them; `never` can't, because Delta refused this thread
+   * for good.
+   */
+  unsentOutlook(): 'resend' | 'never' {
+    return this.refusedForGood ? 'never' : 'resend';
+  }
+
   /** A run is open: between `agent_start` and `agent_settled`. */
   get running(): boolean {
     return this.runActive;
@@ -1779,12 +1793,16 @@ export class DeltaSession {
   private async ensureChildThread(child: ChildOptions): Promise<boolean> {
     for (let attempt = 0; attempt < 3; attempt++) {
       if (this.stopped) return false;
-      const parentThread = child.parent.store.state.threadId;
+      const info = this.store.state.child as ChildThreadState;
+      // A child stays under the thread it was created under, also after
+      // the parent moved to a new thread (a new generation): Delta binds a
+      // child's identity to one parent for good.
+      const parentThread =
+        info.parentThread ?? child.parent.store.state.threadId;
       if (!parentThread) {
         this.setConn('idle'); // connects when the parent's thread exists
         return false;
       }
-      const info = this.store.state.child as ChildThreadState;
       const externalId = this.externalId();
       const worktree = child.parent.parentWorktree();
       const created = await this.call(() =>
@@ -1798,6 +1816,7 @@ export class DeltaSession {
       if (!created.ok) {
         if (created.error.reason === 'identity_mismatch') {
           // A child's identity belongs to one parent for good.
+          this.refusedForGood = true;
           this.setConn('error', {
             message: `Delta refused the subagent's thread: ${created.error.message}`,
           });
@@ -1813,6 +1832,7 @@ export class DeltaSession {
       const target = created.value.reference ?? created.value.threadId;
       this.store.state.threadId = target;
       info.id = created.value.threadId;
+      info.parentThread = parentThread;
       if (created.value.created && info.shared && worktree) {
         info.worktree = worktree;
       }
@@ -1975,17 +1995,20 @@ export class DeltaSession {
       open,
       state.titleSent,
     );
+    const child = state.child;
+    if (child) {
+      // A new producer is a new child thread, under the parent's thread of
+      // now and without the old one's worktree: forgotten in the same save
+      // that starts the generation.
+      child.id = undefined;
+      child.worktree = undefined;
+      child.parentThread = undefined;
+    }
     this.store.startGeneration(
       state.generation + 1,
       renumbered.records,
       renumbered.openTurn,
     );
-    const child = this.store.state.child;
-    if (child) {
-      // A new producer is a new child thread, without the old one's worktree.
-      child.id = undefined;
-      child.worktree = undefined;
-    }
     if (wasSuperseded && this.runActive) {
       // Still settling: late messages carry the old turn's new number (0
       // when none of its records were carried, and they are dropped).

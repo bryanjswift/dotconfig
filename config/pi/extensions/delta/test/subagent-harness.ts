@@ -11,11 +11,7 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import type {DeltaRecord} from '../records.ts';
 import type {DeltaSession} from '../session.ts';
-import {
-  REGISTRY_KEY,
-  type SubagentRecorder,
-  startSubagentRecorder,
-} from '../subagents.ts';
+import {type SubagentRecorder, startSubagentRecorder} from '../subagents.ts';
 import {
   FAST_TIMING,
   type FakeDelta,
@@ -54,8 +50,8 @@ export class Subagent {
 
   /** Loads the registered factory, as pi-shared does for every subagent. */
   load(registry: Map<string, ExtensionFactory>): this {
-    const factory = registry.get(REGISTRY_KEY);
-    assert.ok(factory, 'the factory is registered');
+    const factories = [...registry.values()];
+    assert.ok(factories.length > 0, 'a factory is registered');
     const pi = {
       on: (name: string, handler: Handler) => {
         const list = this.handlers.get(name) ?? [];
@@ -64,7 +60,8 @@ export class Subagent {
         return () => {};
       },
     };
-    factory(pi as unknown as ExtensionAPI);
+    // As pi-shared does: every registered factory, in order.
+    for (const factory of factories) factory(pi as unknown as ExtensionAPI);
     return this;
   }
 
@@ -179,29 +176,39 @@ export function startParent(
     pid?: number;
     config?: Parameters<typeof testConfig>[1];
     manual?: boolean;
+    timing?: Partial<typeof FAST_TIMING> & Record<string, number>;
+    sessionId?: string;
+    sessionFile?: string;
+    /** Shared with another parent, as two sessions in one process share it. */
+    registry?: Map<string, ExtensionFactory>;
   } = {},
 ): Parent {
   if (options.manual) repoSettings(fake, {mode: 'manual'});
   const checkoutRoot = root(fake);
+  const sessionId = options.sessionId ?? 'session-1';
+  const sessionFile = options.sessionFile ?? PARENT_FILE;
+  const timing = {...FAST_TIMING, ...options.timing};
   const {session, host} = newSession(fake, {
+    sessionId,
     checkout: REPO_CHECKOUT(checkoutRoot),
-    sessionFile: PARENT_FILE,
+    sessionFile,
     pid: options.pid,
     config: options.config,
+    timing,
   });
   sessions.push(session);
-  const registry = new Map<string, ExtensionFactory>();
+  const registry = options.registry ?? new Map<string, ExtensionFactory>();
   const notes: string[] = [];
   const stderr: string[] = [];
   const recorder = startSubagentRecorder({
     parent: session,
     config: testConfig(fake, options.config),
-    sessionId: 'session-1',
-    sessionFile: PARENT_FILE,
+    sessionId,
+    sessionFile,
     cwd: checkoutRoot,
     notify: (m) => notes.push(m),
     stderr: (l) => stderr.push(l),
-    childOptions: {timing: FAST_TIMING, pid: options.pid},
+    childOptions: {timing, pid: options.pid},
     registry,
     pid: options.pid,
   });

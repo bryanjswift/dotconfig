@@ -144,6 +144,11 @@ export interface ChildThreadState {
   shared: boolean;
   /** The child thread's `thread_id`, for `thread show` and `thread tree`. */
   id?: string;
+  /**
+   * The parent's thread it was created under: it stays there when the
+   * parent moves to a new thread.
+   */
+  parentThread?: string;
   /** The parent's worktree, once the child thread is known to have it. */
   worktree?: string;
 }
@@ -1381,9 +1386,22 @@ export function subagentLeftovers(
   return found;
 }
 
+/** Whether any journal among `files` holds a record. */
+function hasRecords(dir: string, files: string[]): boolean {
+  return files.some((f) => {
+    if (!journalBase(path.relative(dir, f))) return false;
+    try {
+      return statSync(f).size > 0;
+    } catch {
+      return false;
+    }
+  });
+}
+
 /**
  * Deletes the files of sessions untouched for `maxAgeMs` that never
- * connected to a thread. Returns the session file bases removed.
+ * connected to a thread, except a recorded subagent's whose journal still
+ * holds records. Returns the session file bases removed.
  */
 export function removeStaleJournals(
   dir: string,
@@ -1422,6 +1440,9 @@ export function removeStaleJournals(
     if (lockPid !== undefined && isAlive(lockPid)) continue;
     const state = readState(path.join(dir, `${base}.json`));
     if (state?.threadId) continue;
+    // A recorded subagent's records go out when its parent session is next
+    // opened (`subagentLeftovers`), with or without a thread yet.
+    if (state?.child && hasRecords(dir, list)) continue;
     for (const f of list) rmSync(f, {force: true});
     removed.push(base);
   }

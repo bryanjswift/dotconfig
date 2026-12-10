@@ -346,7 +346,8 @@ Conversation records are journalled under `~/.pi/agent/delta/` before they're
 sent, in every mode and while paused, so that being offline or a crash
 doesn't lose them. Durability across a power loss isn't promised. The
 journals are plain text. Those of sessions that never got a thread are
-deleted after `journalRetentionDays` (30 by default) without changes.
+deleted after `journalRetentionDays` (30 by default) without changes, except
+a subagent's that still holds records to send.
 
 When pi exits, it waits up to `shutdownFlushMs` for Delta to acknowledge
 what's queued, and stops waiting early when waiting can't help (signed out,

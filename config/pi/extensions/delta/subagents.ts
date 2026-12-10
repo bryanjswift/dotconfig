@@ -6,7 +6,8 @@
 // loads none of pi's extensions. The package loads into each one the inline
 // extensions registered in a map on `globalThis` (what `pi-shared`'s
 // `childExtensions()` returns). This registers one there when the session
-// starts and removes it when it shuts down. Nothing here imports the
+// starts, under a key of the session's own, and removes it when it shuts
+// down. Nothing here imports the
 // package: where the map doesn't exist, nothing is registered and nothing
 // else happens.
 //
@@ -32,7 +33,12 @@
 // that one to exist, and its audience follows this one's: nothing here
 // shares or unshares it. Once its run has settled and Delta has everything,
 // the controller shuts down, which stops its watch and `thread append`; a
-// later prompt to the same subagent starts it again.
+// later prompt to the same subagent starts it again, also one that comes
+// while it is shutting down (events wait for that). A child thread stays
+// under the thread it was created under when this session moves to a new
+// one. A subagent's `delta` commands run in this session's directory, since
+// pi removes a cancelled subagent's own checkout before its records are
+// sent.
 //
 // At `session_shutdown` (which pi runs before the subagents package aborts
 // the subagents) every subagent's open turn is closed as cancelled and its
@@ -52,9 +58,11 @@ import type {
   ExtensionContext,
   ExtensionFactory,
 } from '@earendil-works/pi-coding-agent';
+import {raceTimeout} from './cli.ts';
 import type {DeltaConfig} from './config.ts';
 import {deriveTitle, type PiMessage} from './records.ts';
 import {
+  DEFAULT_TIMING,
   type DeltaSession,
   type Host,
   type SessionOptions,
@@ -68,8 +76,16 @@ import {savedChildState, subagentLeftovers} from './store.ts';
 
 /** The map `pi-shared`'s `childExtensions()` returns. */
 const REGISTRY = Symbol.for('@nicknisi/pi-shared/child-extensions');
-/** This extension's key in it. */
+/** The start of this extension's keys in it. */
 export const REGISTRY_KEY = 'dotconfig-delta';
+
+/**
+ * The key a session's recorder registers under: one per session, so two
+ * sessions in one process (an SDK host) don't displace each other.
+ */
+export function registryKey(sessionId: string): string {
+  return `${REGISTRY_KEY}:${sessionId}`;
+}
 
 export function childExtensionRegistry():
   | Map<string, ExtensionFactory>
@@ -144,6 +160,7 @@ export class SubagentRecorder {
   private readonly options: SubagentRecorderOptions;
   private readonly registry: Map<string, ExtensionFactory>;
   private readonly parentFile: string;
+  private readonly key: string;
   private readonly entries = new Map<string, Entry>();
   /** This session's mode is known, so a subagent's checkout can be judged. */
   private modeKnown = false;
@@ -170,11 +187,12 @@ export class SubagentRecorder {
     this.options = options;
     this.registry = registry;
     this.parentFile = path.resolve(options.sessionFile);
+    this.key = registryKey(options.sessionId);
     this.factory = (pi) => this.wire(pi);
   }
 
   start(): void {
-    this.registry.set(REGISTRY_KEY, this.factory);
+    this.registry.set(this.key, this.factory);
     process.on('exit', this.backstop);
     this.options.parent.setSubagentStatus(() => this.status());
     void this.options.parent.whenModeReady().then(() => {
@@ -201,8 +219,8 @@ export class SubagentRecorder {
     if (this.closed) return;
     this.closed = true;
     // A reloaded copy of this extension may have registered its own already.
-    if (this.registry.get(REGISTRY_KEY) === this.factory) {
-      this.registry.delete(REGISTRY_KEY);
+    if (this.registry.get(this.key) === this.factory) {
+      this.registry.delete(this.key);
     }
     const sessions: DeltaSession[] = [];
     const closes: Promise<void>[] = [];
@@ -223,15 +241,30 @@ export class SubagentRecorder {
     await Promise.all(closes);
     process.off('exit', this.backstop);
     let unsent = 0;
-    for (const session of sessions) unsent += session.queued;
+    let refused = 0;
+    for (const session of sessions) {
+      if (session.unsentOutlook() === 'never') refused += session.queued;
+      else unsent += session.queued;
+    }
+    const records = (n: number) =>
+      `${n} record${n === 1 ? '' : 's'} of this session's subagents ${n === 1 ? 'was' : 'were'} not sent`;
     if (unsent > 0) {
-      try {
-        (this.options.stderr ?? ((line) => console.error(line)))(
-          `Delta: ${unsent} record${unsent === 1 ? '' : 's'} of this session's subagents ${unsent === 1 ? 'was' : 'were'} not sent. Opening this session again sends ${unsent === 1 ? 'it' : 'them'}.`,
-        );
-      } catch {
-        // nowhere to report it
-      }
+      this.report(
+        `Delta: ${records(unsent)}. Opening this session again sends ${unsent === 1 ? 'it' : 'them'}.`,
+      );
+    }
+    if (refused > 0) {
+      this.report(
+        `Delta: ${records(refused)}, and won't be: Delta refused ${refused === 1 ? 'its subagent' : 'their subagents'}' threads.`,
+      );
+    }
+  }
+
+  private report(line: string): void {
+    try {
+      (this.options.stderr ?? ((l) => console.error(l)))(line);
+    } catch {
+      // nowhere to report it
     }
   }
 
@@ -243,20 +276,24 @@ export class SubagentRecorder {
     try {
       let entry: Entry | undefined;
       let ours: boolean | undefined;
+      /** This subagent's entry, when it is one of this session's. */
+      const find = (ctx: ChildContext, prompt?: string): Entry | undefined => {
+        if (this.closed || ours === false) return undefined;
+        if (ours === undefined) {
+          entry = this.entryFor(ctx, prompt);
+          ours = entry !== undefined;
+        }
+        if (entry) entry.ctx = ctx;
+        return entry;
+      };
       const on = (
         ctx: ChildContext,
         apply: (session: DeltaSession) => void,
         first?: {text?: string},
       ): void => {
         try {
-          if (this.closed || ours === false) return;
-          if (ours === undefined) {
-            entry = this.entryFor(ctx, first?.text);
-            ours = entry !== undefined;
-          }
-          if (!entry) return;
-          entry.ctx = ctx;
-          this.deliver(entry, apply);
+          const found = find(ctx, first?.text);
+          if (found) this.deliver(found, apply);
         } catch (err) {
           this.problem(`the subagent extension failed: ${String(err)}`);
         }
@@ -285,13 +322,21 @@ export class SubagentRecorder {
       pi.on('tool_execution_end', (event, ctx) => {
         on(ctx, (s) => s.onToolEnd(event as ToolEndEvent));
       });
-      // pi waits for this before running the tool; it must never throw.
+      // pi waits for this before running the tool; it must never throw. A
+      // call is never kept to be replayed later: by then the tool may have
+      // run, and Delta would be told that a call that ended is running.
       pi.on('tool_call', (event, ctx) => {
-        let wait: Promise<void> | undefined;
-        on(ctx, (s) => {
-          wait = s.onToolCall(event as ToolCallEvent);
-        });
-        return wait?.then(() => undefined);
+        try {
+          const found = find(ctx);
+          const wait = found && this.toolCall(found, event as ToolCallEvent);
+          return wait?.then(
+            () => undefined,
+            () => undefined,
+          );
+        } catch (err) {
+          this.problem(`the subagent extension failed: ${String(err)}`);
+          return undefined;
+        }
       });
       pi.on('agent_settled', (event, ctx) => {
         on(ctx, (s) => s.onAgentSettled(event));
@@ -344,6 +389,34 @@ export class SubagentRecorder {
     else entry.waiting.push(apply);
   }
 
+  /**
+   * A tool call, which pi waits for: handed to the controller now, or, while
+   * the controller is shutting down, to the one started again for this run
+   * once it has (a prompt that comes right after the last one settled),
+   * within `childConnectWaitMs`. Not captured when there is no controller
+   * by then.
+   */
+  private toolCall(
+    entry: Entry,
+    event: ToolCallEvent,
+  ): Promise<void> | undefined {
+    if (entry.decision === 'skip') return undefined;
+    const closing = entry.closing;
+    if (!closing) return this.sessionOf(entry)?.onToolCall(event);
+    return raceTimeout(closing, this.waitMs(), undefined).then(() => {
+      if (this.closed || entry.closing) return undefined;
+      return this.sessionOf(entry)?.onToolCall(event);
+    });
+  }
+
+  /** How long a subagent's tool call may wait for its thread. */
+  private waitMs(): number {
+    return (
+      this.options.childOptions?.timing?.childConnectWaitMs ??
+      DEFAULT_TIMING.childConnectWaitMs
+    );
+  }
+
   /** The decision, once this session's mode is known. */
   private decided(entry: Entry): void {
     try {
@@ -375,8 +448,10 @@ export class SubagentRecorder {
 
   /** The controller, started if the subagent is recorded and none is running. */
   private sessionOf(entry: Entry): DeltaSession | undefined {
-    if (entry.session) return entry.session;
+    // One shutting down has stopped recording: what comes now waits for the
+    // next one, which `close` starts for it.
     if (this.closed || entry.closing) return undefined;
+    if (entry.session) return entry.session;
     if (entry.decision === undefined) {
       if (!this.modeKnown) return undefined;
       const policy = this.options.parent.subagentPolicy();

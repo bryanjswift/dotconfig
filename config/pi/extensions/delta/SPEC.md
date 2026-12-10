@@ -165,7 +165,8 @@ When requirements conflict, the earlier one wins.
 - **S6.8** The journal of a session that never got a thread is deleted after
   `journalRetentionDays` without changes. Nothing in Delta is ever deleted by
   the extension, and the journal of a session that has a thread is never
-  deleted by this rule.
+  deleted by this rule, nor are the files of a recorded subagent while its
+  journal holds records that weren't sent (S11.8), thread or not.
 - **S6.9** Durability across a power failure or a full disk isn't promised. A
   journal that can't be written is reported as an error.
 
@@ -255,7 +256,8 @@ When requirements conflict, the earlier one wins.
 
 - **S11.1** With `recordSubagents` on, each subagent that a syncing session
   starts is recorded as a child thread of the session's thread: its prompt,
-  thinking, replies, tool calls and results.
+  thinking, replies, tool calls and results. Two sessions in one pi process
+  each record their own subagents.
 - **S11.2** Whether a subagent is recorded is decided when it starts and never
   changes. Started while its parent session is syncing and not paused, it
   records until it finishes, whatever the parent does afterwards, including
@@ -269,7 +271,10 @@ When requirements conflict, the earlier one wins.
   call that started it.
 - **S11.5** Every subagent's turn is ended in Delta however the subagent
   ends: finished, aborted, failed, or cut off by pi exiting. A subagent run
-  that pi resumes continues the same child thread.
+  that pi resumes continues the same child thread, and so does a prompt
+  that reaches a subagent while its recording is closing (a retry right
+  after its run). What a subagent said is sent also after the directory it
+  worked in is gone (a cancelled `worktree: true` subagent).
 - **S11.6** Recording subagents changes nothing in how they are set up or
   run. A failure to record one never stops it or changes what it does, and
   produces at most one notice per session.
@@ -281,13 +286,19 @@ When requirements conflict, the earlier one wins.
   attributed, never wait.
 - **S11.8** What a subagent said that wasn't sent before pi exited is sent
   the next time its parent session is opened. pi reports the number in one
-  line on stderr when it exits.
+  line on stderr when it exits; records Delta refuses for good are reported
+  as not going to be sent.
 - **S11.9** A subagent's session file opened directly as a pi session isn't
   recorded as a thread of its own, whether or not the subagent was recorded,
   and `/delta` says that it is a subagent's session. A subagent's session is
   recognised by the state its recording left, or by its file being in the
   subagents package's sessions directory (under `PI_SUBAGENTS_DIR`). Opening
   it changes nothing in that state. (Limit: L15.16.)
+- **S11.10** When the session continues in a new thread (S6.7), a subagent
+  that already has a child thread keeps recording into it, under the
+  session's earlier thread; subagents started afterwards are children of
+  the new one. A subagent's identity belongs to one parent thread in Delta
+  for good.
 
 ## 12. What the user sees
 

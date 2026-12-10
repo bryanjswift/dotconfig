@@ -191,7 +191,7 @@ export class Sender {
   private afterExit(exit: ChildExit): void {
     const error = exit.error ?? this.lastError;
     this.lastError = undefined;
-    if (error?.code === 'spawn_failed') {
+    if (error?.code === 'spawn_failed' || error?.code === 'cwd_missing') {
       this.hooks.onFatal(error);
       return;
     }

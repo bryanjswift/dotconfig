@@ -10,7 +10,7 @@ import type {
   ExtensionAPI,
   ExtensionFactory,
 } from '@earendil-works/pi-coding-agent';
-import {REGISTRY_KEY, startSubagentRecorder} from '../subagents.ts';
+import {registryKey, startSubagentRecorder} from '../subagents.ts';
 import {
   contiguous,
   newSession,
@@ -115,6 +115,9 @@ describe('subagents', () => {
 
   it('records a later prompt to the same subagent in the same thread, also one that comes while it shuts down', async () => {
     await withFake(async (fake, sessions) => {
+      // A watch that ignores SIGTERM keeps a controller shutting down for
+      // `killGraceMs`, long enough to send a prompt meanwhile.
+      fake.script({watchIgnoreTerm: true});
       const parent = startParent(fake, sessions);
       const parentThread = await parentReady(parent);
       const child = new Subagent('child-1', parent.root).load(parent.registry);
@@ -135,6 +138,11 @@ describe('subagents', () => {
         'the second run recorded',
       );
       child.run('Third prompt', 'Third answer');
+      await waitFor(
+        // biome-ignore lint/suspicious/noExplicitAny: watching the recorder's state
+        () => (parent.recorder as any).entries.get('child-1')?.closing,
+        'the controller shutting down',
+      );
       child.run('Fourth prompt', 'Fourth answer');
       await waitFor(
         () =>
@@ -483,11 +491,12 @@ describe('subagents', () => {
         registry,
       });
       assert.ok(recorder);
-      assert.equal(registry.get(REGISTRY_KEY), recorder.factory);
+      const key = registryKey('session-1');
+      assert.equal(registry.get(key), recorder.factory);
       const other: ExtensionFactory = () => {};
-      registry.set(REGISTRY_KEY, other); // a reloaded copy
+      registry.set(key, other); // a reloaded copy
       await recorder.shutdown();
-      assert.equal(registry.get(REGISTRY_KEY), other);
+      assert.equal(registry.get(key), other);
     });
   });
 
@@ -502,7 +511,7 @@ describe('subagents', () => {
       other.throwFrom = 'header';
       assert.doesNotThrow(() => other.run('anything', 'anything'));
       // A factory call that fails can't stop a subagent from loading.
-      const factory = parent.registry.get(REGISTRY_KEY);
+      const factory = parent.registry.get(registryKey('session-1'));
       assert.doesNotThrow(() =>
         factory?.({
           on: () => {

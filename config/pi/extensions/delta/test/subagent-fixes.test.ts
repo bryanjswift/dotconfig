@@ -3,19 +3,40 @@
 // of `subagent-harness.ts`.
 
 import assert from 'node:assert/strict';
-import {mkdirSync, readFileSync, statSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {describe, it} from 'node:test';
+import type {ExtensionFactory} from '@earendil-works/pi-coding-agent';
+import {createDeltaCli} from '../cli.ts';
 import {formatStatus} from '../slash.ts';
+import {removeStaleJournals} from '../store.ts';
 import {
+  contiguous,
+  type FakeDelta,
   newSession,
   REPO_CHECKOUT,
   simpleRun,
   sleep,
+  stateFile,
+  waitFor,
   withFake,
 } from './helpers.ts';
 import {
   childDone,
+  childRecords,
+  childThreads,
+  kinds,
+  type Parent,
   parentReady,
   root,
   Subagent,
@@ -23,6 +44,8 @@ import {
   startParent,
   stateFiles,
 } from './subagent-harness.ts';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 describe('a subagent’s session opened on its own (R4-1)', () => {
   it('is not recorded when the subagent never was, found by where its file is', () =>
@@ -94,5 +117,322 @@ describe('a subagent’s session opened on its own (R4-1)', () => {
       simpleRun(opened.session, opened.host, 'a prompt', 'an answer');
       await sleep(50);
       assert.notEqual(opened.session.status().connection, 'inactive');
+    }));
+});
+
+/** The recorder's entry for a subagent (its controller, whether closing). */
+function entryOf(parent: Parent, sessionId: string) {
+  // biome-ignore lint/suspicious/noExplicitAny: watching the recorder's state
+  return (parent.recorder as any).entries.get(sessionId) as
+    | {session: unknown; closing: Promise<void> | undefined}
+    | undefined;
+}
+
+/** The texts a producer got recorded, in order. */
+function recordedTexts(fake: FakeDelta, externalId: string): string[] {
+  return (fake.producer(externalId)?.records ?? [])
+    .filter((r) => r.disposition === 'recorded' && 'content' in r.update)
+    .map(
+      (r) =>
+        (r.update as {content: {type?: string; text?: string}[]}).content[0]
+          ?.text ?? '',
+    );
+}
+
+describe('a subagent’s records are not lost', () => {
+  it('records a prompt that comes while the subagent’s controller shuts down, in the same thread (R4-2, R4-12)', () =>
+    withFake(async (fake, sessions) => {
+      // A watch that ignores SIGTERM keeps the controller shutting down for
+      // `killGraceMs`.
+      fake.script({watchIgnoreTerm: true});
+      const parent = startParent(fake, sessions);
+      const parentThread = await parentReady(parent);
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.run('First prompt', 'First answer');
+      await waitFor(
+        () => entryOf(parent, 'child-1')?.closing !== undefined,
+        'the controller shutting down',
+      );
+      // A schema retry: the next prompt, with a tool call, at once.
+      child.start('Second prompt');
+      await child.tool('c-1', 'write', {path: 'a.txt', content: 'x'});
+      const toolEnded = Date.now();
+      child.toolEnd('c-1', 'write', 'written');
+      child.answer('Second answer');
+      child.settle();
+      await waitFor(
+        () => recordedTexts(fake, 'child-1').includes('Second answer'),
+        'the second run recorded',
+      );
+      await childDone(parent);
+      const texts = recordedTexts(fake, 'child-1');
+      for (const text of [
+        'First prompt',
+        'First answer',
+        'Second prompt',
+        'Second answer',
+      ]) {
+        assert.equal(texts.filter((t) => t === text).length, 1, text);
+      }
+      const records = childRecords(fake, 'child-1');
+      assert.ok(contiguous(records.map((r) => r.sequence)));
+      assert.equal(
+        kinds(records).filter((k) => k === 'running').length,
+        2,
+        'two turns',
+      );
+      assert.equal(fake.producer('child-1')?.turn?.status, 'finished');
+      assert.equal(childThreads(fake, parentThread).length, 1);
+      const capture = (fake.state().captures ?? []).find(
+        (c) => c.toolCallId === 'c-1',
+      );
+      assert.ok(
+        !capture?.startedAt || capture.startedAt <= toolEnded,
+        'no capture started after the call ended',
+      );
+      assert.deepEqual(parent.notes, []);
+      await shutdown(parent);
+    }));
+
+  it('never starts a capture for a tool call that ended while the recorder decided (R4-12)', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      // Before the session's mode is known: the subagent's events wait.
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('An early task');
+      const wait = child.tool('c-early', 'write', {path: 'a.txt'});
+      const toolEnded = Date.now();
+      child.toolEnd('c-early', 'write', 'written');
+      await wait;
+      child.answer('Done early');
+      child.settle();
+      simpleRun(parent.session, parent.host, 'parent', 'answer');
+      await waitFor(
+        () => recordedTexts(fake, 'child-1').includes('Done early'),
+        'the subagent recorded',
+      );
+      await childDone(parent);
+      const capture = (fake.state().captures ?? []).find(
+        (c) => c.toolCallId === 'c-early',
+      );
+      assert.ok(
+        !capture?.startedAt || capture.startedAt <= toolEnded,
+        `capture ${JSON.stringify(capture)} after ${toolEnded}`,
+      );
+      await shutdown(parent);
+    }));
+
+  it('keeps a recorded subagent’s files with unsent records from retention (R4-3)', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      await parentReady(parent);
+      fake.script({failFirst: {create: 100}});
+      const child = new Subagent('child-unsent', parent.root).load(
+        parent.registry,
+      );
+      child.run('Unsent subagent task', 'Unsent subagent answer');
+      await sleep(300);
+      await shutdown(parent);
+      const files = ['child-unsent.json', 'child-unsent.journal.jsonl'].map(
+        (f) => path.join(fake.stateDir, f),
+      );
+      const old = new Date(Date.now() - 31 * DAY_MS);
+      for (const f of files) utimesSync(f, old, old);
+      const removed = removeStaleJournals(
+        fake.stateDir,
+        'other-session',
+        Date.now(),
+        30 * DAY_MS,
+      );
+      assert.deepEqual(removed, []);
+      for (const f of files) assert.ok(existsSync(f), f);
+      // Once nothing is left to send, the rule applies as to any session.
+      writeFileSync(files[1] as string, '');
+      utimesSync(files[1] as string, old, old);
+      assert.deepEqual(
+        removeStaleJournals(
+          fake.stateDir,
+          'other-session',
+          Date.now(),
+          30 * DAY_MS,
+        ),
+        ['child-unsent'],
+      );
+    }));
+
+  it('sends a cancelled subagent’s records after pi removed its worktree (R4-4)', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      const parentThread = await parentReady(parent);
+      const worktree = mkdtempSync(path.join(os.tmpdir(), 'pi-delta-wt-'));
+      // The first create fails, so the retry comes after the removal.
+      fake.script({failFirst: {create: 1}});
+      const child = new Subagent('child-wt', worktree).load(parent.registry);
+      child.start('Work in a worktree');
+      child.settle(true);
+      rmSync(worktree, {recursive: true, force: true});
+      await childDone(parent);
+      assert.equal(fake.producer('child-wt')?.turn?.status, 'finished');
+      assert.ok(recordedTexts(fake, 'child-wt').includes('Work in a worktree'));
+      assert.equal(childThreads(fake, parentThread).length, 1);
+      assert.deepEqual(parent.notes, []);
+      await shutdown(parent);
+    }));
+
+  it('says that a missing working directory, not delta, is the problem (R4-4)', async () => {
+    const gone = mkdtempSync(path.join(os.tmpdir(), 'pi-delta-gone-'));
+    rmSync(gone, {recursive: true, force: true});
+    const cli = createDeltaCli({
+      binary: process.execPath,
+      source: 'pi',
+      acknowledge: 'server',
+      participateName: 'pi',
+      cwd: gone,
+    });
+    try {
+      const result = await cli.authStatus();
+      assert.equal(result.ok, false);
+      assert.equal(result.ok ? undefined : result.error.code, 'cwd_missing');
+    } finally {
+      cli.close();
+    }
+  });
+
+  it('keeps a subagent in its thread when the session moves to a new one, and puts later subagents under the new one (R4-5)', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      const firstThread = await parentReady(parent);
+      const child = new Subagent('child-gen', parent.root).load(
+        parent.registry,
+      );
+      child.run('First run', 'First answer');
+      await childDone(parent);
+      const childThread = fake.threadOf('child-gen');
+      // biome-ignore lint/suspicious/noExplicitAny: forcing a new generation
+      (parent.session as any).restartInNewGeneration('a test asks for it');
+      await waitFor(() => {
+        const st = parent.session.status();
+        return (
+          st.generation === 1 &&
+          st.threadId !== undefined &&
+          st.threadId !== firstThread &&
+          st.connection === 'connected'
+        );
+      }, 'the session in a new thread');
+      const secondThread = parent.session.status().threadId as string;
+      child.run('Second run', 'Second answer');
+      const later = new Subagent('child-later', parent.root).load(
+        parent.registry,
+      );
+      later.run('Later task', 'Later answer');
+      await waitFor(
+        () =>
+          recordedTexts(fake, 'child-gen').includes('Second answer') &&
+          recordedTexts(fake, 'child-later').includes('Later answer'),
+        'both recorded',
+      );
+      await childDone(parent);
+      assert.equal(fake.threadOf('child-gen'), childThread, 'the same thread');
+      assert.equal(
+        fake.state().threads[childThread as string]?.parent,
+        firstThread,
+      );
+      assert.equal(
+        fake.state().threads[fake.threadOf('child-later') as string]?.parent,
+        secondThread,
+      );
+      assert.deepEqual(parent.notes, []);
+      await shutdown(parent);
+      assert.deepEqual(parent.stderr, []);
+    }));
+
+  it('does not promise to send what Delta refuses for good (R4-5)', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      await parentReady(parent);
+      // The subagent's identity already belongs to another thread.
+      fake.seedProducer('child-taken', 1);
+      const child = new Subagent('child-taken', parent.root).load(
+        parent.registry,
+      );
+      child.run('A task', 'An answer');
+      await waitFor(() => parent.notes.length > 0, 'the refusal');
+      await shutdown(parent);
+      const lines = parent.stderr.join('\n');
+      assert.doesNotMatch(lines, /Opening this session again sends/);
+      assert.match(lines, /won't be/);
+    }));
+
+  it('records each session’s subagents when two sessions share a process (R4-6)', () =>
+    withFake(async (fake, sessions) => {
+      const registry = new Map<string, ExtensionFactory>();
+      const a = startParent(fake, sessions, {
+        sessionId: 'session-A',
+        sessionFile: '/tmp/session-A.jsonl',
+        registry,
+      });
+      const b = startParent(fake, sessions, {
+        sessionId: 'session-B',
+        sessionFile: '/tmp/session-B.jsonl',
+        registry,
+      });
+      await parentReady(a);
+      await parentReady(b);
+      const childA = new Subagent(
+        'child-of-A',
+        a.root,
+        '/tmp/session-A.jsonl',
+      ).load(registry);
+      const childB = new Subagent(
+        'child-of-B',
+        b.root,
+        '/tmp/session-B.jsonl',
+      ).load(registry);
+      childA.run('Task for A', 'Answer for A');
+      childB.run('Task for B', 'Answer for B');
+      await childDone(a);
+      await childDone(b);
+      assert.equal(
+        fake.state().threads[fake.threadOf('child-of-A') as string]?.parent,
+        a.session.status().threadId,
+      );
+      assert.equal(
+        fake.state().threads[fake.threadOf('child-of-B') as string]?.parent,
+        b.session.status().threadId,
+      );
+      await shutdown(a);
+      assert.equal(registry.size, 1, 'only its own factory removed');
+      await shutdown(b);
+      assert.equal(registry.size, 0);
+    }));
+
+  it('forgets the old child thread in the same save that starts a new generation (R4-14)', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      await parentReady(parent);
+      fake.script({receiptDelayMs: 5000});
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('A task');
+      await waitFor(() => {
+        const info = (
+          stateFile(fake, 'child-1') as {child?: {id?: string}} | undefined
+        )?.child;
+        return info?.id !== undefined;
+      }, 'the subagent’s thread');
+      // biome-ignore lint/suspicious/noExplicitAny: a crash right after the generation starts
+      const session = entryOf(parent, 'child-1')?.session as any;
+      await session.teardownNow();
+      session.startGenerationNow('a test asks for it');
+      const saved = stateFile(fake, 'child-1') as {
+        generation: number;
+        child: {id?: string; worktree?: string; parentThread?: string};
+      };
+      assert.equal(saved.generation, 1);
+      assert.equal(saved.child.id, undefined);
+      assert.equal(saved.child.worktree, undefined);
+      assert.equal(saved.child.parentThread, undefined);
+      fake.script({});
+      child.settle(true);
+      await shutdown(parent);
     }));
 });

@@ -13,6 +13,7 @@ import {
   execFileSync,
   spawn,
 } from 'node:child_process';
+import {existsSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 
 export interface DeltaError {
@@ -483,7 +484,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
                 code: null,
                 stdout: out,
                 stderr: errText,
-                error: {
+                error: cwdMissing(options.cwd) ?? {
                   code: 'not_installed',
                   message: `cannot run ${binary}: ${e.code}`,
                   retryable: false,
@@ -848,6 +849,20 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
 }
 
 /**
+ * Why a command couldn't start when its working directory is gone: node
+ * reports that as ENOENT, as it does a missing executable, and it must not
+ * read as `delta` not being installed.
+ */
+function cwdMissing(cwd: string | undefined): DeltaError | undefined {
+  if (!cwd || existsSync(cwd)) return undefined;
+  return {
+    code: 'cwd_missing',
+    message: `cannot run delta: its working directory ${cwd} no longer exists`,
+    retryable: false,
+  };
+}
+
+/**
  * Spawns a child directly (no shell, so `delta thread watch` sees pi as its
  * parent) with stdout piped. Every callback is guarded: an exception here
  * would otherwise reach pi's uncaughtException handler and exit pi.
@@ -910,7 +925,7 @@ export function spawnLineChild(
       finish({
         code: null,
         signal: null,
-        error: {
+        error: cwdMissing(cwd) ?? {
           code: 'spawn_failed',
           message: `cannot run ${binary}: ${err.message}`,
           retryable: false,
