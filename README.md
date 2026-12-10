@@ -168,6 +168,31 @@ itself, so a LaunchAgent starts it at login:
       ~/Library/LaunchAgents/com.grafana.agento11y.local.plist
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.grafana.agento11y.local.plist
 
+#### Cloud sessions
+
+[.agents/setup-telemetry.sh](.agents/setup-telemetry.sh) sets up the same
+export in a cloud runner, sending straight to Grafana Cloud rather than
+through a local receiver: agento11y's Claude Code plugin and pi
+extension, and Claude Code's OpenTelemetry metrics and logs through
+`grafana-otlp-headers`. Its header comment lists its arguments and what it
+changes. A cloud environment's setup script can run it for every session.
+Setup scripts start in the folder that holds the session's checkouts, so
+the script can find this repository by its `origin` remote, run its
+`.agents/setup` first so that pi is there to register, and then run
+`setup-telemetry.sh` from the checkout. A session without this
+repository can fetch the script from GitHub instead:
+
+    curl -fsSL https://raw.githubusercontent.com/bryanjswift/dotconfig/main/.agents/setup-telemetry.sh \
+      | bash -s -- --endpoint <url> --tenant <id> --otlp-endpoint <url> || true
+
+A setup script that fails stops the session from starting, hence the
+`|| true`.
+
+The token goes in the environment's `AGENTO11Y_AUTH_TOKEN` variable, which
+sessions read but setup scripts can't. The environment's network has to
+allow the `agento11y-prod-<region>.grafana.net` and
+`otlp-gateway-prod-<region>.grafana.net` hosts.
+
 #### Rotating the token
 
 `agento11y` and Claude Code's own OpenTelemetry export share one Grafana
