@@ -2,6 +2,8 @@
 .agents/skills/*
 !.agents/skills/pi-subagents-patch
 !.agents/skills/pi-subagent-telemetry
+# The skills CLI links those skills here for Claude Code.
+/.claude/skills/
 
 # pi's MCP servers for this project, which name a personal Grafana stack.
 /.pi/mcp.json
