@@ -1,0 +1,2281 @@
+// The controller for one pi session: owns the turn state machine, the
+// journal, the connection to Delta and the children, behind a small `Host`
+// interface (what it needs from pi), so tests never need pi itself.
+//
+// Journal always, send when allowed: every recordable event is turned into a
+// record, numbered synchronously and appended to the on-disk journal first,
+// in every mode and while paused. A record reaches the sender only after its
+// append succeeded; if the journal can't be written, sending stops. Sending
+// is separate, gated by mode and pause state, and always drains the journal
+// in order. Manual sharing, pause-and-resume, offline use and crash recovery
+// are all "connect, then drain".
+//
+// Connecting, tearing down, pausing, resuming and switching to a new
+// generation all run one at a time through a single queue (`serial`), so a
+// resume issued while a pause is still tearing down runs after it. Once a
+// pause takes effect, every record journalled is marked `held` in the
+// journal itself, so the mark survives a restart and renumbering into a new
+// generation; the sender refuses held records, and resume removes the marks.
+// A pause that has to connect to send what came before it connects the
+// thread, watch and sender, never the mount.
+//
+// Shutdown keeps the sender and the watch until nothing sendable is left
+// unacknowledged (checked afresh each time round, since a replaced record or
+// a new generation can add records), within `shutdownFlushMs`, giving up at
+// once when waiting can't help (signed out, an error, offline, paused, or
+// never shared). Only then does it stop the sender, then the watch and
+// mount. Whatever is left is reported on stderr and sent when the session is
+// resumed.
+//
+// The event methods (`onAgentStart`, `onMessageEnd`, ...) are synchronous and
+// never wait on `delta`; everything that talks to Delta runs in the
+// background, and every callback is guarded so nothing escapes into pi.
+
+import {
+  type CliResult,
+  createDeltaCli,
+  type DeltaCli,
+  type DeltaError,
+  type ProducerInfo,
+  type ProducerTurn,
+  raceTimeout,
+  sleep,
+} from './cli.ts';
+import {
+  CONTRACT_VERSION,
+  type DeltaConfig,
+  externalIdFor,
+  type ModeResolution,
+  type RepoSettings,
+  readRepoSettings,
+  resolveMode,
+} from './config.ts';
+import {type CheckoutInfo, detectCheckout} from './git.ts';
+import {
+  CONTEXT_MESSAGE_TYPE,
+  type ContextBatch,
+  type Delivery,
+  Inbox,
+} from './inbox.ts';
+import {MountManager, type MountState} from './mount.ts';
+import {
+  type AcpUpdate,
+  assistantUpdates,
+  type DeltaRecord,
+  deriveTitle,
+  idleUpdate,
+  isIdleRecord,
+  isRunningRecord,
+  messageText,
+  type PiMessage,
+  type PiToolResult,
+  renumberRecords,
+  runningUpdate,
+  titleUpdate,
+  toolEndUpdate,
+  toolStartUpdate,
+  userMessageUpdate,
+  withMessageId,
+} from './records.ts';
+import {backoff, type Receipt, Sender} from './sender.ts';
+import {
+  type ChildRecord,
+  cleanupOrphans,
+  type ProcessOps,
+  realProcessOps,
+  removeStaleJournals,
+  SessionStore,
+  stopOrphans,
+} from './store.ts';
+import {ThreadWatch, type WatchEvent} from './watch.ts';
+
+// ---------------------------------------------------------------------------
+// Public types
+
+/** What the controller needs from pi. Every call is guarded. */
+export interface Host {
+  notify(message: string, level: 'info' | 'warning' | 'error'): void;
+  /** Footer indicator; `undefined` clears it. */
+  setStatus(text: string | undefined): void;
+  isIdle(): boolean;
+  abort(): void;
+  /**
+   * Adds other participants' activity to the agent's context without
+   * starting a turn: `append` while idle, `steer` while a run is active.
+   * The message must be a custom message of type `CONTEXT_MESSAGE_TYPE`
+   * with `details.batchId` set, so its `message_end` can be recognised.
+   */
+  sendContext(batch: ContextBatch, delivery: 'append' | 'steer'): void;
+}
+
+export type ConnectionState =
+  | 'starting'
+  | 'manual'
+  | 'idle'
+  | 'connecting'
+  | 'connected'
+  | 'offline'
+  | 'paused'
+  | 'signed_out'
+  | 'incompatible'
+  | 'error'
+  | 'inactive'
+  | 'stopped';
+
+export interface StatusError {
+  message: string;
+  fix?: string;
+}
+
+export interface StatusSnapshot {
+  enabled: true;
+  /** The repository's setting (or why there is none), for new sessions. */
+  mode: ModeResolution['mode'] | undefined;
+  modeReason: string | undefined;
+  /**
+   * The setting says manual (or is invalid), but this session keeps syncing
+   * because it already has a thread and is not paused.
+   */
+  continuing: boolean;
+  connection: ConnectionState;
+  error: StatusError | undefined;
+  threadId: string | undefined;
+  externalId: string;
+  generation: number;
+  url: string | undefined;
+  visibility: string | undefined;
+  upload: string | undefined;
+  access: string | undefined;
+  queued: number;
+  mount: {
+    state: MountState;
+    reason: string | undefined;
+    reference: string | undefined;
+  };
+  /** In a Git checkout with a remote, so the session's files can sync. */
+  hasCheckout: boolean;
+  paused: boolean;
+  pausePending: boolean;
+  openTurn: {sequence: number; superseded: boolean} | undefined;
+  ownedElsewhere: boolean;
+  ownerPid: number | undefined;
+  remoteActivity: DeltaConfig['remoteActivity'];
+  pendingRemoteItems: number;
+}
+
+export type ShareTarget =
+  | {kind: 'organization'}
+  | {kind: 'private'}
+  | {kind: 'emails'; emails: string[]};
+
+export interface ActionResult {
+  ok: boolean;
+  message: string;
+  url?: string;
+  visibility?: string;
+  /** The command's parsed output, for shapes not yet observed. */
+  details?: unknown;
+}
+
+export interface Timing {
+  retryBaseMs: number;
+  retryMaxMs: number;
+  maxConsecutiveFailures: number;
+  killGraceMs: number;
+  watchReadyTimeoutMs: number;
+  mountReadyTimeoutMs: number;
+  quietMs: number;
+  /** From the `shutdownFlushMs` setting unless given here. */
+  shutdownFlushMs: number;
+  pauseDrainMs: number;
+  reconnectDelayMs: number;
+  oneShotAttempts: number;
+  saveDelayMs: number;
+  /** A watch or mount up this long counts as stable: its failures reset. */
+  stableMs: number;
+  /** How long `/delta share` waits for the thread's link to exist. */
+  shareLinkWaitMs: number;
+  /** How long making a thread private waits for its first upload. */
+  uploadWaitMs: number;
+}
+
+export const DEFAULT_TIMING: Timing = {
+  retryBaseMs: 500,
+  retryMaxMs: 30_000,
+  maxConsecutiveFailures: 6,
+  killGraceMs: 1000,
+  watchReadyTimeoutMs: 30_000,
+  mountReadyTimeoutMs: 60_000,
+  quietMs: 1500,
+  shutdownFlushMs: 15_000,
+  pauseDrainMs: 5000,
+  reconnectDelayMs: 30_000,
+  oneShotAttempts: 3,
+  saveDelayMs: 500,
+  stableMs: 30_000,
+  shareLinkWaitMs: 5000,
+  uploadWaitMs: 10_000,
+};
+
+export interface SessionOptions {
+  config: DeltaConfig;
+  sessionId: string;
+  /** Undefined for ephemeral (`--no-session`) sessions, which stay inert. */
+  sessionFile: string | undefined;
+  cwd: string;
+  host: Host;
+  cli?: DeltaCli;
+  sessionName?: string;
+  /** Problems found while loading config, reported once. */
+  warnings?: readonly string[];
+  pid?: number;
+  timing?: Partial<Timing>;
+  detectCheckout?: (cwd: string) => Promise<CheckoutInfo>;
+  processOps?: ProcessOps;
+  now?: () => number;
+  /** Where shutdown reports records it couldn't send. Never stdout. */
+  stderr?: (line: string) => void;
+}
+
+export interface ToolStartEvent {
+  toolCallId: string;
+  toolName: string;
+  args: unknown;
+  parentToolCallId?: string;
+}
+
+export interface ToolEndEvent {
+  toolCallId: string;
+  toolName?: string;
+  result: unknown;
+  isError: boolean;
+  parentToolCallId?: string;
+}
+
+/** Re-exported: it lives with the lock in store.ts. */
+export {realProcessOps};
+
+/**
+ * Starts the controller for a session, or returns undefined when the
+ * extension must stay inert: disabled, or no session file (ephemeral).
+ * A session owned by another live pi process gets an inactive controller
+ * that only reports that.
+ */
+export function startDeltaSession(
+  options: SessionOptions,
+): DeltaSession | undefined {
+  if (!options.config.enabled) return undefined;
+  if (!options.sessionFile) return undefined;
+  return new DeltaSession(options);
+}
+
+/** Codes that are about the thread, not one record: never tombstone for these. */
+const THREAD_LEVEL_CODES = new Set([
+  'not_shared',
+  'reload_required',
+  'not_visible',
+  'invalid_reference',
+]);
+
+/** Connection states in which waiting at shutdown can't help. */
+const GIVE_UP_STATES = new Set<ConnectionState>([
+  'signed_out',
+  'incompatible',
+  'error',
+  'offline',
+]);
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// ---------------------------------------------------------------------------
+
+export class DeltaSession {
+  private readonly config: DeltaConfig;
+  private readonly timing: Timing;
+  private readonly cli: DeltaCli;
+  private readonly store: SessionStore;
+  private readonly cwd: string;
+  private readonly pid: number;
+  private readonly ops: ProcessOps;
+  private readonly inbox: Inbox;
+  private readonly nowFn: () => number;
+  private readonly stderr: (line: string) => void;
+  private host: Host | undefined;
+
+  private readonly ownerPid: number | undefined;
+  private readonly inert: boolean;
+  /** Shutdown has stopped everything (or is forcing it). Set by `markStopped`. */
+  private stopped = false;
+  /** Aborted with `stopped`: ends every sleep, so none outlives shutdown. */
+  private readonly halt = new AbortController();
+  /** Shutdown has begun: still sending, no new background work. */
+  private closing = false;
+
+  private mode: ModeResolution | undefined;
+  private checkout: CheckoutInfo | undefined;
+  private settings: RepoSettings = {kind: 'absent'};
+  private readonly modeReady: Promise<void>;
+  private resolveModeReady: () => void = () => {};
+
+  private conn: ConnectionState = 'starting';
+  private error: StatusError | undefined;
+  private upload: string | undefined;
+  private access: string | undefined;
+  private compatChecked = false;
+  private nextConnectAt = 0;
+  // Timers (see the note above `raceTimeout` in cli.ts): each is cleared at
+  // shutdown, and all but `watchRestartTimer` (cleared by `teardownNow`) are
+  // also unref'd, since firing late or never is harmless for them.
+  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  private watchRestartTimer: ReturnType<typeof setTimeout> | undefined;
+  private watchStableTimer: ReturnType<typeof setTimeout> | undefined;
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  private watchFailures = 0;
+  private repairTried = false;
+  /** What the current watch's `ready` said about this producer. */
+  private readyProducer: ProducerInfo | undefined;
+
+  /** Connection work, one operation at a time. */
+  private opChain: Promise<void> = Promise.resolve();
+  /** A connect from `maybeConnect` is queued or running. */
+  private connectQueued = false;
+
+  private sender: Sender | undefined;
+  private watch: ThreadWatch | undefined;
+  private mount: MountManager | undefined;
+  private lastMount: {state: MountState; reason: string | undefined} = {
+    state: 'off',
+    reason: undefined,
+  };
+
+  private runActive = false;
+  private pausePending = false;
+  /** Pause is connecting to send what was journalled before it took effect. */
+  private pauseDraining = false;
+  /** The journal couldn't be written: nothing more is sent this process. */
+  private journalBroken = false;
+  /** Turns whose rejected `idle` was replaced by a fresh one. */
+  private readonly idleRetried = new Set<number>();
+  private readonly announced = new Set<string>();
+  private sessionName: string | undefined;
+  private readonly notified = new Set<string>();
+  private lastStatusLine: string | undefined | null = null;
+  private ackWaiters: {done: () => boolean; resolve: (ok: boolean) => void}[] =
+    [];
+
+  private readonly exitBackstop = () => {
+    for (const pid of [this.sender?.pid, this.watch?.pid, this.mount?.pid]) {
+      if (pid) {
+        try {
+          process.kill(pid, 'SIGTERM');
+        } catch {
+          // gone
+        }
+      }
+    }
+  };
+
+  constructor(options: SessionOptions) {
+    this.config = options.config;
+    this.timing = {
+      ...DEFAULT_TIMING,
+      shutdownFlushMs: this.config.shutdownFlushMs,
+      ...options.timing,
+    };
+    this.cwd = options.cwd;
+    this.host = options.host;
+    this.pid = options.pid ?? process.pid;
+    this.ops = options.processOps ?? realProcessOps;
+    this.nowFn = options.now ?? Date.now;
+    this.stderr = options.stderr ?? ((line) => console.error(line));
+    this.sessionName = options.sessionName || undefined;
+    this.cli =
+      options.cli ??
+      createDeltaCli({
+        binary: this.config.deltaBinary,
+        source: this.config.source,
+        acknowledge: this.config.acknowledge,
+        participateName: this.config.participateName,
+        cwd: options.cwd,
+      });
+    this.store = new SessionStore(this.config.stateDir, options.sessionId);
+    this.modeReady = new Promise((resolve) => {
+      this.resolveModeReady = resolve;
+    });
+    this.inbox = new Inbox({
+      delivered: this.store.state.delivered,
+      deliver: (batch) => this.deliverContext(batch),
+      onChange: () => this.scheduleSave(),
+      quietMs: this.timing.quietMs,
+      now: this.nowFn,
+    });
+
+    for (const w of options.warnings ?? [])
+      this.notifyOnce(w, `Delta: ${w}`, 'warning');
+
+    let lock: {ok: boolean; ownerPid?: number};
+    try {
+      lock = this.store.acquireLock(this.pid, this.ops);
+    } catch (err) {
+      lock = {ok: false};
+      this.error = {message: `Cannot use the Delta state directory: ${err}`};
+    }
+    if (!lock.ok) {
+      this.inert = true;
+      this.ownerPid = lock.ownerPid;
+      this.conn = lock.ownerPid ? 'inactive' : 'error';
+      if (!lock.ownerPid && !this.error) {
+        this.error = {message: 'Could not take the Delta session lock'};
+      }
+      this.resolveModeReady();
+      this.refreshStatusLine();
+      return;
+    }
+    this.inert = false;
+    this.ownerPid = undefined;
+
+    const loaded = this.store.load();
+    for (const problem of loaded.problems) {
+      this.notifyOnce(problem, `Delta: ${problem}`, 'warning');
+    }
+    const state = this.store.state;
+    // Children of an earlier process stay listed until each is verified gone.
+    const previous = state.owner;
+    state.orphans = [
+      ...(state.orphans ?? []),
+      ...(previous && previous.pid !== this.pid ? previous.children : []),
+    ].filter((c) => typeof c?.target === 'string');
+    state.owner = {pid: this.pid, children: []};
+
+    if (loaded.lost) {
+      this.startGenerationNow('records were missing from its journal');
+    }
+    this.inbox.setDelivered(this.store.state.delivered);
+
+    // A turn still open from a crashed process: close it before anything new.
+    const open = this.store.state.openTurn;
+    if (open) {
+      if (!open.superseded) this.journal(idleUpdate(true), open.sequence);
+      this.store.state.openTurn = undefined;
+    }
+    this.store.saveState();
+    process.on('exit', this.exitBackstop);
+
+    if (this.sessionName) this.recordTitle(this.sessionName);
+    this.refreshStatusLine();
+
+    this.init(options.detectCheckout ?? detectCheckout).catch((err) =>
+      this.reportError('Delta setup failed', err),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Background setup
+
+  private async init(detect: (cwd: string) => Promise<CheckoutInfo>) {
+    let checkout: CheckoutInfo;
+    try {
+      checkout = await detect(this.cwd);
+    } catch {
+      checkout = {
+        hasRemote: false,
+        mountable: false,
+        reason: 'not a Git checkout',
+      };
+    }
+    if (this.stopped) return;
+    this.checkout = checkout;
+    this.settings = checkout.root
+      ? readRepoSettings(checkout.root)
+      : {kind: 'absent'};
+    this.mode = resolveMode(this.config, checkout.hasRemote, this.settings);
+    this.announceMode();
+    this.resolveModeReady();
+    if (this.store.state.paused) this.setConn('paused');
+    else if (this.journalBroken) this.refreshStatusLine();
+    else this.setConn(this.sendingAllowed() ? 'idle' : 'manual');
+    this.maybeConnect();
+    if (!this.closing) await this.cleanup();
+  }
+
+  /** The one-time notice about the repository's setting. */
+  private announceMode(): void {
+    const continuing = this.continuing();
+    if (this.settings.kind === 'invalid') {
+      this.notifyOnce(
+        'settings',
+        continuing
+          ? `Delta: ${this.settings.reason}. New sessions here sync nothing automatically, but this session is still syncing because it already has a Delta thread; /delta pause stops it.`
+          : `Delta: ${this.settings.reason}. Nothing is synced automatically; /delta share syncs this session.`,
+        'warning',
+      );
+    } else if (continuing && this.checkout?.hasRemote) {
+      this.notifyOnce(
+        'settings',
+        `Delta: new sessions here are manual (${this.mode?.reason}), but this session is still syncing because it already has a Delta thread; /delta pause stops it.`,
+        'info',
+      );
+    }
+  }
+
+  /** Stops children left by dead pi processes, and deletes old journals. */
+  private async cleanup(): Promise<void> {
+    try {
+      const orphans = this.store.state.orphans ?? [];
+      if (orphans.length > 0) {
+        const {gone} = await stopOrphans(
+          orphans,
+          this.pid,
+          this.config.deltaBinary,
+          this.ops,
+          this.halt.signal,
+        );
+        if (!this.stopped && gone.size > 0) {
+          this.store.state.orphans = (this.store.state.orphans ?? []).filter(
+            (c) => !gone.has(c.pid),
+          );
+          this.store.saveState();
+        }
+      }
+      if (this.stopped) return;
+      await cleanupOrphans(
+        this.config.stateDir,
+        this.store.sessionId,
+        this.pid,
+        this.config.deltaBinary,
+        this.ops,
+        this.halt.signal,
+      );
+      if (this.stopped) return;
+      removeStaleJournals(
+        this.config.stateDir,
+        this.store.sessionId,
+        this.nowFn(),
+        this.config.journalRetentionDays * DAY_MS,
+        this.ops.isAlive,
+      );
+    } catch (err) {
+      this.reportError('Delta cleanup failed', err);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // pi events (synchronous; never wait on delta)
+
+  onAgentStart(): void {
+    this.guard(() => {
+      if (this.inert || this.stopped) return;
+      this.runActive = true;
+      if (this.store.state.openTurn) return; // a retry or queued message in the same run
+      const sequence = this.journal(runningUpdate(), 'self');
+      this.store.state.openTurn = {sequence, superseded: false};
+      this.announced.clear();
+      this.save();
+    });
+  }
+
+  onMessageEnd(message: PiMessage & {details?: unknown}): void {
+    this.guard(() => {
+      if (this.inert || this.stopped) return;
+      switch (message.role) {
+        case 'user': {
+          const update = userMessageUpdate(message);
+          if (!update) return;
+          // Until a superseded run settles, a message pi delivers belongs to
+          // that run: it carries the old turn, so Delta fences it.
+          const open = this.store.state.openTurn;
+          if (open?.superseded && open.sequence <= 0) return;
+          if (!this.store.state.titleSent && !this.sessionName) {
+            const title = deriveTitle(messageText(message));
+            if (title) this.recordTitle(title);
+          }
+          this.journal(update, open?.sequence);
+          return;
+        }
+        case 'assistant': {
+          // Agent output is only accepted inside the current turn; after a
+          // takeover it would be fenced, so it is not journalled.
+          const turn = this.currentTurn();
+          if (turn === undefined) return;
+          for (const update of assistantUpdates(message, this.cwd)) {
+            this.journal(update, turn);
+            if (update.sessionUpdate === 'tool_call_update') {
+              this.announced.add(update.toolCallId);
+            }
+          }
+          return;
+        }
+        case 'custom': {
+          // Other extensions' custom messages are not recorded in this
+          // version; ours only confirm delivery.
+          if (message.customType !== CONTEXT_MESSAGE_TYPE) return;
+          const details = message.details as {batchId?: unknown} | undefined;
+          if (typeof details?.batchId === 'string') {
+            this.inbox.confirm(details.batchId);
+          }
+          return;
+        }
+        default:
+          // toolResult comes from tool_execution_end; system and the rest
+          // (bash executions, summaries) are not recorded.
+          return;
+      }
+    });
+  }
+
+  onToolStart(event: ToolStartEvent): void {
+    this.guard(() => {
+      if (this.inert || this.stopped) return;
+      if (event.parentToolCallId) return; // nested calls are not in the transcript
+      const turn = this.currentTurn();
+      if (turn === undefined) return;
+      const announced = this.announced.has(event.toolCallId);
+      this.journal(
+        toolStartUpdate(
+          event.toolCallId,
+          event.toolName,
+          event.args,
+          announced,
+          this.cwd,
+        ),
+        turn,
+      );
+      this.announced.add(event.toolCallId);
+    });
+  }
+
+  onToolEnd(event: ToolEndEvent): void {
+    this.guard(() => {
+      if (this.inert || this.stopped) return;
+      if (event.parentToolCallId) return;
+      const turn = this.currentTurn();
+      if (turn === undefined) return;
+      this.journal(
+        toolEndUpdate(
+          event.toolCallId,
+          event.result as PiToolResult | undefined,
+          event.isError,
+          this.config.toolOutputLimit,
+        ),
+        turn,
+      );
+    });
+  }
+
+  onAgentSettled(event: {aborted: boolean}): void {
+    this.guard(() => {
+      if (this.inert || this.stopped) return;
+      this.runActive = false;
+      const open = this.store.state.openTurn;
+      if (open) {
+        if (!open.superseded)
+          this.journal(idleUpdate(event.aborted), open.sequence);
+        this.store.state.openTurn = undefined;
+        this.save();
+      }
+      this.announced.clear();
+      this.inbox.runSettled();
+      if (this.pausePending) this.pauseTakesEffect();
+      this.refreshStatusLine();
+    });
+  }
+
+  onSessionName(name: string | undefined): void {
+    this.guard(() => {
+      if (this.inert || this.stopped) return;
+      this.sessionName = name || undefined;
+      if (this.sessionName) this.recordTitle(this.sessionName);
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Journal
+
+  private currentTurn(): number | undefined {
+    const t = this.store.state.openTurn;
+    return t && !t.superseded ? t.sequence : undefined;
+  }
+
+  private recordTitle(title: string): void {
+    if (title === this.store.state.titleSent) return;
+    // Titles go without a turn: a session_info_update is recorded either way.
+    this.journal(titleUpdate(title), undefined);
+    this.store.state.titleSent = title;
+    this.save();
+  }
+
+  /** Whether a record journalled now is held back until resume. */
+  private holding(): boolean {
+    return this.store.state.paused && !this.pausePending;
+  }
+
+  /** Numbers, journals and (if connected) sends a record. Synchronous. */
+  private journal(
+    update: AcpUpdate,
+    turn: number | 'self' | undefined,
+  ): number {
+    const sequence = this.store.takeSequence();
+    const record: DeltaRecord = {
+      schemaVersion: 1,
+      sequence,
+      update: withMessageId(update, () => this.store.takeMessageId()),
+    };
+    if (turn === 'self') record.turnSequence = sequence;
+    else if (turn !== undefined) record.turnSequence = turn;
+    if (this.holding()) record.held = true;
+    try {
+      this.store.append(record);
+    } catch (err) {
+      // Not pending, so never sent. Its number stays used: the gap it leaves
+      // makes the next load start a new generation.
+      this.journalFailed(err);
+      return sequence;
+    }
+    this.sender?.pump();
+    this.maybeConnect();
+    this.refreshStatusLine();
+    return sequence;
+  }
+
+  private journalFailed(err: unknown): void {
+    if (this.journalBroken) return;
+    this.journalBroken = true;
+    this.setConn('error', {
+      message: `Cannot write the Delta journal, so nothing more is sent: ${err instanceof Error ? err.message : String(err)}`,
+      fix: `Check the disk and the permissions of ${this.config.stateDir}, then reopen this session`,
+    });
+    this.nextConnectAt = Number.POSITIVE_INFINITY;
+    this.queueTeardown();
+  }
+
+  /** Saves state; a failure is reported, not thrown into pi. */
+  private save(): void {
+    try {
+      this.store.saveState();
+    } catch (err) {
+      this.reportError('Delta state write failed', err);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // The operation queue
+
+  /**
+   * Runs `fn` after every operation queued before it. Operations never wait
+   * on `serial` themselves; they call the `...Now` methods directly.
+   */
+  private serial<T>(
+    label: string,
+    fn: () => Promise<T>,
+    fallback: T,
+  ): Promise<T> {
+    const run = this.opChain.then(fn);
+    this.opChain = run.then(
+      () => undefined,
+      (err) => this.reportError(label, err),
+    );
+    return run.catch(() => fallback);
+  }
+
+  private queueTeardown(): void {
+    void this.serial(
+      'Delta teardown failed',
+      () => this.teardownNow(),
+      undefined,
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Connecting
+
+  private externalId(): string {
+    return externalIdFor(this.store.sessionId, this.store.state.generation);
+  }
+
+  /** Whether this session may connect and send (pause aside, see below). */
+  private sendingAllowed(): boolean {
+    if (this.inert || this.stopped || this.journalBroken) return false;
+    const s = this.store.state;
+    if (s.paused && !this.pausePending && !this.pauseDraining) return false;
+    if (s.threadId || s.shared) return true;
+    return this.mode?.mode === 'private' || this.mode?.mode === 'organization';
+  }
+
+  /**
+   * The repository's setting says manual (or is invalid), but this session
+   * syncs anyway: any session that has a thread and is not paused is
+   * syncing, however the thread came to exist (by an earlier setting, or
+   * `/delta share`).
+   */
+  private continuing(): boolean {
+    const s = this.store.state;
+    return !!s.threadId && !s.paused && this.mode?.mode === 'manual';
+  }
+
+  private maybeConnect(): void {
+    if (!this.mode || !this.sendingAllowed()) return;
+    if (this.connectQueued) return;
+    if (this.conn === 'connected' && this.sender?.canSend) return;
+    if (this.nowFn() < this.nextConnectAt) return;
+    if (this.store.queued === 0 && !this.store.state.threadId) return;
+    this.connectQueued = true;
+    void this.serial(
+      'Delta connect failed',
+      async () => {
+        try {
+          await this.connectNow();
+        } finally {
+          this.connectQueued = false;
+        }
+      },
+      undefined,
+    );
+  }
+
+  /** Creates the thread if needed and starts the watch, sender and mount. */
+  connect(): Promise<boolean> {
+    return this.serial('Delta connect failed', () => this.connectNow(), false);
+  }
+
+  /**
+   * Thread, watch, the lost-state check, sender, and (unless `mount` is
+   * false, as when a pause connects only to send) the mount.
+   *
+   * The sender starts only after the lost-state check has been made against
+   * a value obtained from Delta: `thread status` in `ensureThread` when it
+   * answers, and always the watch's `ready.producer.next_sequence`, which
+   * arrives before the sender starts. Without that value nothing is sent.
+   */
+  private async connectNow(options: {mount?: boolean} = {}): Promise<boolean> {
+    const mount = options.mount !== false;
+    if (this.stopped) return false;
+    if (this.conn === 'connected' && this.sender?.canSend) {
+      if (mount && !this.mount) this.startMountInBackground();
+      return true;
+    }
+    if (!this.mode || !this.sendingAllowed()) {
+      this.settleIdleState();
+      return false;
+    }
+    try {
+      this.setConn('connecting');
+      if (this.sender) await this.teardownNow(); // can't send: start afresh
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (!(await this.ensureThread())) return false;
+        if (this.stopped || !this.sendingAllowed()) {
+          this.settleIdleState();
+          return false;
+        }
+        this.readyProducer = undefined;
+        const watched = await this.startWatch(this.timing.oneShotAttempts);
+        if (!watched.ok) {
+          this.failConnect(watched.error, 'thread watch');
+          return false;
+        }
+        if (this.stopped || !this.sendingAllowed()) {
+          await this.teardownNow();
+          this.settleIdleState();
+          return false;
+        }
+        const producer = this.readyProducer as ProducerInfo | undefined;
+        const serverNext = producer?.nextSequence;
+        if (serverNext === undefined) {
+          await this.teardownNow();
+          this.failConnect(
+            {
+              code: 'no_producer_state',
+              message:
+                "Delta didn't say how much of this session it already has, so nothing was sent",
+              retryable: true,
+            },
+            'thread watch',
+          );
+          return false;
+        }
+        if (this.serverAhead(serverNext)) {
+          await this.newGenerationNow('its saved sequence state was lost');
+          continue;
+        }
+        this.reopenEndedTurns(producer?.turn ?? null);
+        this.startSender();
+        this.setConn('connected');
+        if (mount) this.startMountInBackground();
+        return true;
+      }
+      this.setConn('error', {message: 'Could not settle on a Delta thread'});
+      return false;
+    } catch (err) {
+      if (!this.stopped) {
+        this.setConn('error', {message: `Delta connect failed: ${err}`});
+      }
+      return false;
+    }
+  }
+
+  /** Delta has records this state never handed to it: state was lost. */
+  private serverAhead(serverNext: number): boolean {
+    const known = Math.max(
+      this.store.ackedThrough,
+      this.store.state.sentThrough,
+    );
+    return serverNext > known + 1;
+  }
+
+  private startMountInBackground(): void {
+    this.startMount().catch((err) =>
+      this.reportError('Delta mount failed', err),
+    );
+  }
+
+  private settleIdleState(): void {
+    if (this.stopped) return;
+    if (this.journalBroken) return;
+    if (this.store.state.paused && !this.pausePending) this.setConn('paused');
+    else this.setConn(this.sendingAllowed() ? 'idle' : 'manual');
+  }
+
+  /** Retries a one-shot command on retryable errors (the app cold-starting). */
+  private async call<T>(
+    fn: () => Promise<CliResult<T>>,
+  ): Promise<CliResult<T>> {
+    let last: CliResult<T> | undefined;
+    for (let i = 0; i < this.timing.oneShotAttempts; i++) {
+      if (this.stopped) break;
+      const r = await fn();
+      if (r.ok || !r.error.retryable) return r;
+      last = r;
+      if (i + 1 < this.timing.oneShotAttempts) {
+        await sleep(
+          r.error.retryAfterMs ?? backoff(i + 1, this.timing),
+          this.halt.signal,
+        );
+      }
+    }
+    return (
+      last ?? {
+        ok: false,
+        error: {code: 'stopped', message: 'stopped', retryable: false},
+      }
+    );
+  }
+
+  private failConnect(error: DeltaError, step: string): void {
+    if (this.stopped) return;
+    if (error.code === 'not_installed' || error.code === 'spawn_failed') {
+      this.setConn('error', {
+        message: `Cannot run ${this.config.deltaBinary}`,
+        fix: 'Install Delta (https://delta.dev) or set deltaBinary in delta.json',
+      });
+      this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs * 10;
+      return;
+    }
+    if (error.retryable) {
+      this.setConn('offline', {message: `${step}: ${error.message}`});
+      this.scheduleReconnect(this.timing.reconnectDelayMs);
+      return;
+    }
+    this.setConn('error', {message: `${step}: ${error.message}`});
+    this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
+  }
+
+  private scheduleReconnect(delayMs: number): void {
+    if (this.closing) return;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined;
+      this.guard(() => {
+        this.nextConnectAt = 0;
+        this.maybeConnect();
+      });
+    }, delayMs);
+    this.reconnectTimer.unref?.();
+  }
+
+  /** The visibility for a thread this session creates. */
+  private newThreadVisibility(): 'private' | 'organization' {
+    const chosen = this.store.state.visibilityChoice;
+    if (chosen) return chosen;
+    return this.mode?.mode === 'organization' ? 'organization' : 'private';
+  }
+
+  /** Contract, sign-in, organization, thread, lost-state check. */
+  private async ensureThread(): Promise<boolean> {
+    if (!this.compatChecked) {
+      const contract = await this.call(() => this.cli.contract());
+      if (!contract.ok) {
+        this.failConnect(contract.error, 'thread contract');
+        return false;
+      }
+      if (contract.value.max < CONTRACT_VERSION) {
+        this.setConn('incompatible', {
+          message: `Delta speaks recording contract ${contract.value.min}-${contract.value.max}; this extension needs ${CONTRACT_VERSION}`,
+          fix: 'Update Delta',
+        });
+        this.nextConnectAt = Number.POSITIVE_INFINITY;
+        return false;
+      }
+      if (contract.value.min > CONTRACT_VERSION) {
+        this.setConn('incompatible', {
+          message: `Delta no longer speaks recording contract ${CONTRACT_VERSION} (it speaks ${contract.value.min}-${contract.value.max})`,
+          fix: 'Update the pi Delta extension',
+        });
+        this.nextConnectAt = Number.POSITIVE_INFINITY;
+        return false;
+      }
+      this.compatChecked = true;
+    }
+
+    const auth = await this.call(() => this.cli.authStatus());
+    if (!auth.ok) {
+      this.failConnect(auth.error, 'auth status');
+      return false;
+    }
+    if (!auth.value.signedIn) {
+      this.setConn('signed_out', {
+        message: 'Not signed in to Delta',
+        fix: 'Run `delta auth login`, then /delta resume',
+      });
+      this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
+      return false;
+    }
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (this.stopped) return false;
+      const state = this.store.state;
+      let organization =
+        (this.settings.kind === 'valid'
+          ? this.settings.organization
+          : undefined) ?? state.organizationId;
+      if (!organization) {
+        const org = await this.call(() => this.cli.orgCurrent());
+        if (!org.ok) {
+          this.failConnect(org.error, 'org current');
+          return false;
+        }
+        organization = org.value.id;
+      }
+      const externalId = this.externalId();
+      const visibility = this.newThreadVisibility();
+      const created = await this.call(() =>
+        this.cli.threadCreate({externalId, organization, visibility}),
+      );
+      if (!created.ok) {
+        this.failConnect(created.error, 'thread create');
+        return false;
+      }
+      if (this.stopped) return false;
+      state.threadId = created.value.threadId;
+      state.organizationId = organization;
+      if (created.value.created) {
+        state.createdVisibility = visibility;
+        state.audience = visibility;
+      }
+      this.save();
+
+      const status = await this.call(() =>
+        this.cli.threadStatus(created.value.threadId, externalId),
+      );
+      // An early lost-state check; the watch's `ready` is the one relied on.
+      if (status.ok) {
+        this.applyThreadStatus(status.value);
+        const serverNext = status.value.producer?.nextSequence;
+        if (serverNext !== undefined && this.serverAhead(serverNext)) {
+          await this.newGenerationNow('its saved sequence state was lost');
+          continue;
+        }
+      }
+      return true;
+    }
+    this.setConn('error', {message: 'Could not settle on a Delta thread'});
+    return false;
+  }
+
+  private applyThreadStatus(status: {
+    url?: string | null;
+    visibility?: string | null;
+    upload?: {state?: string} | null;
+    access?: {state?: string} | null;
+  }): void {
+    const state = this.store.state;
+    if (status.url) state.url = status.url;
+    if (status.visibility) state.visibility = status.visibility;
+    if (
+      status.visibility === 'private' ||
+      status.visibility === 'organization'
+    ) {
+      state.audience = status.visibility;
+    }
+    this.upload = status.upload?.state ?? this.upload;
+    this.access = status.access?.state ?? this.access;
+    this.scheduleSave();
+  }
+
+  /** Stops everything, then moves the backlog to a new generation. */
+  private async newGenerationNow(reason: string): Promise<void> {
+    await this.teardownNow();
+    this.startGenerationNow(reason);
+  }
+
+  /** Renumbers the backlog into a new generation. Nothing may be running. */
+  private startGenerationNow(reason: string): void {
+    const state = this.store.state;
+    const wasSuperseded = state.openTurn?.superseded === true;
+    const oldTurn = state.openTurn?.sequence;
+    const open = state.openTurn && !wasSuperseded ? oldTurn : undefined;
+    const renumbered = renumberRecords(
+      this.store.unacked(),
+      open,
+      state.titleSent,
+    );
+    this.store.startGeneration(
+      state.generation + 1,
+      renumbered.records,
+      renumbered.openTurn,
+    );
+    if (wasSuperseded && this.runActive) {
+      // Still settling: late messages carry the old turn's new number (0
+      // when none of its records were carried, and they are dropped).
+      const mapped =
+        oldTurn === undefined ? undefined : renumbered.turns.get(oldTurn);
+      this.store.state.openTurn = {sequence: mapped ?? 0, superseded: true};
+      this.save();
+    }
+    this.idleRetried.clear();
+    this.inbox.setDelivered(this.store.state.delivered);
+    this.notifyOnce(
+      `generation-${this.store.state.generation}`,
+      `Delta: this session continues in a new thread, because ${reason}.`,
+      'warning',
+    );
+  }
+
+  /**
+   * Records never handed to `thread append` that belong to a turn Delta has
+   * already ended (pi exited mid-turn, and Delta ended the turn once nothing
+   * was left to continue it) would come back `fenced` and be lost. They move
+   * into a fresh turn instead: a new `running` record goes ahead of them and
+   * their `turnSequence` is rewritten, renumbering only never-handed records,
+   * in one atomic journal rewrite. A turn with nothing left but its `idle` is
+   * over already, so that `idle` is dropped. Records handed to Delta but not
+   * acknowledged are resent unchanged, whatever comes back, since Delta may
+   * have them; and a turn someone else took over keeps its records' turn.
+   */
+  private reopenEndedTurns(delta: ProducerTurn | null): void {
+    const state = this.store.state;
+    const from = Math.max(state.sentThrough, this.store.ackedThrough) + 1;
+    const tail = this.store.unacked().filter((r) => r.sequence >= from);
+    if (tail.length === 0) return;
+    const takenOver = new Set(state.supersededTurns ?? []);
+    const open = state.openTurn;
+    if (open?.superseded) takenOver.add(open.sequence);
+    const startedInTail = new Set(
+      tail.filter(isRunningRecord).map((r) => r.sequence),
+    );
+    const known = (t: number) =>
+      t <= this.store.ackedThrough || (delta !== null && delta.sequence >= t);
+    const running = (t: number) =>
+      delta?.sequence === t && delta.status === 'running';
+    const ended = new Set<number>();
+    const keep = new Set<number>();
+    for (const r of tail) {
+      const t = r.turnSequence;
+      if (t === undefined || startedInTail.has(t)) continue;
+      if (known(t) && !running(t) && !takenOver.has(t)) ended.add(t);
+      else keep.add(t);
+    }
+    if (ended.size === 0) return;
+    const withContent = new Set(
+      tail
+        .filter((r) => r.turnSequence !== undefined && !isIdleRecord(r))
+        .map((r) => r.turnSequence as number),
+    );
+    const moved = tail.filter(
+      (r) =>
+        r.turnSequence === undefined ||
+        !ended.has(r.turnSequence) ||
+        withContent.has(r.turnSequence),
+    );
+    const openSeq = open && !open.superseded ? open.sequence : undefined;
+    if (
+      openSeq !== undefined &&
+      !ended.has(openSeq) &&
+      !startedInTail.has(openSeq)
+    ) {
+      keep.add(openSeq);
+    }
+    const renumbered = renumberRecords(moved, openSeq, undefined, {
+      start: from,
+      keepTurns: keep,
+    });
+    this.store.rewriteTail(from, renumbered.records);
+    if (openSeq !== undefined && renumbered.openTurn !== undefined) {
+      state.openTurn = {sequence: renumbered.openTurn, superseded: false};
+    }
+    this.save();
+    if ([...ended].some((t) => withContent.has(t))) {
+      this.notifyOnce(
+        `reopened-${from}`,
+        'Delta: Delta had ended a turn before all of it was sent, so the rest is sent as a new turn.',
+        'info',
+      );
+    }
+  }
+
+  private async startWatch(attempts: number): Promise<CliResult<void>> {
+    let last: CliResult<void> = {
+      ok: false,
+      error: {code: 'stopped', message: 'stopped', retryable: false},
+    };
+    const threadId = this.store.state.threadId;
+    if (!threadId) return last;
+    for (let i = 0; i < attempts; i++) {
+      if (this.stopped) return last;
+      const watch: ThreadWatch = new ThreadWatch(
+        this.cli,
+        threadId,
+        this.externalId(),
+        {
+          onEvent: (event) => this.guard(() => this.onWatchEvent(watch, event)),
+          onExit: () => this.guard(() => this.onWatchExit(watch)),
+        },
+      );
+      this.watch = watch;
+      this.inbox.reset();
+      const started = watch.start(this.timing.watchReadyTimeoutMs);
+      this.recordChildren(); // spawned: listed before it is ready
+      last = await started;
+      if (last.ok) {
+        this.armWatchStable(watch);
+        return last;
+      }
+      if (this.watch === watch) this.watch = undefined;
+      this.recordChildren();
+      if (!last.error.retryable) return last;
+      if (i + 1 < attempts) {
+        await sleep(
+          last.error.retryAfterMs ?? backoff(i + 1, this.timing),
+          this.halt.signal,
+        );
+      }
+    }
+    return last;
+  }
+
+  /** The watch's failures reset only once it has stayed up for a while. */
+  private armWatchStable(watch: ThreadWatch): void {
+    clearTimeout(this.watchStableTimer);
+    this.watchStableTimer = setTimeout(() => {
+      if (this.watch === watch) this.watchFailures = 0;
+    }, this.timing.stableMs);
+    this.watchStableTimer.unref?.();
+  }
+
+  private onWatchEvent(watch: ThreadWatch, event: WatchEvent): void {
+    if (watch !== this.watch) return;
+    const remote = this.config.remoteActivity === 'context';
+    switch (event.type) {
+      case 'ready': {
+        this.readyProducer = event.producer ?? undefined;
+        const turn = event.producer?.turn;
+        if (turn && turn.status === 'superseded') this.takeover(turn.sequence);
+        return;
+      }
+      case 'producer.turn':
+        if (event.status === 'superseded') this.takeover(event.sequence);
+        return;
+      case 'item':
+        if (remote) this.inbox.item(event.item);
+        return;
+      case 'item.append':
+        if (remote) this.inbox.append(event.id, event.text);
+        return;
+      case 'remove':
+        this.inbox.remove(event.id);
+        return;
+      case 'turn':
+        if (remote) this.inbox.turn(event.state);
+        return;
+      default:
+        return;
+    }
+  }
+
+  private onWatchExit(watch: ThreadWatch): void {
+    if (watch !== this.watch) return;
+    this.watch = undefined;
+    clearTimeout(this.watchStableTimer);
+    this.recordChildren();
+    if (this.stopped || this.conn !== 'connected') return;
+    this.scheduleWatchRestart();
+  }
+
+  private scheduleWatchRestart(): void {
+    if (this.stopped) return;
+    this.watchFailures++;
+    if (this.watchFailures > this.timing.maxConsecutiveFailures) {
+      this.setConn('error', {
+        message: 'delta thread watch keeps exiting',
+        fix: '/delta resume tries again',
+      });
+      this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
+      this.queueTeardown();
+      return;
+    }
+    clearTimeout(this.watchRestartTimer);
+    this.watchRestartTimer = setTimeout(
+      () => {
+        this.watchRestartTimer = undefined;
+        void this.serial(
+          'Delta watch failed',
+          async () => {
+            if (this.stopped || this.conn !== 'connected' || this.watch) return;
+            const r = await this.startWatch(1);
+            if (!r.ok && !this.stopped && this.conn === 'connected') {
+              this.scheduleWatchRestart();
+            }
+          },
+          undefined,
+        );
+      },
+      backoff(this.watchFailures, this.timing),
+    );
+    this.watchRestartTimer.unref?.();
+  }
+
+  private startSender(): void {
+    const threadId = this.store.state.threadId;
+    if (!threadId || this.sender) return;
+    const sender: Sender = new Sender({
+      cli: this.cli,
+      threadId,
+      externalId: this.externalId(),
+      source: {
+        ackedThrough: () => this.store.ackedThrough,
+        get: (sequence) => {
+          if (this.journalBroken || this.store.isHeld(sequence)) {
+            return undefined;
+          }
+          return this.store.get(sequence);
+        },
+        markSent: (sequence) => {
+          try {
+            this.store.markSent(sequence);
+            return true;
+          } catch (err) {
+            this.journalFailed(err);
+            return false;
+          }
+        },
+      },
+      timing: this.timing,
+      hooks: {
+        onReceipt: (receipt) => this.guard(() => this.onReceipt(receipt)),
+        onRejected: (sequence, error) => {
+          try {
+            return this.onRejected(sender, sequence, error);
+          } catch (err) {
+            // Typically the journal could not be written to record the
+            // replacement. The record is still the original, so a retry
+            // after /delta resume is safe.
+            this.guard(() =>
+              this.stopSending({
+                message: `Could not handle Delta's rejection of record ${sequence}: ${err instanceof Error ? err.message : String(err)}`,
+                fix: `Check ${this.config.stateDir}, then /delta resume`,
+              }),
+            );
+            return 'stop';
+          }
+        },
+        onSequenceGap: () =>
+          this.guard(() => {
+            if (this.sender !== sender) return;
+            this.restartInNewGeneration('Delta reported a sequence gap');
+          }),
+        onHalted: () =>
+          this.guard(() => {
+            // The net under every path above: a sender that can no longer
+            // send must not be reported as connected.
+            if (this.sender !== sender || this.stopped) return;
+            if (this.conn !== 'connected') return; // already handled
+            this.stopSending({
+              message: 'Sending to Delta stopped',
+              fix: '/delta resume tries again',
+            });
+          }),
+        onFatal: (error) =>
+          this.guard(() => {
+            if (this.sender !== sender) return;
+            this.setConn('error', {
+              message: `Sending to Delta failed: ${error.message}`,
+              fix: 'Check that `delta` works, then /delta resume',
+            });
+            this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
+            this.queueTeardown();
+          }),
+        onPid: () => {},
+      },
+    });
+    this.sender = sender;
+    sender.start();
+  }
+
+  private restartInNewGeneration(reason: string): void {
+    this.setConn('connecting');
+    void this.serial(
+      'Delta could not start a new thread',
+      async () => {
+        await this.newGenerationNow(reason);
+        if (this.stopped) return;
+        this.conn = 'idle';
+        this.nextConnectAt = 0;
+        await this.connectNow();
+      },
+      undefined,
+    );
+  }
+
+  private onReceipt(receipt: Receipt): void {
+    this.store.ack(receipt.sequence);
+    if (receipt.disposition === 'fenced' && receipt.turnSequence !== null) {
+      this.takeover(receipt.turnSequence);
+    }
+    if (this.store.shouldCompact()) {
+      try {
+        this.store.compact();
+      } catch (err) {
+        this.reportError('Delta journal compaction failed', err);
+      }
+    } else {
+      this.scheduleSave();
+    }
+    this.ackWaiters = this.ackWaiters.filter((w) => {
+      if (!w.done()) return true;
+      w.resolve(true);
+      return false;
+    });
+    this.refreshStatusLine();
+  }
+
+  private onRejected(
+    sender: Sender,
+    sequence: number,
+    error: DeltaError,
+  ): 'restart' | 'stop' {
+    if (this.sender !== sender) return 'stop';
+    const line = this.store.get(sequence);
+    if (line !== undefined) this.store.writeRejected(line, error);
+    if (THREAD_LEVEL_CODES.has(error.code) || line === undefined) {
+      if (error.code === 'not_shared' && !this.repairTried) {
+        // Creating again with the organization and visibility repairs it.
+        this.repairTried = true;
+        this.setConn('connecting');
+        void this.serial(
+          'Delta reconnect failed',
+          async () => {
+            await this.teardownNow();
+            if (this.stopped) return;
+            this.conn = 'idle';
+            this.nextConnectAt = 0;
+            await this.connectNow();
+          },
+          undefined,
+        );
+        return 'stop';
+      }
+      this.stopSending({
+        message: `Delta refused the thread: ${error.message}`,
+        fix:
+          error.code === 'reload_required'
+            ? 'Open the thread in the Delta app and choose Fork & Restore or Discard Changes, then /delta resume'
+            : 'Then /delta resume',
+      });
+      return 'stop';
+    }
+    const record = JSON.parse(line) as DeltaRecord;
+    if (isRunningRecord(record)) {
+      // Later records reference this turn; tombstoning it would break them.
+      this.stopSending({
+        message: `Delta rejected the start of a turn (record ${sequence}): ${error.message}`,
+        fix: `See ${this.store.rejectedFile}; /delta resume retries`,
+      });
+      return 'stop';
+    }
+    const turn = record.turnSequence;
+    if (
+      isIdleRecord(record) &&
+      turn !== undefined &&
+      this.idleRetried.has(turn)
+    ) {
+      this.stopSending({
+        message: `Delta rejected the end of a turn twice (record ${sequence}): ${error.message}`,
+        fix: `See ${this.store.rejectedFile}; /delta resume retries`,
+      });
+      return 'stop';
+    }
+    // Keep the numbering intact with a record that is always accepted and
+    // has no visible effect.
+    this.store.replace({
+      schemaVersion: 1,
+      sequence,
+      update: titleUpdate(this.store.state.titleSent),
+    });
+    if (isIdleRecord(record) && turn !== undefined) {
+      // Without an idle the turn would stay running in Delta: end it again
+      // with the plainest idle there is.
+      this.idleRetried.add(turn);
+      this.journal({sessionUpdate: 'state_update', state: 'idle'}, turn);
+    }
+    this.notifyOnce(
+      'rejected',
+      `Delta rejected a record (${error.message}); it was skipped and saved to ${this.store.rejectedFile}.`,
+      'warning',
+    );
+    return 'restart';
+  }
+
+  /** An error that waiting won't fix: stop until /delta resume. */
+  private stopSending(error: StatusError): void {
+    this.setConn('error', error);
+    this.nextConnectAt = Number.POSITIVE_INFINITY;
+    this.queueTeardown();
+  }
+
+  private async startMount(): Promise<void> {
+    const threadId = this.store.state.threadId;
+    const checkout = this.checkout;
+    if (!threadId || !checkout || this.mount || this.stopped) return;
+    const mount = new MountManager({
+      cli: this.cli,
+      checkout,
+      organization: this.store.state.organizationId,
+      binding: {
+        get: () => this.store.state.worktree,
+        set: (binding) => {
+          if (this.stopped || this.mount !== mount) return;
+          this.store.state.worktree = binding;
+          this.save();
+        },
+        candidate: () => this.store.state.worktreeCandidate,
+        setCandidate: (reference) => {
+          if (this.stopped || this.mount !== mount) return;
+          this.store.state.worktreeCandidate = reference;
+          this.save();
+        },
+      },
+      timing: this.timing,
+      onChange: () =>
+        this.guard(() => {
+          if (this.mount !== mount) return;
+          this.lastMount = {state: mount.state, reason: mount.reason};
+          this.announceFileSync(mount.state, mount.reason);
+          this.refreshStatusLine();
+        }),
+      onPid: () => this.guard(() => this.recordChildren()),
+    });
+    this.mount = mount;
+    await mount.start(threadId);
+  }
+
+  /** Whether file sync is off in a checkout that could have had it. */
+  private fileSyncOff(): boolean {
+    const state = this.mount?.state ?? this.lastMount.state;
+    return (
+      this.checkout?.hasRemote === true &&
+      (state === 'failed' || state === 'unavailable')
+    );
+  }
+
+  private announceFileSync(state: MountState, reason: string | undefined) {
+    if (!this.checkout?.hasRemote) return;
+    if (state !== 'failed' && state !== 'unavailable') return;
+    this.notifyOnce(
+      'file-sync',
+      `Delta: file sync is off (${reason ?? 'the mount failed'}). The conversation still syncs.`,
+      'warning',
+    );
+  }
+
+  private recordChildren(): void {
+    if (this.inert) return;
+    const children: ChildRecord[] = [];
+    const watch = this.watch;
+    if (watch?.pid) {
+      children.push({pid: watch.pid, kind: 'watch', target: watch.threadId});
+    }
+    const mounted = this.mount?.childInfo;
+    if (mounted) {
+      children.push({
+        pid: mounted.pid,
+        kind: 'mount',
+        target: mounted.reference,
+      });
+    }
+    this.store.state.owner = {pid: this.pid, children};
+    this.save();
+  }
+
+  /** Stops the sender first (its last receipts arrive), then watch and mount. */
+  private async teardownNow(): Promise<void> {
+    const {sender, watch, mount} = this;
+    this.sender = undefined;
+    this.watch = undefined;
+    this.mount = undefined;
+    clearTimeout(this.watchRestartTimer);
+    this.watchRestartTimer = undefined;
+    clearTimeout(this.watchStableTimer);
+    if (sender) await sender.stop(this.timing.killGraceMs);
+    await Promise.all([watch?.stop(this.timing.killGraceMs), mount?.stop()]);
+    if (mount) {
+      this.lastMount = {
+        state:
+          mount.state === 'mounted' || mount.state === 'starting'
+            ? 'off'
+            : mount.state,
+        reason: mount.reason,
+      };
+    }
+    this.recordChildren();
+  }
+
+  // -------------------------------------------------------------------------
+  // Takeover
+
+  private takeover(turnSequence: number): void {
+    const open = this.store.state.openTurn;
+    if (!open || open.superseded || open.sequence !== turnSequence) return;
+    open.superseded = true;
+    this.store.state.supersededTurns = [
+      ...(this.store.state.supersededTurns ?? []),
+      turnSequence,
+    ].slice(-20);
+    this.save();
+    if (this.runActive) {
+      this.withHost((host) => {
+        if (!host.isIdle()) host.abort();
+      });
+    }
+    this.notifyOnce(
+      `takeover-${turnSequence}`,
+      'Delta: someone else took over this turn in the shared thread, so pi stopped.',
+      'warning',
+    );
+    this.refreshStatusLine();
+  }
+
+  // -------------------------------------------------------------------------
+  // Remote activity
+
+  private deliverContext(batch: ContextBatch): Delivery {
+    const host = this.host;
+    if (!host || this.stopped) return 'deferred';
+    try {
+      if (this.runActive) {
+        // Held until the run settles, then appended. Steering it into the run
+        // would make the model answer it, and Delta's rule is that remote
+        // activity never starts work here; a run being aborted after a
+        // takeover would also swallow a steer.
+        this.notifyOnce(
+          `held-${this.store.state.openTurn?.sequence ?? 'run'}`,
+          'Delta: activity from the shared thread arrived. It is added to the transcript when this run finishes.',
+          'info',
+        );
+        return 'deferred';
+      }
+      if (host.isIdle()) {
+        host.sendContext(batch, 'append');
+        return 'append';
+      }
+      return 'deferred'; // compacting, or between prompt and agent_start
+    } catch {
+      return 'deferred';
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Controller API for /delta (plain results; never touches UI)
+
+  pause(): ActionResult {
+    if (this.inert) return this.inactiveResult();
+    const state = this.store.state;
+    if (state.paused) return {ok: true, message: 'Delta is already paused.'};
+    state.paused = true;
+    this.save();
+    if (this.runActive && state.openTurn) {
+      this.pausePending = true;
+      this.refreshStatusLine();
+      return {
+        ok: true,
+        message: 'Delta will pause when the current turn finishes.',
+      };
+    }
+    this.pauseTakesEffect();
+    return {
+      ok: true,
+      message: 'Delta paused.',
+    };
+  }
+
+  /**
+   * From now on records are journalled held. Then (in the queue) sends what
+   * came before, bounded, and stops the sender, watch and mount.
+   */
+  private pauseTakesEffect(): void {
+    this.pausePending = false;
+    void this.serial('Delta pause failed', () => this.pauseNow(), undefined);
+    this.refreshStatusLine();
+  }
+
+  private async pauseNow(): Promise<void> {
+    if (!this.store.state.paused || this.stopped) return;
+    if (this.store.sendable > 0) {
+      // What came before the pause still goes, so the open turn reads
+      // finished. This connection sends; it never mounts the checkout.
+      this.pauseDraining = true;
+      try {
+        if (!this.sender && this.mode) {
+          await this.connectNow({mount: false});
+        }
+        if (this.sender && this.store.state.paused && !this.stopped) {
+          await this.waitUntil(
+            () => this.store.sendable === 0,
+            this.timing.pauseDrainMs,
+          );
+        }
+      } finally {
+        this.pauseDraining = false;
+      }
+    }
+    if (!this.store.state.paused || this.stopped) return; // resumed meanwhile
+    await this.teardownNow();
+    if (this.store.state.paused && !this.stopped) this.setConn('paused');
+  }
+
+  resume(): ActionResult {
+    if (this.inert) return this.inactiveResult();
+    const state = this.store.state;
+    const wasPaused = state.paused;
+    state.paused = false;
+    this.pausePending = false;
+    this.save();
+    if (this.journalBroken) {
+      return {
+        ok: false,
+        message:
+          `${this.error?.message ?? 'The Delta journal cannot be written'}. ${this.error?.fix ?? ''}`.trim(),
+      };
+    }
+    try {
+      this.store.releaseHeld();
+    } catch (err) {
+      this.journalFailed(err);
+      return {
+        ok: false,
+        message:
+          `${this.error?.message ?? 'The Delta journal cannot be written'}. ${this.error?.fix ?? ''}`.trim(),
+      };
+    }
+    this.nextConnectAt = 0;
+    this.compatChecked = false;
+    this.repairTried = false;
+    this.watchFailures = 0;
+    // A sender that can't send is replaced, whatever the connection says.
+    if (this.sender && !this.sender.canSend) this.queueTeardown();
+    if (
+      !(this.conn === 'connected' && this.sender?.canSend) &&
+      this.conn !== 'connecting'
+    ) {
+      this.error = undefined;
+      this.settleIdleState();
+    }
+    // Records that were held, if the sender is still up.
+    this.sender?.pump();
+    // Queued after any pause still tearing down, so it reconnects after it.
+    void this.connect();
+    return {
+      ok: true,
+      message: wasPaused
+        ? 'Delta resumed.'
+        : 'Delta is not paused; retrying the connection.',
+    };
+  }
+
+  async share(target: ShareTarget): Promise<ActionResult> {
+    if (this.inert) return this.inactiveResult();
+    if (target.kind === 'emails' && target.emails.length === 0) {
+      return {ok: false, message: 'No email addresses given.'};
+    }
+    const state = this.store.state;
+    if (target.kind !== 'emails') {
+      // Kept for every thread this session creates from now on.
+      state.visibilityChoice =
+        target.kind === 'private' ? 'private' : 'organization';
+      this.save();
+    }
+    await this.modeReady;
+    state.shared = true;
+    this.save();
+    if (!state.threadId) {
+      this.nextConnectAt = 0;
+      if (state.paused) {
+        await this.serial(
+          'Delta thread creation failed',
+          () => this.ensureThread(),
+          false,
+        );
+      } else await this.connect();
+    } else {
+      this.maybeConnect();
+    }
+    const threadId = this.store.state.threadId;
+    if (!threadId) {
+      return {
+        ok: false,
+        message: this.error
+          ? `${this.error.message}${this.error.fix ? `. ${this.error.fix}` : ''}`
+          : 'Could not create the Delta thread.',
+      };
+    }
+    let result: CliResult<Record<string, unknown>> | undefined;
+    if (target.kind === 'organization') {
+      // From here on it may be visible to the organization.
+      this.store.state.audience = 'organization';
+      this.save();
+      result = await this.call(() => this.cli.threadShare(threadId));
+    } else if (target.kind === 'emails') {
+      result = await this.call(() =>
+        this.cli.threadInvite(threadId, target.emails),
+      );
+    } else {
+      const made = await this.makePrivate(threadId, '/delta share private');
+      if (!made.ok) {
+        return {
+          ok: false,
+          message: made.message,
+          url: this.store.state.url,
+          visibility: this.store.state.visibility,
+          details: made.details,
+        };
+      }
+    }
+    if (result && !result.ok) {
+      await this.refreshStatus();
+      return {ok: false, message: result.error.message, details: result.error};
+    }
+    // The link exists only once the first upload has finished.
+    await this.waitForLink();
+    const visibility = this.store.state.visibility;
+    if (target.kind === 'private' && visibility === 'organization') {
+      return {
+        ok: false,
+        message:
+          'Delta still reports the thread as visible to your organization. Try /delta unshare.',
+        url: this.store.state.url,
+        visibility,
+      };
+    }
+    const message =
+      target.kind === 'organization'
+        ? 'Shared with your organization.'
+        : target.kind === 'emails'
+          ? `Invited ${target.emails.join(', ')}.`
+          : 'Syncing privately.';
+    return {
+      ok: true,
+      message,
+      url:
+        this.store.state.url ?? pickUrl(result?.ok ? result.value : undefined),
+      visibility,
+      details: result?.ok ? result.value : undefined,
+    };
+  }
+
+  /** Refreshes status until the thread has a link, for up to `shareLinkWaitMs`. */
+  private async waitForLink(): Promise<void> {
+    const deadline = this.nowFn() + this.timing.shareLinkWaitMs;
+    for (;;) {
+      await this.refreshStatus();
+      const left = deadline - this.nowFn();
+      if (this.store.state.url || this.stopped || left <= 0) return;
+      await sleep(Math.min(250, left), this.halt.signal);
+    }
+  }
+
+  async unshare(): Promise<ActionResult> {
+    if (this.inert) return this.inactiveResult();
+    this.store.state.visibilityChoice = 'private';
+    this.save();
+    const threadId = this.store.state.threadId;
+    if (!threadId)
+      return {ok: false, message: 'This session has no Delta thread.'};
+    const made = await this.makePrivate(threadId, '/delta unshare');
+    await this.refreshStatus();
+    if (!made.ok) {
+      return {ok: false, message: made.message, details: made.details};
+    }
+    return {
+      ok: true,
+      message:
+        'The thread is private again. Invited people keep access, and syncing continues.',
+      url: this.store.state.url,
+      visibility: this.store.state.visibility,
+      details: made.details,
+    };
+  }
+
+  /**
+   * Makes the thread private, deciding by what is known. A thread this
+   * extension created private and never shared needs nothing. One that may
+   * be visible to the organization is unshared once Delta reports it
+   * uploaded (Delta refuses `unshare` before its Cloud record exists),
+   * waiting up to `uploadWaitMs` for that, and then confirmed from `thread
+   * status`. Success is never reported unless it is known.
+   */
+  private async makePrivate(
+    threadId: string,
+    retry: string,
+  ): Promise<
+    | {ok: true; details?: unknown}
+    | {ok: false; message: string; details?: unknown}
+  > {
+    const state = this.store.state;
+    if (state.audience === 'private') return {ok: true};
+    const deadline = this.nowFn() + this.timing.uploadWaitMs;
+    for (;;) {
+      const status = await this.call(() =>
+        this.cli.threadStatus(threadId, this.externalId()),
+      );
+      if (this.stopped) return {ok: false, message: 'pi is shutting down.'};
+      if (status.ok) {
+        this.applyThreadStatus(status.value);
+        if (status.value.upload?.state === 'uploaded') break;
+      }
+      const left = deadline - this.nowFn();
+      if (left <= 0) {
+        return {
+          ok: false,
+          message: `Delta hasn't finished uploading this thread, so it could not be confirmed private, and it may be visible to your organization. Run ${retry} again in a minute.`,
+        };
+      }
+      await sleep(Math.min(250, left), this.halt.signal);
+    }
+    if (state.visibility === 'private') {
+      state.audience = 'private';
+      this.save();
+      return {ok: true};
+    }
+    const result = await this.call(() => this.cli.threadUnshare(threadId));
+    if (!result.ok) {
+      const noRecord =
+        result.error.code === 'not_shared' ||
+        /no Cloud record/i.test(result.error.message);
+      if (!(noRecord && state.createdVisibility === 'private')) {
+        return {
+          ok: false,
+          message: result.error.message,
+          details: result.error,
+        };
+      }
+      // Created private, with no Cloud record yet: private already.
+    }
+    // Confirm: the visibility seen before the unshare is stale now.
+    state.visibility = undefined;
+    const confirmed = await this.call(() =>
+      this.cli.threadStatus(threadId, this.externalId()),
+    );
+    if (confirmed.ok) this.applyThreadStatus(confirmed.value);
+    if (state.visibility === 'organization') {
+      return {
+        ok: false,
+        message: `Delta still reports the thread as visible to your organization. Run ${retry} again.`,
+      };
+    }
+    state.audience = 'private';
+    this.save();
+    return {ok: true, details: result.ok ? result.value : undefined};
+  }
+
+  /** Asks Delta for the thread's URL, visibility and upload state. */
+  async refreshStatus(): Promise<StatusSnapshot> {
+    const threadId = this.store.state.threadId;
+    if (threadId && !this.inert && !this.stopped) {
+      const status = await this.cli.threadStatus(threadId, this.externalId());
+      if (status.ok && !this.stopped) this.applyThreadStatus(status.value);
+    }
+    return this.status();
+  }
+
+  status(): StatusSnapshot {
+    const state = this.store.state;
+    return {
+      enabled: true,
+      mode: this.mode?.mode,
+      modeReason: this.mode?.reason,
+      continuing: !this.inert && this.continuing(),
+      connection: this.conn,
+      error: this.error,
+      threadId: state.threadId,
+      externalId: this.externalId(),
+      generation: state.generation,
+      url: state.url,
+      visibility: state.visibility,
+      upload: this.upload,
+      access: this.access,
+      queued: this.store.queued,
+      mount: {
+        state: this.mount?.state ?? this.lastMount.state,
+        reason: this.mount?.reason ?? this.lastMount.reason,
+        reference: this.mount?.reference ?? state.worktree?.reference,
+      },
+      hasCheckout: this.checkout?.hasRemote === true,
+      paused: state.paused,
+      pausePending: this.pausePending,
+      openTurn: state.openTurn ? {...state.openTurn} : undefined,
+      ownedElsewhere: this.ownerPid !== undefined,
+      ownerPid: this.ownerPid,
+      remoteActivity: this.config.remoteActivity,
+      pendingRemoteItems: this.inbox.pendingCount(),
+    };
+  }
+
+  /** A short string for the footer indicator. */
+  statusLine(): string | undefined {
+    if (this.stopped) return undefined;
+    if (this.ownerPid !== undefined) return 'Delta: in use by another pi';
+    const queued = this.store.queued;
+    const backlog = queued > 0 ? ` (${queued} queued)` : '';
+    if (this.store.state.paused) {
+      return this.pausePending ? 'Delta: pausing' : `Delta: paused${backlog}`;
+    }
+    switch (this.conn) {
+      case 'starting':
+        return undefined;
+      case 'manual':
+        return 'Delta: not shared';
+      case 'idle':
+        return 'Delta: on';
+      case 'connecting':
+        return 'Delta: connecting';
+      case 'connected': {
+        let line = queued >= 10 ? `Delta: sending${backlog}` : 'Delta: synced';
+        // Only a repository has a setting to disagree with; a session shared
+        // by hand outside one is simply synced.
+        if (this.continuing() && this.checkout?.hasRemote) {
+          line +=
+            this.settings.kind === 'invalid'
+              ? ' (repo settings invalid)'
+              : ' (repo set to manual)';
+        }
+        if (this.fileSyncOff()) line += ', no file sync';
+        return line;
+      }
+      case 'offline':
+        return `Delta: offline${backlog}`;
+      case 'signed_out':
+        return 'Delta: signed out';
+      case 'incompatible':
+        return 'Delta: update needed';
+      case 'error':
+        return 'Delta: error';
+      default:
+        return undefined;
+    }
+  }
+
+  private inactiveResult(): ActionResult {
+    return {
+      ok: false,
+      message: this.ownerPid
+        ? `Another pi process (PID ${this.ownerPid}) is syncing this session to Delta.`
+        : (this.error?.message ?? 'Delta is not active in this session.'),
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Shutdown
+
+  async shutdown(): Promise<void> {
+    if (this.stopped || this.closing) return;
+    this.closing = true;
+    try {
+      this.inbox.close();
+      clearTimeout(this.reconnectTimer);
+      if (!this.inert) {
+        await this.flushForShutdown(this.nowFn() + this.timing.shutdownFlushMs);
+        const report = !this.journalBroken && this.sendingAllowed();
+        this.markStopped();
+        this.cli.close();
+        // Let a running operation notice; then stop whatever is left.
+        await raceTimeout(this.opChain, this.timing.killGraceMs, undefined);
+        await this.teardownNow();
+        clearTimeout(this.saveTimer);
+        const unsent = this.store.queued;
+        if (report && unsent > 0) {
+          try {
+            this.stderr(
+              `Delta: ${unsent} record${unsent === 1 ? '' : 's'} of this session ${unsent === 1 ? 'was' : 'were'} not sent. Resuming the session sends ${unsent === 1 ? 'it' : 'them'}, but Delta refuses any that belong to a turn it has since closed.`,
+            );
+          } catch {
+            // nowhere to report it
+          }
+        }
+        try {
+          this.store.state.owner = {pid: this.pid, children: []};
+          this.store.compact();
+        } catch (err) {
+          this.reportError('Delta state write failed', err);
+        }
+        this.store.freeze();
+        this.store.releaseLock();
+      }
+    } finally {
+      this.markStopped();
+      clearTimeout(this.reconnectTimer);
+      clearTimeout(this.saveTimer);
+      for (const w of this.ackWaiters) w.resolve(false);
+      this.ackWaiters = [];
+      process.off('exit', this.exitBackstop);
+      this.withHost((host) => host.setStatus(undefined));
+      this.host = undefined;
+    }
+  }
+
+  /**
+   * Waits, until `deadline`, until nothing sendable (everything but held
+   * records) is unacknowledged, connecting first if a connection is due.
+   * Checked afresh each time round: a replaced `idle` or a new generation
+   * adds records. Returns early when waiting can't help.
+   */
+  private async flushForShutdown(deadline: number): Promise<void> {
+    const left = () => deadline - this.nowFn();
+    if (left() > 0) await raceTimeout(this.modeReady, left(), undefined);
+    for (;;) {
+      if (this.store.sendable === 0) return;
+      if (left() <= 0 || this.shutdownGivesUp()) return;
+      this.maybeConnect();
+      await this.waitUntil(
+        () => this.store.sendable === 0,
+        Math.min(50, left()),
+      );
+    }
+  }
+
+  private shutdownGivesUp(): boolean {
+    if (this.journalBroken) return true;
+    const state = this.store.state;
+    if (state.paused && !this.pausePending) return !this.sender;
+    if (!this.mode) return true;
+    if (!this.sendingAllowed()) return true;
+    if (GIVE_UP_STATES.has(this.conn)) return true;
+    if (this.sender && this.sender.consecutiveFailures >= 2) return true;
+    if (
+      !this.sender &&
+      !this.connectQueued &&
+      this.nowFn() < this.nextConnectAt
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  /** Resolves true once `done()` holds after a receipt, false at the timeout. */
+  private waitUntil(done: () => boolean, timeoutMs: number): Promise<boolean> {
+    if (done()) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const waiter = {
+        done,
+        resolve: (ok: boolean) => {
+          clearTimeout(timer);
+          resolve(ok);
+        },
+      };
+      // Cleared when the waiter resolves; shutdown resolves every waiter.
+      const timer = setTimeout(() => {
+        this.ackWaiters = this.ackWaiters.filter((w) => w !== waiter);
+        resolve(false);
+      }, timeoutMs);
+      this.ackWaiters.push(waiter);
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Plumbing
+
+  private markStopped(): void {
+    this.stopped = true;
+    this.halt.abort();
+  }
+
+  private setConn(conn: ConnectionState, error?: StatusError): void {
+    this.conn = conn;
+    this.error = error;
+    if (
+      error &&
+      (conn === 'error' || conn === 'signed_out' || conn === 'incompatible')
+    ) {
+      this.notifyOnce(
+        `conn-${conn}-${error.message}`,
+        `Delta: ${error.message}${error.fix ? `. ${error.fix}` : ''}`,
+        conn === 'error' ? 'error' : 'warning',
+      );
+    }
+    this.refreshStatusLine();
+  }
+
+  private refreshStatusLine(): void {
+    const line = this.statusLine();
+    if (line === this.lastStatusLine) return;
+    this.lastStatusLine = line;
+    this.withHost((host) => host.setStatus(line));
+  }
+
+  private scheduleSave(): void {
+    if (this.inert || this.saveTimer || this.stopped) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = undefined;
+      if (!this.stopped) this.save();
+    }, this.timing.saveDelayMs);
+    this.saveTimer.unref?.();
+  }
+
+  private withHost(fn: (host: Host) => void): void {
+    const host = this.host;
+    if (!host) return;
+    try {
+      fn(host);
+    } catch {
+      // A stale ctx after /new, /resume, /fork or /reload throws.
+    }
+  }
+
+  private notifyOnce(
+    key: string,
+    message: string,
+    level: 'info' | 'warning' | 'error',
+  ): void {
+    if (this.notified.has(key)) return;
+    this.notified.add(key);
+    this.withHost((host) => host.notify(message, level));
+  }
+
+  private reportError(context: string, err: unknown): void {
+    this.notifyOnce(
+      `err-${context}`,
+      `${context}: ${err instanceof Error ? err.message : String(err)}`,
+      'error',
+    );
+  }
+
+  private guard(fn: () => void): void {
+    try {
+      fn();
+    } catch (err) {
+      this.reportError('Delta extension error', err);
+    }
+  }
+}
+
+function pickUrl(
+  value: Record<string, unknown> | undefined,
+): string | undefined {
+  return typeof value?.url === 'string' ? value.url : undefined;
+}

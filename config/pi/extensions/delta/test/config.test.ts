@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {after, describe, it} from 'node:test';
+import {
+  defaultConfig,
+  externalIdFor,
+  loadConfig,
+  readRepoSettings,
+  resolveMode,
+} from '../config.ts';
+
+const tmp = mkdtempSync(path.join(os.tmpdir(), 'pi-delta-config-'));
+after(() => rmSync(tmp, {recursive: true, force: true}));
+
+describe('loadConfig', () => {
+  it('is disabled by default', () => {
+    const {config, warnings} = loadConfig({agentDir: tmp});
+    assert.equal(config.enabled, false);
+    assert.equal(config.defaultMode, 'private');
+    assert.equal(config.stateDir, path.join(tmp, 'delta'));
+    assert.deepEqual(warnings, []);
+  });
+
+  it('reads the file and lets PI_DELTA override enabled', () => {
+    const dir = path.join(tmp, 'a');
+    mkdirSync(dir);
+    writeFileSync(
+      path.join(dir, 'delta.json'),
+      JSON.stringify({enabled: true, toolOutputLimit: 5000, stateDir: 's'}),
+    );
+    let loaded = loadConfig({agentDir: dir});
+    assert.equal(loaded.config.enabled, true);
+    assert.equal(loaded.config.toolOutputLimit, 5000);
+    assert.equal(loaded.config.stateDir, path.join(dir, 's'));
+    loaded = loadConfig({agentDir: dir, env: {PI_DELTA: 'off'}});
+    assert.equal(loaded.config.enabled, false);
+    loaded = loadConfig({agentDir: tmp, env: {PI_DELTA: '1'}});
+    assert.equal(loaded.config.enabled, true);
+  });
+
+  it('falls back on a malformed file without throwing', () => {
+    const dir = path.join(tmp, 'b');
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, 'delta.json'), '{nope');
+    const {config, warnings} = loadConfig({agentDir: dir});
+    assert.deepEqual(config, defaultConfig(dir));
+    assert.equal(warnings.length, 1);
+    writeFileSync(
+      path.join(dir, 'delta.json'),
+      JSON.stringify({defaultMode: 'organization', remoteActivity: 'off'}),
+    );
+    const second = loadConfig({agentDir: dir});
+    assert.equal(second.config.defaultMode, 'private');
+    assert.equal(second.config.remoteActivity, 'off');
+    assert.equal(second.warnings.length, 1);
+  });
+});
+
+describe('repository settings and mode', () => {
+  const config = defaultConfig(tmp);
+
+  it('reads .delta/settings.json, never requiring it', () => {
+    const root = path.join(tmp, 'repo');
+    mkdirSync(path.join(root, '.delta'), {recursive: true});
+    assert.deepEqual(readRepoSettings(path.join(tmp, 'none')), {
+      kind: 'absent',
+    });
+    writeFileSync(
+      path.join(root, '.delta', 'settings.json'),
+      JSON.stringify({threads: {mode: 'organization', organization: 'org-9'}}),
+    );
+    const settings = readRepoSettings(root);
+    assert.deepEqual(settings, {
+      kind: 'valid',
+      mode: 'organization',
+      organization: 'org-9',
+    });
+    assert.equal(resolveMode(config, true, settings).mode, 'organization');
+    writeFileSync(path.join(root, '.delta', 'settings.json'), '[1');
+    const bad = readRepoSettings(root);
+    assert.equal(bad.kind, 'invalid');
+    assert.equal(resolveMode(config, true, bad).mode, 'manual');
+  });
+
+  it('defaults to private in a checkout with a remote, else manual', () => {
+    assert.equal(resolveMode(config, true, {kind: 'absent'}).mode, 'private');
+    assert.equal(resolveMode(config, false, {kind: 'absent'}).mode, 'manual');
+  });
+});
+
+describe('externalIdFor', () => {
+  it('is the session ID at generation 0, suffixed after', () => {
+    assert.equal(externalIdFor('abc', 0), 'abc');
+    assert.equal(externalIdFor('abc', 2), 'abc.g2');
+  });
+});

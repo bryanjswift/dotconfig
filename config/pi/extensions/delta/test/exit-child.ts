@@ -1,0 +1,91 @@
+// Run by exit.test.ts in its own Node process: a session against the fake
+// `delta`, one completed turn, then shutdown. It prints `shutdown-done` when
+// `shutdown()` resolves and returns without calling `process.exit()`, as pi's
+// print mode does, so the process ends only when nothing keeps Node alive.
+//
+// Arguments: <case> <fake binary> <state dir> <checkout root>, where <case>
+// is `synced`, `manual` or `paused`.
+
+import {defaultConfig} from '../config.ts';
+import {startDeltaSession} from '../session.ts';
+
+const [kind, binary, stateDir, root] = process.argv.slice(2) as [
+  string,
+  string,
+  string,
+  string,
+];
+
+const host = {
+  idle: true,
+  notify() {},
+  setStatus() {},
+  isIdle: () => host.idle,
+  abort() {},
+  sendContext() {},
+};
+
+const session = startDeltaSession({
+  config: {
+    ...defaultConfig(root),
+    enabled: true,
+    deltaBinary: binary,
+    stateDir,
+    shutdownFlushMs: 10_000,
+  },
+  sessionId: `exit-${kind}`,
+  sessionFile: '/tmp/session.jsonl',
+  cwd: root,
+  host,
+  timing: {
+    retryBaseMs: 20,
+    retryMaxMs: 200,
+    // Long enough that a leaked grace timer shows.
+    killGraceMs: 3000,
+    quietMs: 80,
+    saveDelayMs: 20,
+    reconnectDelayMs: 200,
+  },
+  detectCheckout: async () =>
+    kind === 'manual'
+      ? {hasRemote: false, mountable: false, reason: 'not a Git checkout'}
+      : {root, hasRemote: true, mountable: true},
+  stderr: () => {},
+});
+if (!session) throw new Error('no session');
+
+async function until(condition: () => boolean, what: string): Promise<void> {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > 8000) throw new Error(`timed out: ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+await until(() => session.status().mode !== undefined, 'mode');
+host.idle = false;
+session.onAgentStart();
+session.onMessageEnd({role: 'user', content: 'a prompt'});
+session.onMessageEnd({
+  role: 'assistant',
+  content: [{type: 'text', text: 'an answer'}],
+  stopReason: 'stop',
+});
+host.idle = true;
+session.onAgentSettled({aborted: false});
+
+if (kind === 'synced' || kind === 'paused') {
+  await until(
+    () =>
+      session.status().queued === 0 &&
+      session.status().connection === 'connected' &&
+      session.status().mount.state === 'mounted',
+    'synced',
+  );
+}
+if (kind === 'paused') {
+  session.pause();
+  await until(() => session.status().connection === 'paused', 'paused');
+}
+await session.shutdown();
+process.stdout.write('shutdown-done\n');

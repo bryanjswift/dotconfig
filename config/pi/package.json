@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc",
+    "test": "node --test 'extensions/delta/test/*.test.ts'",
     "postinstall": "patch-package --error-on-fail --error-on-warn"
   },
   "peerDependencies": {

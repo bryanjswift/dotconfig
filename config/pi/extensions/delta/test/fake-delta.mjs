@@ -1,0 +1,766 @@
+// A fake `delta` for the extension's tests. It keeps its state in
+// $FAKE_DELTA_DIR/state.json (guarded by a mkdir lock, since the append,
+// watch and mount children run at once) and reads scripted failures from
+// $FAKE_DELTA_DIR/script.json. Output shapes follow the Delta CLI contract
+// reference. Every invocation's arguments are logged to calls.jsonl.
+//
+// script.json keys (all optional):
+//   contract: {min, max}
+//   signedOut: true
+//   failFirst: {"<command>": n}   first n runs print a retryable
+//                                 `disconnected` error and exit 1
+//                                 (commands: watch, append, status, create, auth)
+//   reject: [{sequence, error, times}]  reject that record (exit 1)
+//   gapAt: n                      answer record n with sequence_gap (once)
+//   mountError: {...}             worktree mount prints this error, exit 2
+//   receiptDelayMs: n             wait before each receipt
+//   firstReceiptDelayMs: n        wait before a thread's first receipt ever
+//                                 (Delta waits for the thread's first upload)
+//   noVisibility: true            thread status never reports a visibility
+//   linkDelayMs: n                a thread's URL exists only n ms after it
+//                                 was created
+//   uploadDelayMs: n              a thread counts as uploaded (status
+//                                 `uploaded`, a URL and a visibility) only n ms
+//                                 after its first append, share or invite;
+//                                 until then `unshare` is refused as Delta
+//                                 refuses it, with `not_shared`
+//   mountDelayMs: n               worktree mount waits n ms before binding
+//   mountHang: true               worktree mount never gets ready and
+//                                 ignores SIGTERM
+//   watchExitAfterReady: true     thread watch exits right after `ready`
+//   watchIgnoreTerm: true         thread watch ignores SIGTERM
+//   watchReadyDelayMs: n          thread watch waits n ms before `ready`
+//   delays: {"<group> <command>": n}  one-shot commands wait n ms first;
+//                                 their PIDs go to oneshot-pids.jsonl
+//
+// Worktrees follow Delta's rules: a directory is bound to the first worktree
+// mounted on it, and mounting a different worktree there fails; a thread
+// takes one worktree per repository.
+
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
+import path from 'node:path';
+import {createInterface} from 'node:readline';
+
+const dir = process.env.FAKE_DELTA_DIR;
+if (!dir) {
+  process.stderr.write('FAKE_DELTA_DIR not set\n');
+  process.exit(2);
+}
+const stateFile = path.join(dir, 'state.json');
+const scriptFile = path.join(dir, 'script.json');
+const lockDir = path.join(dir, 'lock.d');
+
+const sleepSync = (ms) =>
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function withLock(fn) {
+  for (let i = 0; ; i++) {
+    try {
+      mkdirSync(lockDir);
+      break;
+    } catch {
+      if (i > 2000) throw new Error('lock timeout');
+      sleepSync(2);
+    }
+  }
+  try {
+    const state = readState();
+    const result = fn(state);
+    const tmp = `${stateFile}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(state, null, 1));
+    renameSync(tmp, stateFile);
+    return result;
+  } finally {
+    rmdirSync(lockDir);
+  }
+}
+
+function readState() {
+  try {
+    return JSON.parse(readFileSync(stateFile, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function norm(state) {
+  state.threads ??= {};
+  state.producers ??= {};
+  state.events ??= [];
+  state.worktrees ??= [];
+  state.consumed ??= {};
+  state.pids ??= {watch: [], mount: [], append: []};
+  state.counter ??= 0;
+  state.bindings ??= {};
+  state.mounts ??= [];
+  return state;
+}
+
+function script() {
+  try {
+    return JSON.parse(readFileSync(scriptFile, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+// Synchronous writes: on macOS, pipe writes are asynchronous and would be
+// lost by process.exit.
+const out = (v) => writeSync(1, `${JSON.stringify(v)}\n`);
+const fail = (error, code = 1, pretty = false) => {
+  writeSync(
+    1,
+    `${pretty ? JSON.stringify({error}, null, 2) : JSON.stringify({error})}\n`,
+  );
+  writeSync(2, `delta: ${error.message}\n`);
+  process.exit(code);
+};
+const disconnected = {
+  code: 'failed',
+  reason: 'remote',
+  message: 'disconnected',
+  retryable: true,
+};
+
+function failFirst(name) {
+  const n = script().failFirst?.[name] ?? 0;
+  if (!n) return false;
+  return withLock((s) => {
+    norm(s);
+    const used = s.consumed[`failFirst.${name}`] ?? 0;
+    if (used >= n) return false;
+    s.consumed[`failFirst.${name}`] = used + 1;
+    return true;
+  });
+}
+
+// ---------------------------------------------------------------------------
+
+let argv = process.argv.slice(2);
+appendFileSync(path.join(dir, 'calls.jsonl'), `${JSON.stringify(argv)}\n`);
+argv = argv.filter((a) => a !== '--json');
+
+function flag(name) {
+  const i = argv.indexOf(name);
+  if (i < 0) return undefined;
+  const v = argv[i + 1];
+  argv.splice(i, 2);
+  return v;
+}
+function bool(name) {
+  const i = argv.indexOf(name);
+  if (i < 0) return false;
+  argv.splice(i, 1);
+  return true;
+}
+
+const [group, command] = argv;
+argv = argv.slice(2);
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the thread's Cloud record exists. */
+function uploaded(t) {
+  if (t.uploadedAt === undefined || t.uploadedAt === null) return !!t.url;
+  return Date.now() - t.uploadedAt >= (script().uploadDelayMs ?? 0);
+}
+
+/** The thread's URL, once it exists. */
+function urlOf(t) {
+  const delay = script().linkDelayMs ?? 0;
+  if (!t.url || !uploaded(t)) return null;
+  return Date.now() - (t.createdAt ?? 0) >= delay ? t.url : null;
+}
+
+const key = (source, externalId) => `${source}|${externalId}`;
+
+function producerInfo(p) {
+  if (!p) return null;
+  return {
+    source: p.source,
+    external_id: p.externalId,
+    actor_id: p.records.length ? `actor-${p.externalId}` : null,
+    next_sequence: p.nextSequence,
+    turn: p.turn,
+  };
+}
+
+function pushEvent(s, threadId, event) {
+  s.events.push({thread: threadId, event});
+}
+
+async function main() {
+  const delay = script().delays?.[`${group} ${command}`];
+  if (delay) {
+    appendFileSync(
+      path.join(dir, 'oneshot-pids.jsonl'),
+      `${JSON.stringify({command: `${group} ${command}`, pid: process.pid})}\n`,
+    );
+    await sleep(delay);
+  }
+  if (group === 'thread' && command === 'contract') {
+    out({operation: 'contract', ...(script().contract ?? {min: 8, max: 13})});
+    return;
+  }
+  if (group === 'auth' && command === 'status') {
+    if (failFirst('auth')) fail(disconnected, 2);
+    if (script().signedOut) {
+      out({status: 'signed_out'});
+      process.exit(1);
+    }
+    out({
+      status: 'signed_in',
+      account: {account_id: 'acct-1', login: 'tester'},
+    });
+    return;
+  }
+  if (group === 'org' && command === 'current') {
+    out({
+      operation: 'current',
+      organization: {id: 'org-1', name: 'Org', current: true},
+    });
+    return;
+  }
+  if (group === 'thread' && command === 'create') {
+    if (failFirst('create')) fail(disconnected);
+    const source = flag('--source');
+    const externalId = flag('--external-id');
+    const organization = flag('--organization');
+    const visibility = flag('--visibility');
+    const result = withLock((s) => {
+      norm(s);
+      const k = key(source, externalId);
+      const existing = s.producers[k];
+      if (existing) {
+        const t = s.threads[existing.threadId];
+        if (organization) t.organization = organization;
+        if (visibility && !t.visibility) t.visibility = visibility;
+        return {thread_id: existing.threadId, created: false};
+      }
+      s.counter++;
+      const id = `thread-${s.counter}`;
+      s.threads[id] = {
+        id,
+        organization,
+        visibility,
+        url: null,
+        items: [],
+        title: 'Recorded conversation',
+        createdAt: Date.now(),
+        worktrees: [],
+      };
+      s.producers[k] = {
+        source,
+        externalId,
+        threadId: id,
+        nextSequence: 1,
+        records: [],
+        turn: null,
+        turns: [],
+      };
+      return {thread_id: id, created: true};
+    });
+    out({operation: 'created', ...result});
+    return;
+  }
+  if (group === 'thread' && command === 'status') {
+    if (failFirst('status')) fail(disconnected, 1, true);
+    const source = flag('--source');
+    const externalId = flag('--external-id');
+    const threadId = argv[0];
+    const s = norm(readState());
+    const t = s.threads[threadId];
+    if (!t) {
+      fail(
+        {
+          code: 'invalid_reference',
+          reason: 'invalid_reference',
+          message: 'no such thread',
+          retryable: false,
+        },
+        1,
+        true,
+      );
+    }
+    const p = s.producers[key(source, externalId)];
+    const url = urlOf(t);
+    out({
+      operation: 'status',
+      thread_id: threadId,
+      title: t.title,
+      url,
+      visibility: url && !script().noVisibility ? t.visibility : null,
+      upload: {
+        state: url && uploaded(t) ? 'uploaded' : 'queued',
+        organization_id: t.organization,
+        error: null,
+      },
+      access: {state: url ? 'granted' : 'local_only', is_owner: true},
+      worktrees: {status: 'available', items: []},
+      producer: producerInfo(p) ?? {
+        source,
+        external_id: externalId,
+        actor_id: null,
+        next_sequence: 1,
+        turn: null,
+      },
+    });
+    return;
+  }
+  if (group === 'thread' && command === 'append') {
+    await append();
+    return;
+  }
+  if (group === 'thread' && command === 'watch') {
+    await watch();
+    return;
+  }
+  if (
+    group === 'thread' &&
+    (command === 'share' || command === 'unshare' || command === 'invite')
+  ) {
+    const threadId = argv[0];
+    const emails = argv.slice(1).filter((a) => !a.startsWith('--'));
+    flag('--visibility');
+    const result = withLock((s) => {
+      norm(s);
+      const t = s.threads[threadId];
+      if (!t) return undefined;
+      if (command === 'unshare' && !uploaded(t)) return {noRecord: true};
+      // Sharing and inviting upload the thread first if needed.
+      t.url ??= `https://delta.dev/join/${threadId}`;
+      t.uploadedAt ??= Date.now();
+      if (command === 'share') t.visibility = 'organization';
+      if (command === 'unshare') t.visibility = 'private';
+      if (command === 'invite') t.invited = [...(t.invited ?? []), ...emails];
+      return {url: urlOf(t), visibility: t.visibility};
+    });
+    if (!result) {
+      fail({code: 'not_visible', message: 'no such thread', retryable: false});
+    }
+    if (result.noRecord) {
+      fail(
+        {
+          code: 'not_shared',
+          reason: 'not_shared',
+          message: 'this thread has no Cloud record to unshare',
+          retryable: false,
+        },
+        1,
+        true,
+      );
+    }
+    if (command === 'invite') {
+      out({
+        operation: 'invited',
+        url: result.url,
+        results: emails.map((email) => ({email, status: 'invited'})),
+      });
+    } else out({operation: `${command}d`, thread_id: threadId, ...result});
+    return;
+  }
+  if (group === 'worktree' && command === 'list') {
+    const s = norm(readState());
+    out({
+      operation: 'listed',
+      worktrees: s.worktrees.map((w) => ({
+        worktree_id: null,
+        reference: `${w.id}#t=${w.id}-timeline.1`,
+        repository: 'repo',
+        timeline: `${w.id}-timeline.1`,
+        directories: Object.entries(s.bindings)
+          .filter(([, id]) => id === w.id)
+          .map(([d]) => d)
+          .map((d) => ({
+            directory: d,
+            state: 'inactive',
+            error: null,
+            owners: [],
+          })),
+      })),
+      managed_checkouts: [],
+    });
+    return;
+  }
+  if (group === 'worktree' && command === 'create') {
+    flag('--organization');
+    const root = argv[0];
+    const id = withLock((s) => {
+      norm(s);
+      s.counter++;
+      const wid = `wt-${s.counter}`;
+      s.worktrees.push({id: wid, root, directories: [], attached: []});
+      return wid;
+    });
+    out({operation: 'created', worktree_id: id, reference: id});
+    return;
+  }
+  if (group === 'worktree' && (command === 'attach' || command === 'detach')) {
+    const threadId = flag('--thread');
+    const reference = argv[0];
+    const id = reference.split('#')[0];
+    const ref = (wid) => `${wid}#t=${wid}-timeline.1`;
+    const conflict = withLock((s) => {
+      norm(s);
+      const t = s.threads[threadId];
+      const w = s.worktrees.find((x) => x.id === id);
+      if (t) t.worktrees ??= [];
+      if (command === 'detach') {
+        if (t) t.worktrees = t.worktrees.filter((x) => x !== id);
+        if (w) w.attached = w.attached.filter((x) => x !== threadId);
+        return undefined;
+      }
+      const other = t?.worktrees.find((x) => x !== id);
+      if (other) return other;
+      if (t && !t.worktrees.includes(id)) t.worktrees.push(id);
+      if (w && !w.attached.includes(threadId)) w.attached.push(threadId);
+      return undefined;
+    });
+    if (conflict) {
+      fail(
+        {
+          code: 'failed',
+          reason: 'worktree_conflict',
+          message: `the thread already has worktree ${ref(conflict)} from this repository; detach it with \`delta worktree detach ${ref(conflict)} --thread ${threadId}\` before attaching another`,
+          retryable: false,
+        },
+        2,
+        true,
+      );
+    }
+    out({
+      operation: command === 'attach' ? 'attached' : 'detached',
+      reference: ref(id),
+      thread_id: threadId,
+    });
+    return;
+  }
+  if (group === 'worktree' && command === 'mount') {
+    bool('--existing-checkout');
+    const [reference, directory] = argv;
+    const sc = script();
+    if (sc.mountError) fail(sc.mountError, 2, true);
+    withLock((s) => {
+      norm(s).pids.mount.push(process.pid);
+    });
+    if (sc.mountHang) {
+      process.on('SIGTERM', () => {});
+      setInterval(() => {}, 1 << 30);
+      return;
+    }
+    if (sc.mountDelayMs) await sleep(sc.mountDelayMs);
+    const id = reference.split('#')[0];
+    const refused = withLock((s) => {
+      norm(s);
+      const bound = s.bindings[directory];
+      if (bound && bound !== id) {
+        const live = s.mounts.some(
+          (m) => m.id === bound && m.dir === directory && alive(m.pid),
+        );
+        return live
+          ? 'checkout belongs to another worktree timeline'
+          : `checkout ${directory} is already bound to another worktree`;
+      }
+      s.bindings[directory] = id;
+      const w = s.worktrees.find((x) => x.id === id);
+      if (w && !w.directories.includes(directory))
+        w.directories.push(directory);
+      s.mounts.push({pid: process.pid, id, dir: directory});
+      return undefined;
+    });
+    if (refused) {
+      fail(
+        {code: 'worktree_conflict', message: refused, retryable: false},
+        2,
+        true,
+      );
+    }
+    out({
+      operation: 'mounted',
+      reference: `${id}#t=${id}-timeline.1`,
+      directory,
+    });
+    setInterval(() => {}, 1 << 30);
+    return;
+  }
+  process.stderr.write(`fake delta: unsupported ${group} ${command}\n`);
+  process.exit(2);
+}
+
+// ---------------------------------------------------------------------------
+// thread append
+
+function appendOne(line, source, externalId, threadId) {
+  return withLock((s) => {
+    norm(s);
+    const k = key(source, externalId);
+    const p = s.producers[k];
+    const t = s.threads[threadId];
+    if (!p || !t || p.threadId !== threadId) {
+      return {
+        error: {
+          code: 'invalid_reference',
+          message: 'unknown producer',
+          retryable: false,
+        },
+      };
+    }
+    let rec;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      return {
+        error: {
+          code: 'invalid_record',
+          reason: 'invalid_record',
+          message: 'invalid recording: bad JSON',
+          retryable: false,
+        },
+      };
+    }
+    const sc = script();
+    for (const [i, r] of (sc.reject ?? []).entries()) {
+      const used = s.consumed[`reject.${i}`] ?? 0;
+      if (r.sequence === rec.sequence && used < (r.times ?? 1)) {
+        s.consumed[`reject.${i}`] = used + 1;
+        return {error: r.error};
+      }
+    }
+    if (sc.gapAt === rec.sequence && !s.consumed.gap) {
+      s.consumed.gap = true;
+      return {
+        error: {
+          code: 'sequence_gap',
+          reason: 'sequence_gap',
+          message: `expected sequence ${p.nextSequence + 5}, received ${rec.sequence}`,
+          retryable: false,
+        },
+      };
+    }
+    const seq = rec.sequence;
+    const ts = rec.turnSequence;
+    const receipt = (disposition) => ({
+      operation: 'appended',
+      thread_id: threadId,
+      sequence: seq,
+      next_sequence: p.nextSequence,
+      duplicate: disposition === 'duplicate',
+      disposition,
+      turn_sequence: ts ?? null,
+      version: `v${s.events.length}`,
+    });
+    if (seq < p.nextSequence) return {receipt: receipt('duplicate')};
+    if (seq > p.nextSequence) {
+      return {
+        error: {
+          code: 'sequence_gap',
+          reason: 'sequence_gap',
+          message: `expected sequence ${p.nextSequence}, received ${seq}`,
+          retryable: false,
+        },
+      };
+    }
+    const u = rec.update ?? {};
+    const isRunning =
+      u.sessionUpdate === 'state_update' && u.state === 'running';
+    if (rec.schemaVersion !== 1) {
+      return {
+        error: {
+          code: 'invalid_record',
+          message: `unsupported recording schema ${rec.schemaVersion}`,
+          retryable: false,
+        },
+      };
+    }
+    if (isRunning && ts !== seq) {
+      return {
+        error: {
+          code: 'invalid_record',
+          message:
+            'invalid recording: running turnSequence must equal its own sequence',
+          retryable: false,
+        },
+      };
+    }
+    if (!isRunning && ts !== undefined && !p.turns.includes(ts)) {
+      return {
+        error: {
+          code: 'invalid_record',
+          message:
+            'invalid recording: turnSequence must name an earlier start sequence',
+          retryable: false,
+        },
+      };
+    }
+    if (
+      ['agent_message', 'agent_thought', 'user_message'].includes(
+        u.sessionUpdate,
+      ) &&
+      typeof u.messageId !== 'string'
+    ) {
+      return {
+        error: {
+          code: 'invalid_record',
+          message: `invalid recording: ${u.sessionUpdate} requires messageId to be a string`,
+          retryable: false,
+        },
+      };
+    }
+    let disposition = 'recorded';
+    if (isRunning) {
+      if (p.turn && p.turn.status === 'running') {
+        pushEvent(s, threadId, {
+          type: 'producer.turn',
+          sequence: p.turn.sequence,
+          status: 'superseded',
+        });
+      }
+      p.turn = {sequence: seq, status: 'running'};
+      p.turns.push(seq);
+      pushEvent(s, threadId, {
+        type: 'producer.turn',
+        sequence: seq,
+        status: 'running',
+      });
+      pushEvent(s, threadId, {
+        type: 'turn',
+        state: 'running',
+        turn_id: String(p.turns.length),
+        user: null,
+      });
+    } else if (ts !== undefined) {
+      if (p.turn?.sequence === ts && p.turn.status === 'running') {
+        if (u.sessionUpdate === 'state_update' && u.state === 'idle') {
+          p.turn.status = 'finished';
+          pushEvent(s, threadId, {
+            type: 'producer.turn',
+            sequence: ts,
+            status: 'finished',
+          });
+          pushEvent(s, threadId, {
+            type: 'turn',
+            state: 'idle',
+            turn_id: null,
+            user: null,
+          });
+        }
+      } else disposition = 'fenced';
+    } else if (
+      p.turns.length > 0 &&
+      u.sessionUpdate !== 'user_message' &&
+      u.sessionUpdate !== 'session_info_update'
+    ) {
+      disposition = 'fenced';
+    }
+    p.nextSequence++;
+    p.records.push({...rec, disposition});
+    if (u.sessionUpdate === 'session_info_update' && u.title) t.title = u.title;
+    t.url ??= `https://delta.dev/join/${threadId}`;
+    t.uploadedAt ??= Date.now();
+    return {receipt: receipt(disposition)};
+  });
+}
+
+async function append() {
+  const source = flag('--source');
+  const externalId = flag('--external-id');
+  flag('--acknowledge');
+  const threadId = argv[0];
+  if (failFirst('append')) fail(disconnected);
+  withLock((s) => {
+    norm(s).pids.append.push(process.pid);
+  });
+  const delay = script().receiptDelayMs ?? 0;
+  const firstDelay = script().firstReceiptDelayMs ?? 0;
+  const rl = createInterface({input: process.stdin});
+  for await (const line of rl) {
+    if (firstDelay) {
+      const first = withLock((s) => {
+        const k = `uploaded.${threadId}`;
+        if (norm(s).consumed[k]) return false;
+        s.consumed[k] = true;
+        return true;
+      });
+      if (first) await sleep(firstDelay);
+    }
+    if (line === '') {
+      fail({
+        code: 'invalid_record',
+        message: 'invalid recording: EOF while parsing a value',
+        retryable: false,
+      });
+    }
+    if (delay) await sleep(delay);
+    const result = appendOne(line, source, externalId, threadId);
+    if (result.error) fail(result.error);
+    out(result.receipt);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// thread watch
+
+async function watch() {
+  const source = flag('--source');
+  const externalId = flag('--external-id');
+  flag('--participate');
+  const threadId = argv[0];
+  if (failFirst('watch')) fail(disconnected);
+  const start = withLock((s) => {
+    norm(s);
+    s.pids.watch.push(process.pid);
+    const t = s.threads[threadId];
+    if (!t) return undefined;
+    return {
+      producer: producerInfo(s.producers[key(source, externalId)]),
+      items: t.items,
+      cursor: s.events.length,
+    };
+  });
+  if (!start) {
+    fail({
+      code: 'invalid_reference',
+      message: 'no such thread',
+      retryable: false,
+    });
+  }
+  if (script().watchIgnoreTerm) process.on('SIGTERM', () => {});
+  if (script().watchReadyDelayMs) await sleep(script().watchReadyDelayMs);
+  out({type: 'ready', thread_id: threadId, producer: start.producer});
+  if (script().watchExitAfterReady) process.exit(0);
+  for (const item of start.items) out({type: 'item', item});
+  out({type: 'live'});
+  out({type: 'turn', state: 'idle', turn_id: null, user: null});
+  let cursor = start.cursor;
+  for (;;) {
+    await sleep(25);
+    if (!existsSync(stateFile)) continue;
+    const s = norm(readState());
+    while (cursor < s.events.length) {
+      const e = s.events[cursor++];
+      if (e.thread === threadId) out(e.event);
+    }
+  }
+}
+
+main().catch((err) => {
+  process.stderr.write(`fake delta crashed: ${err?.stack ?? err}\n`);
+  process.exit(3);
+});

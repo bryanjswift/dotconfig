@@ -1,0 +1,1130 @@
+// Per-session files in the state directory:
+//
+//   <id>.json                 state, written atomically (temp file + rename, 0600)
+//   <id>.journal.jsonl        append-only outbox of generation 0: one record per
+//   <id>.g<N>.journal.jsonl   line, exactly the bytes sent to `thread append`
+//                             (generation N's outbox). A later line with the
+//                             same sequence replaces an earlier one (tombstones).
+//   <id>.lock                 the pi process that owns the session
+//   <id>.rejected.jsonl       records Delta rejected, kept for debugging
+//
+// The journal is the source of truth for assigned sequence numbers: a record
+// is appended to it before it is sent, and the next number is derived from
+// both the state file and the journal on load, so a number is never handed
+// out twice. Acknowledged records are compacted away at safe moments, after
+// the state file (with `ackedThrough` and `nextSequence`) has been saved.
+//
+// Nothing is fsynced: a record is on disk as far as the operating system is
+// concerned once its append returns, which survives pi crashing but not
+// necessarily a power loss. Syncing every record would slow every pi event.
+
+import {Buffer} from 'node:buffer';
+import {execFile, execFileSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {
+  chmodSync,
+  closeSync,
+  fstatSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
+import path from 'node:path';
+import {sleep} from './cli.ts';
+import {type DeltaRecord, messageIdNumber} from './records.ts';
+
+export interface ChildRecord {
+  pid: number;
+  kind: 'watch' | 'mount';
+  /** The thread ID (watch) or worktree reference (mount) in its arguments. */
+  target: string;
+}
+
+/** What was delivered of a remote item: its length, and a hash of that text. */
+export interface DeliveredMark {
+  length: number;
+  hash?: string;
+}
+
+export interface PersistedState {
+  version: 1;
+  sessionId: string;
+  /** External-ID generation; see `externalIdFor`. */
+  generation: number;
+  threadId?: string;
+  organizationId?: string;
+  /** Last seen from `thread status`, for display. */
+  url?: string;
+  visibility?: string;
+  /**
+   * The audience the user chose with `/delta share` or `/delta unshare`.
+   * Every thread this session creates, in every generation, uses it.
+   */
+  visibilityChoice?: 'private' | 'organization';
+  /** Saved only once a mount with this reference has reported ready. */
+  worktree?: {reference: string; attachedTo: string[]};
+  /** The next sequence number to assign (also derived from the journal). */
+  nextSequence: number;
+  /**
+   * The next message ID number (`pi-m<n>`). Never reset, not even by a new
+   * generation, so a message ID is never used twice in a thread.
+   */
+  nextMessageId: number;
+  /** Highest sequence acknowledged by Delta; all below are too. */
+  ackedThrough: number;
+  /** Highest sequence ever handed to `thread append` in this generation. */
+  sentThrough: number;
+  /** The open turn's `turnSequence`. */
+  openTurn?: {sequence: number; superseded: boolean};
+  /**
+   * Turns someone else took over, most recent last (at most 20). Their late
+   * records keep their turn and are fenced, never moved to a new turn.
+   */
+  supersededTurns?: number[];
+  /**
+   * Who may see the thread, as far as this extension knows: `private` when it
+   * created the thread private and never shared it, or Delta confirmed it
+   * private; `organization` when it was created or shared that way.
+   * Undefined when unknown (adopted, or state from an older version).
+   */
+  audience?: 'private' | 'organization';
+  /** The visibility this extension created the thread with, if it did. */
+  createdVisibility?: 'private' | 'organization';
+  /** A worktree this extension created but has not yet mounted. */
+  worktreeCandidate?: string;
+  /** Remote item ID -> what was delivered (a bare number in older files). */
+  delivered: Record<string, DeliveredMark | number>;
+  paused: boolean;
+  /** The user shared the session (so sending is allowed in manual mode). */
+  shared: boolean;
+  /** The last title recorded, if any. */
+  titleSent?: string;
+  /** The pi process that owns the children below. */
+  owner?: {pid: number; children: ChildRecord[]};
+  /** Children of earlier, dead owners, kept until each is verified gone. */
+  orphans?: ChildRecord[];
+}
+
+export function emptyState(sessionId: string): PersistedState {
+  return {
+    version: 1,
+    sessionId,
+    generation: 0,
+    nextSequence: 1,
+    nextMessageId: 1,
+    ackedThrough: 0,
+    sentThrough: 0,
+    delivered: {},
+    paused: false,
+    shared: false,
+  };
+}
+
+/** File-name-safe form of a session ID. */
+function safeId(sessionId: string): string {
+  return sessionId.replace(/[^A-Za-z0-9._-]/g, '_');
+}
+
+export function writeFileAtomic(file: string, data: string): void {
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, data, {mode: 0o600});
+    renameSync(tmp, file);
+  } catch (err) {
+    rmSync(tmp, {force: true});
+    throw err;
+  }
+}
+
+export function ensureDir(dir: string): void {
+  mkdirSync(dir, {recursive: true, mode: 0o700});
+  try {
+    chmodSync(dir, 0o700);
+  } catch {
+    // not ours to change
+  }
+}
+
+function int(value: unknown): number | undefined {
+  return Number.isInteger(value) ? Number(value) : undefined;
+}
+
+function parseState(raw: string, sessionId: string): PersistedState {
+  const data = JSON.parse(raw) as Partial<PersistedState>;
+  const base = emptyState(sessionId);
+  const nextSequence = int(data.nextSequence) ?? 1;
+  const ackedThrough = int(data.ackedThrough) ?? 0;
+  return {
+    ...base,
+    ...data,
+    version: 1,
+    sessionId,
+    generation: int(data.generation) ?? 0,
+    nextSequence,
+    nextMessageId: Math.max(1, int(data.nextMessageId) ?? 1),
+    ackedThrough,
+    // Files from before `sentThrough` existed: assume everything numbered
+    // may have been sent, which is what the old check assumed.
+    sentThrough: int(data.sentThrough) ?? Math.max(0, nextSequence - 1),
+    delivered:
+      data.delivered && typeof data.delivered === 'object'
+        ? data.delivered
+        : {},
+    paused: data.paused === true,
+    shared: data.shared === true,
+    orphans: Array.isArray(data.orphans) ? data.orphans : [],
+  };
+}
+
+function isIdleRecord(record: DeltaRecord): boolean {
+  return (
+    record.update.sessionUpdate === 'state_update' &&
+    record.update.state === 'idle'
+  );
+}
+
+function isRunning(record: DeltaRecord): boolean {
+  return (
+    record.update.sessionUpdate === 'state_update' &&
+    record.update.state === 'running'
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Locks
+//
+// Invariant: at most one live process holds a session's lock, and a dead
+// holder never blocks a new one.
+//
+// The lock file holds `{pid, startTime, nonce}`. It is written complete under
+// a unique name and hard-linked into place, so it never exists half-written
+// and only one creator can succeed (`EEXIST` means it is held). Its holder is
+// live when the PID is alive and, when both are known, started when the lock
+// says. Start times come from one source for every process, this one
+// included (`ps -o lstart=`, read once for this process), so a process that
+// was exec'd some time after its fork is never mistaken for a reused PID.
+//
+// A lock whose holder is not live is taken over by replacing it atomically
+// (`rename`) with this process's lock, only if the file still holds exactly
+// the content judged stale, re-read immediately before the rename. Several
+// processes can judge the same content stale and each replace it, so after
+// a takeover the taker waits `TAKEOVER_SETTLE_MS`, far longer than the few
+// synchronous file operations between another taker's re-read and its
+// rename, then re-reads the lock: it holds the lock only if the file still
+// names it, and otherwise starts again (and finds the winner live). A lock
+// taken by `link` needs no wait: an existing lock file changes only by a
+// takeover, and a takeover replaces only content whose holder is not live.
+//
+// Earlier versions guarded takeovers with a `<lock>.break` file. One left by
+// a holder that is not live is removed at once; nothing here creates one.
+
+export interface LockResult {
+  ok: boolean;
+  /** The live process that owns it, when not ok. */
+  ownerPid?: number;
+  /** Identifies this holder, for `releaseLockFile`. */
+  token?: string;
+}
+
+export type IsAlive = (pid: number) => boolean;
+
+/** What a lock needs to know about processes. */
+export interface LockOps {
+  isAlive(pid: number): boolean;
+  /**
+   * When the process started (ms since the epoch), or undefined when unknown.
+   * Must come from the same source for every PID, this process's included.
+   */
+  startTime(pid: number): number | undefined;
+}
+
+/** `ps -o lstart=` has one-second resolution; allow for that. */
+const START_TOLERANCE_MS = 2000;
+/** How long a takeover waits before checking that it still holds the lock. */
+const TAKEOVER_SETTLE_MS = 200;
+/** How long `acquireLockFile` keeps trying before giving up. */
+const ACQUIRE_BOUND_MS = 3000;
+
+export function pidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+const PS_ENV = {...process.env, LC_ALL: 'C'};
+
+/** A process's start time from `ps`, or undefined (dead, or no `ps`). */
+function psStartTime(pid: number): number | undefined {
+  try {
+    const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      timeout: 2000,
+      env: PS_ENV,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const t = Date.parse(String(out).trim());
+    return Number.isFinite(t) ? t : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** This process's start time from `ps`, read once (null: not yet read). */
+let selfStart: number | undefined | null = null;
+
+/** Start times from `ps` for every PID; this process's is read once. */
+export function processStartTime(pid: number): number | undefined {
+  if (pid !== process.pid) return psStartTime(pid);
+  if (selfStart === null) selfStart = psStartTime(pid);
+  return selfStart;
+}
+
+interface LockInfo {
+  pid: number;
+  startTime?: number;
+  nonce?: string;
+}
+
+function parseLock(raw: string | undefined): LockInfo | undefined {
+  if (raw === undefined) return undefined;
+  try {
+    const data = JSON.parse(raw) as unknown;
+    // The break guard of earlier versions held a bare PID.
+    if (typeof data === 'number') return {pid: data};
+    if (typeof data !== 'object' || data === null) return undefined;
+    const d = data as Record<string, unknown>;
+    if (typeof d.pid !== 'number') return undefined;
+    return {
+      pid: d.pid,
+      startTime: typeof d.startTime === 'number' ? d.startTime : undefined,
+      nonce: typeof d.nonce === 'string' ? d.nonce : undefined,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function readRaw(file: string): string | undefined {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+function readLockPid(file: string): number | undefined {
+  return parseLock(readRaw(file))?.pid;
+}
+
+/**
+ * Whether the recorded holder is still the process that took the lock: alive,
+ * and (when both are known) started at the recorded time, so a reused PID
+ * doesn't count. Without a start time, liveness is all there is.
+ */
+export function lockHolderLive(info: LockInfo, ops: LockOps): boolean {
+  if (!ops.isAlive(info.pid)) return false;
+  if (info.startTime === undefined) return true;
+  const actual = ops.startTime(info.pid);
+  if (actual === undefined) return true;
+  return Math.abs(actual - info.startTime) <= START_TOLERANCE_MS;
+}
+
+function asLockOps(ops: LockOps | IsAlive): LockOps {
+  return typeof ops === 'function'
+    ? {isAlive: ops, startTime: () => undefined}
+    : ops;
+}
+
+function pause(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Removes an earlier version's break guard if its holder is not live. */
+function removeDeadGuard(file: string, ops: LockOps): void {
+  const guard = `${file}.break`;
+  const raw = readRaw(guard);
+  if (raw === undefined) return;
+  const info = parseLock(raw);
+  if (info && lockHolderLive(info, ops)) return;
+  try {
+    if (readRaw(guard) === raw) rmSync(guard, {force: true});
+  } catch {
+    // gone already
+  }
+}
+
+/**
+ * Takes `file` for `pid`; see the invariant above. A lock held by `pid`
+ * itself is taken over: it can only be left over from an earlier controller
+ * in this process.
+ */
+export function acquireLockFile(
+  file: string,
+  pid: number,
+  given: LockOps | IsAlive,
+): LockResult {
+  const ops = asLockOps(given);
+  ensureDir(path.dirname(file));
+  removeDeadGuard(file, ops);
+  const nonce = randomUUID();
+  const content = JSON.stringify({pid, startTime: ops.startTime(pid), nonce});
+  const tmp = `${file}.${pid}.${nonce}.tmp`;
+  const deadline = Date.now() + ACQUIRE_BOUND_MS;
+  try {
+    while (Date.now() < deadline) {
+      writeFileSync(tmp, content, {mode: 0o600});
+      try {
+        linkSync(tmp, file);
+        return {ok: true, token: nonce};
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      }
+      const raw = readRaw(file);
+      if (raw === undefined) continue; // released meanwhile
+      const info = parseLock(raw);
+      if (info && info.pid !== pid && lockHolderLive(info, ops)) {
+        return {ok: false, ownerPid: info.pid};
+      }
+      // Not live (or ours): take it over, if it is still what was judged.
+      if (readRaw(file) !== raw) continue;
+      renameSync(tmp, file);
+      pause(TAKEOVER_SETTLE_MS);
+      if (parseLock(readRaw(file))?.nonce === nonce) {
+        return {ok: true, token: nonce};
+      }
+      // Another process took it over after us; look again.
+    }
+    return {ok: false};
+  } finally {
+    rmSync(tmp, {force: true});
+  }
+}
+
+/** Removes `file` if it is still the lock identified by `token`. */
+export function releaseLockFile(file: string, token: string | undefined): void {
+  if (!token) return;
+  try {
+    if (parseLock(readRaw(file))?.nonce === token) rmSync(file);
+  } catch {
+    // already gone
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+export interface LoadResult {
+  problems: string[];
+  /**
+   * Records between the acknowledged mark and the newest number are missing,
+   * so Delta can never accept the ones after them: the caller must start a
+   * new generation.
+   */
+  lost: boolean;
+}
+
+export class SessionStore {
+  readonly dir: string;
+  readonly sessionId: string;
+  readonly base: string;
+  readonly stateFile: string;
+  readonly lockFile: string;
+  readonly rejectedFile: string;
+  state: PersistedState;
+  /** Unacknowledged records, by sequence: the exact line sent. */
+  private readonly pending = new Map<number, string>();
+  /** The pending records marked `held` (journalled while paused). */
+  private readonly held = new Set<number>();
+  private nextSeq = 1;
+  private ackedSinceCompact = 0;
+  private lockToken: string | undefined;
+  /** After shutdown nothing may write: another process may own the files. */
+  private frozen = false;
+
+  constructor(dir: string, sessionId: string) {
+    this.dir = dir;
+    this.sessionId = sessionId;
+    this.base = safeId(sessionId);
+    const base = path.join(dir, this.base);
+    this.stateFile = `${base}.json`;
+    this.lockFile = `${base}.lock`;
+    this.rejectedFile = `${base}.rejected.jsonl`;
+    this.state = emptyState(sessionId);
+  }
+
+  journalFileFor(generation: number): string {
+    return path.join(
+      this.dir,
+      generation === 0
+        ? `${this.base}.journal.jsonl`
+        : `${this.base}.g${generation}.journal.jsonl`,
+    );
+  }
+
+  /** The current generation's journal. */
+  get journalFile(): string {
+    return this.journalFileFor(this.state.generation);
+  }
+
+  acquireLock(pid: number, ops: LockOps | IsAlive = pidAlive): LockResult {
+    const result = acquireLockFile(this.lockFile, pid, ops);
+    if (result.ok) this.lockToken = result.token;
+    return result;
+  }
+
+  releaseLock(): void {
+    releaseLockFile(this.lockFile, this.lockToken);
+    this.lockToken = undefined;
+  }
+
+  /** Stops every later write. */
+  freeze(): void {
+    this.frozen = true;
+  }
+
+  /** Loads state and journal. */
+  load(): LoadResult {
+    const problems: string[] = [];
+    ensureDir(this.dir);
+    try {
+      this.state = parseState(
+        readFileSync(this.stateFile, 'utf8'),
+        this.sessionId,
+      );
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        problems.push(`Delta state for this session was unreadable: ${err}`);
+        try {
+          renameSync(this.stateFile, `${this.stateFile}.corrupt`);
+        } catch {
+          // ignore
+        }
+      }
+      this.state = emptyState(this.sessionId);
+    }
+    this.removeOtherGenerations();
+
+    let raw = '';
+    try {
+      raw = readFileSync(this.journalFile, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        problems.push(`Delta journal was unreadable: ${err}`);
+      }
+    }
+    const lines = raw.split('\n').filter((l) => l !== '');
+    let maxSeq = 0;
+    let needsRewrite = raw !== '' && !raw.endsWith('\n');
+    let maxMessageId = 0;
+    lines.forEach((line, i) => {
+      let seq: unknown;
+      let parsed: DeltaRecord;
+      try {
+        parsed = JSON.parse(line) as DeltaRecord;
+        seq = parsed.sequence;
+      } catch {
+        // A torn last line is an append that never finished: its number was
+        // never sent. Anywhere else the line is damage; the hole check below
+        // decides whether a record was lost with it.
+        if (i !== lines.length - 1) {
+          problems.push('Delta journal had a damaged line');
+        }
+        needsRewrite = true;
+        return;
+      }
+      if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 1) {
+        needsRewrite = true;
+        return;
+      }
+      maxSeq = Math.max(maxSeq, seq);
+      if (seq <= this.state.ackedThrough) {
+        needsRewrite = true;
+        return;
+      }
+      if (this.pending.has(seq)) needsRewrite = true;
+      this.pending.set(seq, line);
+      if (parsed.held === true) this.held.add(seq);
+      else this.held.delete(seq);
+      maxMessageId = Math.max(maxMessageId, messageIdNumber(parsed) ?? 0);
+    });
+    // A counter lost with the state file must not reuse a carried ID.
+    this.state.nextMessageId = Math.max(
+      this.state.nextMessageId,
+      maxMessageId + 1,
+    );
+
+    // Every number below `nextSequence` was handed out, and every one above
+    // the acknowledged mark must still be in the journal.
+    const newest = Math.max(maxSeq, this.state.nextSequence - 1);
+    let lost = false;
+    for (let s = this.state.ackedThrough + 1; s <= newest; s++) {
+      if (!this.pending.has(s)) {
+        lost = true;
+        break;
+      }
+    }
+
+    this.nextSeq = Math.max(
+      this.state.nextSequence,
+      this.state.ackedThrough + 1,
+      maxSeq + 1,
+    );
+    this.state.nextSequence = this.nextSeq;
+    this.deriveOpenTurn();
+    if (needsRewrite) this.compact();
+    else this.saveState();
+    return {problems, lost};
+  }
+
+  /**
+   * The journal is written before the state file, so after a crash between
+   * the two it knows better: a `running` record with no later `idle` in the
+   * unacknowledged tail is the open turn, and an `idle` there for the saved
+   * open turn closed it.
+   */
+  private deriveOpenTurn(): void {
+    let tailOpen: number | undefined;
+    const closed = new Set<number>();
+    for (const record of this.unacked()) {
+      if (isRunning(record)) tailOpen = record.sequence;
+      else if (isIdleRecord(record) && record.turnSequence !== undefined) {
+        closed.add(record.turnSequence);
+        if (record.turnSequence === tailOpen) tailOpen = undefined;
+      }
+    }
+    const saved = this.state.openTurn;
+    if (tailOpen !== undefined) {
+      if (saved?.sequence !== tailOpen) {
+        this.state.openTurn = {sequence: tailOpen, superseded: false};
+      }
+    } else if (saved && closed.has(saved.sequence)) {
+      this.state.openTurn = undefined;
+    }
+  }
+
+  /** Journals of this session's other generations: interrupted switches. */
+  private removeOtherGenerations(): void {
+    let names: string[];
+    try {
+      names = readdirSync(this.dir);
+    } catch {
+      return;
+    }
+    const current = path.basename(this.journalFile);
+    for (const name of names) {
+      if (name === current) continue;
+      if (journalBase(name) === this.base) {
+        rmSync(path.join(this.dir, name), {force: true});
+      }
+    }
+  }
+
+  saveState(): void {
+    if (this.frozen) return;
+    this.state.nextSequence = this.nextSeq;
+    ensureDir(this.dir);
+    writeFileAtomic(this.stateFile, `${JSON.stringify(this.state)}\n`);
+  }
+
+  /** Assigns the next sequence number. The caller must `append` it at once. */
+  takeSequence(): number {
+    return this.nextSeq++;
+  }
+
+  /** Assigns the next message ID number; saved with the state. */
+  takeMessageId(): number {
+    return this.state.nextMessageId++;
+  }
+
+  peekSequence(): number {
+    return this.nextSeq;
+  }
+
+  /**
+   * Appends a record line to the journal, then to the pending set. Throws
+   * when the write fails; the record is then not pending and must not be
+   * sent. A line left without its newline by an earlier failure gets one
+   * first, so this record starts on a line of its own.
+   */
+  append(record: DeltaRecord): string {
+    const line = JSON.stringify(record);
+    if (this.frozen) return line;
+    const fd = openSync(this.journalFile, 'a+', 0o600);
+    try {
+      const size = fstatSync(fd).size;
+      let prefix = '';
+      if (size > 0) {
+        const last = Buffer.alloc(1);
+        readSync(fd, last, 0, 1, size - 1);
+        if (last[0] !== 0x0a) prefix = '\n';
+      }
+      writeSync(fd, `${prefix}${line}\n`);
+    } finally {
+      closeSync(fd);
+    }
+    this.pending.set(record.sequence, line);
+    if (record.held === true) this.held.add(record.sequence);
+    else this.held.delete(record.sequence);
+    return line;
+  }
+
+  /** Replaces a record that Delta rejected (it never consumed its number). */
+  replace(record: DeltaRecord): string {
+    return this.append(record);
+  }
+
+  get(sequence: number): string | undefined {
+    return this.pending.get(sequence);
+  }
+
+  getRecord(sequence: number): DeltaRecord | undefined {
+    const line = this.pending.get(sequence);
+    return line === undefined ? undefined : (JSON.parse(line) as DeltaRecord);
+  }
+
+  /** Unacknowledged records in order. */
+  unacked(): DeltaRecord[] {
+    return [...this.pending.keys()]
+      .sort((a, b) => a - b)
+      .map((seq) => JSON.parse(this.pending.get(seq) as string) as DeltaRecord);
+  }
+
+  get queued(): number {
+    return this.pending.size;
+  }
+
+  /** Whether a pending record is held back until resume. */
+  isHeld(sequence: number): boolean {
+    return this.held.has(sequence);
+  }
+
+  /** Unacknowledged records that may be sent now (not held). */
+  get sendable(): number {
+    return this.pending.size - this.held.size;
+  }
+
+  /**
+   * Removes the `held` mark from every record (resume), in one atomic
+   * rewrite of the journal. Their lines become the bytes that are sent.
+   */
+  releaseHeld(): void {
+    if (this.held.size === 0) return;
+    const lines = new Map(this.pending);
+    for (const seq of this.held) {
+      const record = JSON.parse(lines.get(seq) as string) as DeltaRecord;
+      delete record.held;
+      lines.set(seq, JSON.stringify(record));
+    }
+    if (!this.frozen) writeFileAtomic(this.journalFile, journalText(lines));
+    for (const [seq, line] of lines) this.pending.set(seq, line);
+    this.held.clear();
+  }
+
+  /**
+   * Replaces every pending record from `from` on with `records` (numbered
+   * from `from`, contiguous), in one atomic rewrite of the journal, and
+   * continues numbering after them. For records never handed to Delta.
+   */
+  rewriteTail(from: number, records: readonly DeltaRecord[]): void {
+    const lines = new Map([...this.pending].filter(([seq]) => seq < from));
+    records.forEach((record, i) => {
+      if (record.sequence !== from + i) {
+        throw new Error('rewriteTail: records are not contiguous');
+      }
+      lines.set(record.sequence, JSON.stringify(record));
+    });
+    if (!this.frozen) writeFileAtomic(this.journalFile, journalText(lines));
+    this.pending.clear();
+    this.held.clear();
+    for (const [seq, line] of lines) {
+      this.pending.set(seq, line);
+      if ((JSON.parse(line) as DeltaRecord).held === true) this.held.add(seq);
+    }
+    this.nextSeq = from + records.length;
+    this.saveState();
+  }
+
+  get ackedThrough(): number {
+    return this.state.ackedThrough;
+  }
+
+  /**
+   * Records that every record through `sequence` may now reach Delta. Saved
+   * before the records are written, so after a crash `thread status` can
+   * tell records this state sent from records it never knew about.
+   */
+  markSent(sequence: number): void {
+    if (sequence <= this.state.sentThrough) return;
+    this.state.sentThrough = sequence;
+    this.saveState();
+  }
+
+  /** Marks everything up to `sequence` acknowledged. */
+  ack(sequence: number): void {
+    if (sequence <= this.state.ackedThrough) return;
+    for (let s = this.state.ackedThrough + 1; s <= sequence; s++) {
+      this.held.delete(s);
+      if (this.pending.delete(s)) this.ackedSinceCompact++;
+    }
+    this.state.ackedThrough = sequence;
+    if (sequence > this.state.sentThrough) this.state.sentThrough = sequence;
+  }
+
+  shouldCompact(): boolean {
+    return this.ackedSinceCompact >= 256;
+  }
+
+  /** Saves state, then rewrites the journal with only unacknowledged records. */
+  compact(): void {
+    if (this.frozen) return;
+    this.saveState();
+    writeFileAtomic(this.journalFile, this.journalText());
+    this.ackedSinceCompact = 0;
+  }
+
+  private journalText(): string {
+    return journalText(this.pending);
+  }
+
+  writeRejected(line: string, error: unknown): void {
+    if (this.frozen) return;
+    try {
+      writeFileSync(
+        this.rejectedFile,
+        `${JSON.stringify({at: new Date().toISOString(), error, record: line})}\n`,
+        {mode: 0o600, flag: 'a'},
+      );
+    } catch {
+      // debugging aid only
+    }
+  }
+
+  /**
+   * Starts a new generation: a new producer and thread. The given records
+   * (already renumbered from 1) form its journal. The new journal is written
+   * completely before the state that points to it, and the old one is
+   * deleted last, so a crash anywhere leaves a matching pair.
+   */
+  startGeneration(
+    generation: number,
+    records: readonly DeltaRecord[],
+    openTurn: number | undefined,
+  ): void {
+    const oldJournal = this.journalFile;
+    const superseded = this.state.openTurn?.superseded ?? false;
+    this.pending.clear();
+    this.held.clear();
+    for (const record of records) {
+      this.pending.set(record.sequence, JSON.stringify(record));
+      if (record.held === true) this.held.add(record.sequence);
+    }
+    if (!this.frozen) {
+      writeFileAtomic(this.journalFileFor(generation), this.journalText());
+    }
+    this.state = {
+      ...this.state,
+      generation,
+      threadId: undefined,
+      url: undefined,
+      visibility: undefined,
+      ackedThrough: 0,
+      sentThrough: 0,
+      delivered: {},
+      supersededTurns: [],
+      audience: undefined,
+      createdVisibility: undefined,
+      openTurn:
+        openTurn === undefined ? undefined : {sequence: openTurn, superseded},
+      worktree: this.state.worktree
+        ? {reference: this.state.worktree.reference, attachedTo: []}
+        : undefined,
+    };
+    this.nextSeq = records.length + 1;
+    this.ackedSinceCompact = 0;
+    this.saveState();
+    if (!this.frozen && oldJournal !== this.journalFile) {
+      rmSync(oldJournal, {force: true});
+    }
+  }
+}
+
+/** Journal file text: one line per record, in sequence order. */
+function journalText(lines: ReadonlyMap<number, string>): string {
+  return [...lines.keys()]
+    .sort((a, b) => a - b)
+    .map((seq) => `${lines.get(seq)}\n`)
+    .join('');
+}
+
+/** The session base of a journal file name, or undefined. */
+function journalBase(name: string): string | undefined {
+  return /^(.+?)(?:\.g\d+)?\.journal\.jsonl$/.exec(name)?.[1];
+}
+
+// ---------------------------------------------------------------------------
+// Housekeeping across sessions
+
+export interface ProcessOps extends LockOps {
+  /**
+   * The process's command line, or undefined when it can't be read (`ps`
+   * missing or denied): then nothing can be verified, so nothing is killed.
+   */
+  commandLine(pid: number): Promise<string | undefined>;
+  kill(pid: number, signal: NodeJS.Signals): void;
+}
+
+/** Process operations on the real system. */
+export const realProcessOps: ProcessOps = {
+  isAlive: pidAlive,
+  startTime: processStartTime,
+  commandLine: (pid) =>
+    new Promise((resolve) => {
+      try {
+        execFile(
+          'ps',
+          ['-o', 'command=', '-p', String(pid)],
+          {timeout: 5000, env: PS_ENV},
+          (err, stdout) =>
+            resolve(err ? undefined : String(stdout).trim() || undefined),
+        );
+      } catch {
+        resolve(undefined);
+      }
+    }),
+  kill: (pid, signal) => {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // gone
+    }
+  },
+};
+
+/**
+ * Whether `command` (a `ps` command line) is the `delta` child recorded in
+ * `child`. PIDs are reused, so only an exact match may be stopped: the
+ * executable is the configured binary, the arguments hold `thread watch` (or
+ * `worktree mount`) as adjacent words, and they hold the thread ID (or
+ * worktree reference) the child was started with.
+ */
+export function isDeltaChild(
+  command: string,
+  binary: string,
+  child: ChildRecord,
+): boolean {
+  const text = command.trim();
+  let exe: string;
+  let rest: string;
+  if (path.isAbsolute(binary) && text.startsWith(`${binary} `)) {
+    exe = binary;
+    rest = text.slice(binary.length);
+  } else {
+    const space = text.search(/\s/);
+    exe = space < 0 ? text : text.slice(0, space);
+    rest = space < 0 ? '' : text.slice(space);
+  }
+  if (path.basename(exe) !== path.basename(binary)) return false;
+  const args = rest.trim().split(/\s+/);
+  const [first, second] =
+    child.kind === 'watch' ? ['thread', 'watch'] : ['worktree', 'mount'];
+  const adjacent = args.some((a, i) => a === first && args[i + 1] === second);
+  return adjacent && args.includes(child.target);
+}
+
+async function waitGone(
+  pid: number,
+  ops: ProcessOps,
+  ms: number,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (ops.isAlive(pid)) {
+    if (Date.now() >= until || signal?.aborted) return false;
+    // Awaited, and ended early by `signal` at shutdown.
+    await sleep(25, signal);
+  }
+  return true;
+}
+
+/**
+ * Stops recorded children of dead owners. Returns the PIDs signalled and the
+ * PIDs verified gone: exited, stopped here, or reused by another program.
+ * A child whose command line can't be read is neither killed nor gone.
+ */
+export async function stopOrphans(
+  children: readonly ChildRecord[],
+  selfPid: number,
+  binary: string,
+  ops: ProcessOps,
+  signal?: AbortSignal,
+): Promise<{killed: number[]; gone: Set<number>}> {
+  const killed: number[] = [];
+  const gone = new Set<number>();
+  for (const child of children) {
+    if (signal?.aborted) break;
+    if (child.pid === selfPid || !ops.isAlive(child.pid)) {
+      gone.add(child.pid);
+      continue;
+    }
+    const command = await ops.commandLine(child.pid);
+    if (command === undefined) continue; // can't verify
+    if (!isDeltaChild(command, binary, child)) {
+      gone.add(child.pid);
+      continue;
+    }
+    ops.kill(child.pid, 'SIGTERM');
+    killed.push(child.pid);
+    if (!(await waitGone(child.pid, ops, 1000, signal))) {
+      if (signal?.aborted) break;
+      ops.kill(child.pid, 'SIGKILL');
+      if (!(await waitGone(child.pid, ops, 500, signal))) continue;
+    }
+    gone.add(child.pid);
+  }
+  return {killed, gone};
+}
+
+function readState(file: string): PersistedState | undefined {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as PersistedState;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A state's children that belong to nobody alive. */
+function orphanCandidates(
+  state: PersistedState,
+  selfPid: number,
+  ops: ProcessOps,
+): ChildRecord[] {
+  const owned =
+    state.owner && state.owner.pid !== selfPid && !ops.isAlive(state.owner.pid)
+      ? (state.owner.children ?? [])
+      : [];
+  return [...(state.orphans ?? []), ...owned].filter(
+    (c) => typeof c?.pid === 'number' && typeof c.target === 'string',
+  );
+}
+
+/**
+ * Scans the state directory for other sessions whose owning pi process is
+ * dead and stops their leftover children. The processes are stopped without
+ * the session's lock (each is verified first); the session's file is only
+ * rewritten while holding its lock, and is left alone when the lock can't
+ * be taken.
+ */
+export async function cleanupOrphans(
+  dir: string,
+  skipSessionId: string,
+  selfPid: number,
+  binary: string,
+  ops: ProcessOps,
+  signal?: AbortSignal,
+): Promise<number[]> {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const skip = `${safeId(skipSessionId)}.json`;
+  const killed: number[] = [];
+  for (const name of names) {
+    if (signal?.aborted) break;
+    if (!name.endsWith('.json') || name === skip) continue;
+    const file = path.join(dir, name);
+    const state = readState(file);
+    if (!state) continue;
+    const candidates = orphanCandidates(state, selfPid, ops);
+    if (candidates.length === 0) continue;
+    const result = await stopOrphans(candidates, selfPid, binary, ops, signal);
+    if (signal?.aborted) break;
+    killed.push(...result.killed);
+    if (result.gone.size === 0) continue;
+
+    const lockFile = file.replace(/\.json$/, '.lock');
+    let lock: LockResult;
+    try {
+      lock = acquireLockFile(lockFile, selfPid, ops);
+    } catch {
+      continue;
+    }
+    if (!lock.ok) continue;
+    try {
+      const fresh = readState(file);
+      if (!fresh) continue;
+      const keep = (c: ChildRecord) => !result.gone.has(c.pid);
+      if (fresh.owner && !ops.isAlive(fresh.owner.pid)) {
+        fresh.owner = {
+          pid: fresh.owner.pid,
+          children: (fresh.owner.children ?? []).filter(keep),
+        };
+      }
+      fresh.orphans = (fresh.orphans ?? []).filter(keep);
+      writeFileAtomic(file, `${JSON.stringify(fresh)}\n`);
+    } catch {
+      // best effort
+    } finally {
+      releaseLockFile(lockFile, lock.token);
+    }
+  }
+  return killed;
+}
+
+/**
+ * Deletes the files of sessions untouched for `maxAgeMs` that never
+ * connected to a thread. Returns the session file bases removed.
+ */
+export function removeStaleJournals(
+  dir: string,
+  skipSessionId: string,
+  now: number,
+  maxAgeMs: number,
+  isAlive: IsAlive = pidAlive,
+): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const removed: string[] = [];
+  const files = new Map<string, string[]>();
+  for (const name of names) {
+    const base =
+      journalBase(name) ??
+      /^(.+)\.(json|lock|rejected\.jsonl)$/.exec(name)?.[1];
+    if (!base) continue;
+    files.set(base, [...(files.get(base) ?? []), path.join(dir, name)]);
+  }
+  files.delete(safeId(skipSessionId));
+  for (const [base, list] of files) {
+    let newest = 0;
+    for (const f of list) {
+      try {
+        newest = Math.max(newest, statSync(f).mtimeMs);
+      } catch {
+        // missing
+      }
+    }
+    if (now - newest < maxAgeMs) continue;
+    const lockPid = readLockPid(path.join(dir, `${base}.lock`));
+    if (lockPid !== undefined && isAlive(lockPid)) continue;
+    const state = readState(path.join(dir, `${base}.json`));
+    if (state?.threadId) continue;
+    for (const f of list) rmSync(f, {force: true});
+    removed.push(base);
+  }
+  return removed;
+}

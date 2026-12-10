@@ -1,0 +1,194 @@
+// Records each pi session into a Delta (https://delta.dev) thread, so
+// teammates can read it and continue it.
+//
+// pi has no Delta integration of its own, so this one shells out to the
+// `delta` command-line tool, which must be installed and signed in. It sends
+// the conversation to the thread; mounts the session's Git checkout so file
+// changes sync both ways; adds other participants' activity to the agent's
+// context without starting a turn; and aborts pi's turn when someone else
+// takes the turn over. The `/delta` command shows status and shares,
+// unshares, pauses and resumes.
+//
+// Off unless enabled: `"enabled": true` in `<agentDir>/delta.json`, or
+// PI_DELTA=1 in the environment (PI_DELTA=0 turns it off again). Disabled,
+// this registers no handlers or commands and starts nothing. Enabled, it
+// still does nothing for ephemeral (`--no-session`) sessions, or for a
+// session another live pi process is already syncing.
+//
+// Each session has a mode, from the checkout's `.delta/settings.json` (read,
+// never written):
+//
+// - manual: nothing is sent until `/delta share`
+// - private: the session syncs, and only you can see it
+// - organization: the session syncs, and your organization can see it
+//
+// Without that file the mode is private in a Git checkout with a remote.
+// Outside one it is manual, whatever the file says, and so it is when the
+// file is invalid. The setting is for new sessions: a session that has a
+// thread keeps syncing unless paused, however the thread came about (an
+// earlier setting, or `/delta share` in a manual repository), and status,
+// the footer (`(repo set to manual)`, `(repo settings invalid)`) and a
+// one-time notice say so; `/delta pause` stops it. What is said while
+// paused stays on this computer, across restarts, until `/delta resume`. When the checkout has a
+// remote but can't be mounted, the footer reads `Delta: synced, no file
+// sync` and a notice gives the reason once.
+//
+// State is per session in `<agentDir>/delta/` (the `stateDir` setting): the
+// thread's identity, a journal of records written before they are sent, a
+// lock, and any records Delta rejected. Journals of sessions that never got a
+// thread are deleted after `journalRetentionDays` (30) without changes.
+//
+// Not recorded in this version (see `records.ts`):
+//
+// - your `!` and `!!` shell commands and their output
+// - compaction and branch summaries
+// - other extensions' custom messages
+// - messages while they stream: each is recorded once, when it ends
+// - tool calls made from inside another tool
+// - subagents' conversations: their sessions don't load this extension
+// - which tool call changed which file (`delta thread capture`)
+//
+// This file is wiring only: pi events in, calls to the controller in
+// `session.ts` out, plus the command (`slash.ts`) and the transcript block
+// for others' activity (`render.ts`). Everything starts at `session_start`
+// and stops at `session_shutdown`. No event handler waits on `delta` except
+// `session_shutdown`, which waits up to `shutdownFlushMs` (15 s) for queued
+// records to be acknowledged, so the end of a short session isn't lost, and
+// prints one line to stderr about any it couldn't send. It leaves no timer
+// or child behind, so `pi -p` exits as soon as it returns. Records of a turn
+// that Delta ended while pi was gone are sent as a new turn on resume.
+// `config.ts` documents the settings, and `session.ts` the behaviour. Nothing
+// in this folder imports from the rest of `extensions/`, so it can be lifted
+// into its own package.
+
+import {
+  type ExtensionAPI,
+  type ExtensionContext,
+  getAgentDir,
+} from '@earendil-works/pi-coding-agent';
+import {loadConfig} from './config.ts';
+import {CONTEXT_MESSAGE_TYPE, type ContextBatch} from './inbox.ts';
+import type {PiMessage} from './records.ts';
+import {registerActivityRenderer} from './render.ts';
+import {type DeltaSession, type Host, startDeltaSession} from './session.ts';
+import {registerDeltaCommand} from './slash.ts';
+
+/** `details` of the custom message that carries other participants' activity. */
+export interface DeltaActivityDetails {
+  batchId: string;
+  entries: {
+    author: string;
+    kind: string;
+    text: string;
+    continued: boolean;
+    edited?: boolean;
+  }[];
+}
+
+function makeHost(pi: ExtensionAPI, ctx: ExtensionContext): Host {
+  return {
+    notify(message, level) {
+      if (ctx.hasUI) ctx.ui.notify(message, level);
+      else console.error(message);
+    },
+    setStatus(text) {
+      ctx.ui.setStatus('delta', text);
+    },
+    isIdle: () => ctx.isIdle(),
+    abort: () => ctx.abort(),
+    sendContext(batch: ContextBatch, delivery) {
+      pi.sendMessage<DeltaActivityDetails>(
+        {
+          customType: CONTEXT_MESSAGE_TYPE,
+          content: batch.content,
+          display: true,
+          details: {
+            batchId: batch.batchId,
+            entries: batch.entries.map((e) => ({
+              author: e.author,
+              kind: e.kind,
+              text: e.text,
+              continued: e.continued,
+              edited: e.edited,
+            })),
+          },
+        },
+        // Never triggerTurn: remote activity must not start a run.
+        delivery === 'steer' ? {deliverAs: 'steer'} : undefined,
+      );
+    },
+  };
+}
+
+export default function delta(pi: ExtensionAPI): void {
+  const agentDir = getAgentDir();
+  let enabled = false;
+  try {
+    enabled = loadConfig({agentDir, env: process.env}).config.enabled;
+  } catch {
+    enabled = false;
+  }
+  if (!enabled) return;
+
+  let session: DeltaSession | undefined;
+  /** Why there is no session, for `/delta`. */
+  let inactive = 'it has not started.';
+  const reported = new Set<string>();
+
+  registerActivityRenderer(pi);
+  registerDeltaCommand(pi, () => session ?? {inactive});
+
+  pi.on('session_start', (_event, ctx) => {
+    try {
+      const {config, warnings} = loadConfig({agentDir, env: process.env});
+      if (!config.enabled) {
+        inactive = 'it has been turned off in delta.json.';
+        return;
+      }
+      const fresh = warnings.filter((w) => !reported.has(w));
+      for (const w of fresh) reported.add(w);
+      session = startDeltaSession({
+        config,
+        warnings: fresh,
+        sessionId: ctx.sessionManager.getSessionId(),
+        sessionFile: ctx.sessionManager.getSessionFile(),
+        cwd: ctx.cwd,
+        host: makeHost(pi, ctx),
+        sessionName: pi.getSessionName(),
+      });
+      if (!session) {
+        inactive =
+          'there is no session file (--no-session), so nothing can be attached to a Delta thread.';
+      }
+    } catch (err) {
+      session = undefined;
+      inactive = `it failed to start: ${err}`;
+      console.error(`Delta extension failed to start: ${err}`);
+    }
+  });
+
+  pi.on('agent_start', () => {
+    session?.onAgentStart();
+  });
+  pi.on('message_end', (event) => {
+    session?.onMessageEnd(event.message as PiMessage & {details?: unknown});
+  });
+  pi.on('tool_execution_start', (event) => {
+    session?.onToolStart(event);
+  });
+  pi.on('tool_execution_end', (event) => {
+    session?.onToolEnd(event);
+  });
+  pi.on('agent_settled', (event) => {
+    session?.onAgentSettled(event);
+  });
+  pi.on('session_info_changed', (event) => {
+    session?.onSessionName(event.name);
+  });
+  pi.on('session_shutdown', async () => {
+    const s = session;
+    session = undefined;
+    inactive = 'it has shut down.';
+    await s?.shutdown();
+  });
+}
