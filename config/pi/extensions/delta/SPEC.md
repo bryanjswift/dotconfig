@@ -13,6 +13,23 @@ this document.
 
 Written against pi 1.8.0 and `delta` 0.32.0 (recording contract 8).
 
+## Keeping this current
+
+This is a living document: it is the record of what the extension is expected
+to do, in which order its priorities apply, and what it can't do.
+
+- A change to the extension's behaviour changes this document in the same
+  commit: a new or altered requirement, an item moved into or out of scope, or
+  a limit found or removed.
+- A decision about behaviour is recorded here, as a requirement or a priority,
+  not only in a commit message or a conversation.
+- A defect that is known and not yet fixed is listed in section 16 against the
+  requirement it breaks, and removed by the commit that fixes it. A behaviour
+  that turns out to be impossible moves to section 15 instead.
+- Section 17 is updated whenever something is checked against Delta itself.
+- IDs are never reused. A withdrawn requirement keeps its ID and says that it
+  was withdrawn.
+
 ## 1. Purpose
 
 Delta keeps an agent's conversation and its checkout's files in a _thread_
