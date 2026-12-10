@@ -26,12 +26,14 @@
 // Outside one it is manual, whatever the file says, and so it is when the
 // file is invalid. The setting is for new sessions: a session that has a
 // thread keeps syncing unless paused, however the thread came about (an
-// earlier setting, or `/delta share` in a manual repository), and status,
-// the footer (`(repo set to manual)`, `(repo settings invalid)`) and a
-// one-time notice say so; `/delta pause` stops it. What is said while
-// paused stays on this computer, across restarts, until `/delta resume`. When the checkout has a
-// remote but can't be mounted, the footer reads `Delta: synced, no file
-// sync` and a notice gives the reason once.
+// earlier setting, or `/delta share` in a manual repository), and status
+// and a one-time notice say so; `/delta pause` stops it. What is said while
+// paused stays on this computer, across restarts, until `/delta resume`.
+//
+// The footer shows `Δ` and one symbol: `●` connected, `◐` connected but the
+// checkout's files aren't syncing (a notice gives the reason once), `◌`
+// connecting, `○` not connected, `‖` paused, `!` a problem. A number after
+// it counts the records waiting to be sent.
 //
 // State is per session in `<agentDir>/delta/` (the `stateDir` setting): the
 // thread's identity, a journal of records written before they are sent, a

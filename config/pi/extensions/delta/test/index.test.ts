@@ -95,7 +95,7 @@ describe('index', () => {
     await handlers.get('session_start')?.({type: 'session_start'}, ctx);
     await commands.get('delta')?.handler('', ctx);
     assert.match(ctx.notes.join('\n'), /Mode: manual/);
-    assert.deepEqual(ctx.statuses.at(-1), ['delta', 'Delta: not shared']);
+    assert.deepEqual(ctx.statuses.at(-1), ['delta', 'Δ○']);
     await handlers.get('session_shutdown')?.({type: 'session_shutdown'}, ctx);
     assert.deepEqual(ctx.statuses.at(-1), ['delta', undefined]);
   });

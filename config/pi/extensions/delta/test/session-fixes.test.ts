@@ -185,7 +185,7 @@ describe('reporting (m1, R2)', () => {
           session.status().connection === 'connected',
         'still syncing',
       );
-      assert.match(session.statusLine() ?? '', /\(repo set to manual\)$/);
+      assert.equal(session.statusLine(), 'Δ●');
       const notes = host.notes.filter((n) => /still syncing/.test(n.message));
       assert.equal(notes.length, 1);
       assert.match(notes[0]?.message ?? '', /\/delta pause/);
@@ -205,7 +205,7 @@ describe('reporting (m1, R2)', () => {
       assert.equal(session.status().continuing, true);
       simpleRun(session, host, 'c', 'd');
       await waitFor(() => session.status().queued === 0, 'drained');
-      assert.match(session.statusLine() ?? '', /\(repo settings invalid\)$/);
+      assert.equal(session.statusLine(), 'Δ●');
       assert.ok(host.notes.some((n) => /still syncing/.test(n.message)));
     });
   });

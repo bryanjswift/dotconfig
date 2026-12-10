@@ -287,6 +287,21 @@ const GIVE_UP_STATES = new Set<ConnectionState>([
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** The footer's mark and state symbols. See `statusLine`. */
+export const FOOTER_MARK = 'Δ';
+export const FOOTER = {
+  /** Connected, conversation and files syncing. */
+  synced: '●',
+  /** Connected, but the checkout's files aren't syncing. */
+  conversationOnly: '◐',
+  connecting: '◌',
+  /** Not connected: manual, nothing sent yet or offline. */
+  off: '○',
+  paused: '‖',
+  /** Signed out, versions incompatible, or an error. */
+  problem: '!',
+} as const;
+
 // ---------------------------------------------------------------------------
 
 export class DeltaSession {
@@ -2038,44 +2053,39 @@ export class DeltaSession {
   }
 
   /** A short string for the footer indicator. */
+  /**
+   * The footer text: the mark and one symbol, so it takes little room.
+   * `/delta status` has the words. A number is the count of records waiting
+   * to be sent.
+   */
   statusLine(): string | undefined {
     if (this.stopped) return undefined;
-    if (this.ownerPid !== undefined) return 'Delta: in use by another pi';
+    if (this.ownerPid !== undefined) return FOOTER_MARK + FOOTER.off;
     const queued = this.store.queued;
-    const backlog = queued > 0 ? ` (${queued} queued)` : '';
+    const waiting = queued > 0 ? String(queued) : '';
     if (this.store.state.paused) {
-      return this.pausePending ? 'Delta: pausing' : `Delta: paused${backlog}`;
+      return FOOTER_MARK + FOOTER.paused + (this.pausePending ? '' : waiting);
     }
     switch (this.conn) {
       case 'starting':
         return undefined;
       case 'manual':
-        return 'Delta: not shared';
       case 'idle':
-        return 'Delta: on';
+        return FOOTER_MARK + FOOTER.off;
       case 'connecting':
-        return 'Delta: connecting';
-      case 'connected': {
-        let line = queued >= 10 ? `Delta: sending${backlog}` : 'Delta: synced';
-        // Only a repository has a setting to disagree with; a session shared
-        // by hand outside one is simply synced.
-        if (this.continuing() && this.checkout?.hasRemote) {
-          line +=
-            this.settings.kind === 'invalid'
-              ? ' (repo settings invalid)'
-              : ' (repo set to manual)';
-        }
-        if (this.fileSyncOff()) line += ', no file sync';
-        return line;
-      }
+        return FOOTER_MARK + FOOTER.connecting;
+      case 'connected':
+        return (
+          FOOTER_MARK +
+          (this.fileSyncOff() ? FOOTER.conversationOnly : FOOTER.synced) +
+          (queued >= 10 ? waiting : '')
+        );
       case 'offline':
-        return `Delta: offline${backlog}`;
+        return FOOTER_MARK + FOOTER.off + waiting;
       case 'signed_out':
-        return 'Delta: signed out';
       case 'incompatible':
-        return 'Delta: update needed';
       case 'error':
-        return 'Delta: error';
+        return FOOTER_MARK + FOOTER.problem;
       default:
         return undefined;
     }

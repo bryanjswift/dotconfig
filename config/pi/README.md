@@ -231,13 +231,24 @@ syncing, unless it's paused, whatever its repository's setting says: one
 started before the setting became `manual` or invalid, and one shared with
 `/delta share` in a `manual` repository. `/delta status` then says the
 repository's setting is manual and that this session is still syncing because
-it already has a thread, the footer adds `(repo set to manual)` or `(repo
-settings invalid)`, and a one-time notice says the same. `/delta pause` stops
-it.
+it already has a thread, and a one-time notice says the same. `/delta pause`
+stops it.
 
-The footer reads `Delta: synced, no file sync` when the session is in a Git
-checkout with a remote and the checkout couldn't be mounted; a notice gives
-the reason once. Only the conversation is synced then.
+### Footer
+
+The footer shows `Δ` and one symbol, and `/delta status` has the words:
+
+| Footer | Meaning                                                                                                                                                   |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Δ●`   | Connected. The conversation and the checkout's files are syncing.                                                                                         |
+| `Δ◐`   | Connected, but only the conversation is syncing: the session is in a Git checkout with a remote that couldn't be mounted. A notice gives the reason once. |
+| `Δ◌`   | Connecting.                                                                                                                                               |
+| `Δ○`   | Not connected: the mode is `manual`, nothing has been sent yet, Delta can't be reached, or another pi process is syncing this session.                    |
+| `Δ‖`   | Paused.                                                                                                                                                   |
+| `Δ!`   | Signed out, the `delta` version doesn't fit, or an error.                                                                                                 |
+
+A number after the symbol counts the records waiting to be sent. Connected,
+it appears from 10 up.
 
 ### Commands
 

@@ -116,7 +116,7 @@ describe('reporting (V8)', () => {
         'synced',
       );
       assert.equal(session.status().continuing, true);
-      assert.match(session.statusLine() ?? '', /\(repo settings invalid\)$/);
+      assert.equal(session.statusLine(), 'Δ●');
       assert.ok(host.notes.some((n) => /still syncing/.test(n.message)));
       assert.ok(
         !host.notes.some((n) =>
@@ -266,7 +266,7 @@ describe('the sender (V6)', () => {
       chmodSync(file, 0o444);
       try {
         await waitFor(() => session.status().connection === 'error', 'error');
-        assert.equal(session.statusLine(), 'Delta: error');
+        assert.equal(session.statusLine(), 'Δ!');
         assert.match(session.status().error?.message ?? '', /record 5/);
       } finally {
         chmodSync(file, 0o644);

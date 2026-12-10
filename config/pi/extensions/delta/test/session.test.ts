@@ -173,8 +173,8 @@ describe('recording', () => {
       );
       await waitFor(() => session.status().mount.state === 'mounted', 'mount');
       assert.equal(session.status().connection, 'connected');
-      assert.equal(session.statusLine(), 'Delta: synced');
-      assert.ok(host.statuses.includes('Delta: synced'));
+      assert.equal(session.statusLine(), 'Δ●');
+      assert.ok(host.statuses.includes('Δ●'));
       await waitFor(() => session.status().queued === 0, 'acks');
     });
   });
@@ -480,7 +480,7 @@ describe('modes, sharing and pausing', () => {
       simpleRun(session, host, 'private work', 'done');
       await sleep(150);
       assert.equal(session.status().connection, 'manual');
-      assert.equal(session.statusLine(), 'Delta: not shared');
+      assert.equal(session.statusLine(), 'Δ○');
       assert.ok(!fake.calls().some((c) => c.includes('create')));
       assert.equal(journalLines(fake).length, 5);
       const result = await session.share({kind: 'organization'});
@@ -495,7 +495,7 @@ describe('modes, sharing and pausing', () => {
       assert.ok(!host.notes.some((n) => /file sync/.test(n.message)));
       // Shared by hand outside a repository: there is no repository setting
       // to mention.
-      assert.equal(session.statusLine(), 'Delta: synced');
+      assert.equal(session.statusLine(), 'Δ●');
       const invite = await session.share({
         kind: 'emails',
         emails: ['a@example.com'],
@@ -548,7 +548,7 @@ describe('modes, sharing and pausing', () => {
       await sleep(150);
       assert.equal(fake.producer('session-1')?.records.length, sent.length);
       assert.equal(session.status().queued, 4);
-      assert.match(session.statusLine() ?? '', /paused \(4 queued\)/);
+      assert.equal(session.statusLine(), 'Δ‖4');
       assert.equal(session.resume().ok, true);
       await waitFor(() => session.status().queued === 0, 'drained');
       assert.equal(fake.producer('session-1')?.records.length, sent.length + 4);
@@ -697,7 +697,7 @@ describe('mounting', () => {
       await waitFor(() => session.status().queued === 0, 'drained');
       assert.equal(session.status().connection, 'connected');
       // Said in the footer, and once as a notice with the reason.
-      assert.equal(session.statusLine(), 'Delta: synced, no file sync');
+      assert.equal(session.statusLine(), 'Δ◐');
       const notices = host.notes.filter((n) =>
         /file sync is off/.test(n.message),
       );
