@@ -43,6 +43,12 @@ export interface DeltaConfig {
    * can write files (see `capture.ts`).
    */
   attributeEdits: boolean;
+  /**
+   * How often a reply is sent while it streams, at most, in milliseconds; 0
+   * sends it only when it ends. Longer replies go less often (see
+   * `streamInterval` in records.ts).
+   */
+  streamIntervalMs: number;
   /** Per-session state, journals and locks. */
   stateDir: string;
   /**
@@ -70,6 +76,7 @@ export function defaultConfig(agentDir: string): DeltaConfig {
     remoteActivity: 'context',
     toolOutputLimit: 100_000,
     attributeEdits: true,
+    streamIntervalMs: 1000,
     stateDir: path.join(agentDir, 'delta'),
     shutdownFlushMs: 15_000,
     journalRetentionDays: 30,
@@ -198,6 +205,12 @@ function applyFile(
     if (typeof v === 'number' && Number.isInteger(v) && v >= 1000) {
       config.toolOutputLimit = v;
     } else bad('toolOutputLimit', 'an integer of at least 1000');
+  }
+  if (data.streamIntervalMs !== undefined) {
+    const v = data.streamIntervalMs;
+    if (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 60_000) {
+      config.streamIntervalMs = v;
+    } else bad('streamIntervalMs', 'an integer from 0 to 60000');
   }
   if (data.shutdownFlushMs !== undefined) {
     const v = data.shutdownFlushMs;

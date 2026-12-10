@@ -16,6 +16,12 @@
 // turn, in order and under new numbers, once everything handed before it has
 // its receipt and nobody else is running a turn (`reopenEndedTurns`).
 //
+// A reply streams as partials: each thinking or text block is journalled
+// and sent again whole, under the message ID its final record keeps, at most
+// every `streamIntervalMs` (wider as it grows). A partial is made only when
+// it can go out at once, and is never queued, never waited for at exit and
+// never recorded again: its message's final record carries what it did.
+//
 // Connecting, tearing down, pausing, resuming and switching to a new
 // generation all run one at a time through a single queue (`serial`), so a
 // resume issued while a pause is still tearing down runs after it. Once a
@@ -70,17 +76,21 @@ import {
 import {MountManager, type MountState} from './mount.ts';
 import {
   type AcpUpdate,
-  assistantUpdates,
+  assistantBlocks,
   type DeltaRecord,
   deriveTitle,
   idleUpdate,
   isIdleRecord,
+  isMessageUpdate,
   isRunningRecord,
   messageText,
   type PiMessage,
   type PiToolResult,
   renumberRecords,
   runningUpdate,
+  STREAM_MAX_CHARS,
+  streamedBlocks,
+  streamInterval,
   titleUpdate,
   toolEndUpdate,
   toolStartUpdate,
@@ -456,6 +466,21 @@ export class DeltaSession {
   private producerTurn: ProducerTurn | null = null;
   /** The current watch has reported that no turn is running in the thread. */
   private threadIdle = false;
+  /**
+   * The assistant message streaming now: the message ID given to each of its
+   * blocks by a partial (its final record keeps it), the text last sent per
+   * block, when partials were last considered and last sent, and whether it
+   * grew too long to stream.
+   */
+  private stream:
+    | {
+        ids: Map<number, string>;
+        sent: Map<number, string>;
+        checkedAt: number;
+        sentAt: number;
+        off: boolean;
+      }
+    | undefined;
   private readonly announced = new Set<string>();
   private sessionName: string | undefined;
   private readonly notified = new Set<string>();
@@ -687,6 +712,86 @@ export class DeltaSession {
     });
   }
 
+  /** An assistant message starts streaming. */
+  onMessageStart(message: PiMessage): void {
+    this.guard(() => {
+      if (message.role !== 'assistant') return;
+      const now = this.nowFn();
+      this.stream = {
+        ids: new Map(),
+        sent: new Map(),
+        checkedAt: now,
+        sentAt: now,
+        off: false,
+      };
+    });
+  }
+
+  /**
+   * The streaming message so far. Fires for every token, so it returns at
+   * once unless `streamIntervalMs` has passed since it last looked. Then,
+   * if a partial can go out right now (`partialsAllowed`), each thinking or
+   * text block that changed is journalled and sent again whole, under the
+   * message ID it keeps to the end; otherwise nothing is queued. The
+   * interval widens as the reply grows (`streamInterval`), and a reply
+   * longer than `STREAM_MAX_CHARS` is sent only when it ends.
+   */
+  onMessageUpdate(message: PiMessage): void {
+    const stream = this.stream;
+    const base = this.config.streamIntervalMs;
+    if (!stream || stream.off || base <= 0) return;
+    const now = this.nowFn();
+    if (now - stream.checkedAt < base) return;
+    stream.checkedAt = now;
+    this.guard(() => {
+      if (message.role !== 'assistant' || !this.partialsAllowed()) return;
+      const {blocks, length} = streamedBlocks(message);
+      if (length > STREAM_MAX_CHARS) {
+        stream.off = true;
+        return;
+      }
+      if (now - stream.sentAt < streamInterval(base, length)) return;
+      const turn = this.currentTurn();
+      if (turn === undefined) return;
+      for (const block of blocks) {
+        const text =
+          block.update.content[0]?.type === 'text'
+            ? block.update.content[0].text
+            : '';
+        if (stream.sent.get(block.index) === text) continue;
+        let id = stream.ids.get(block.index);
+        if (!id) {
+          id = `pi-m${this.store.takeMessageId()}`;
+          stream.ids.set(block.index, id);
+        }
+        this.journal({...block.update, messageId: id}, turn, {partial: true});
+        stream.sent.set(block.index, text);
+        stream.sentAt = now;
+      }
+    });
+  }
+
+  /**
+   * Whether a partial can go out now, rather than wait: connected and
+   * sending, not paused (nothing said while paused may leave this way), not
+   * manual, nothing else waiting to be sent or acknowledged, and this
+   * process's turn open in Delta.
+   */
+  private partialsAllowed(): boolean {
+    if (this.inert || this.stopped || this.closing || this.journalBroken) {
+      return false;
+    }
+    const state = this.store.state;
+    if (state.paused || this.pausePending) return false;
+    if (!this.mode || !this.sendingAllowed()) return false;
+    if (this.conn !== 'connected' || !this.sender?.running) return false;
+    if (this.settleFrom !== undefined || state.guardFrom !== undefined) {
+      return false;
+    }
+    if (!this.store.drained) return false;
+    return this.currentTurn() !== undefined && this.openLive();
+  }
+
   onMessageEnd(message: PiMessage & {details?: unknown}): void {
     this.guard(() => {
       if (this.inert || this.stopped) return;
@@ -707,10 +812,19 @@ export class DeltaSession {
         }
         case 'assistant': {
           // Agent output is only accepted inside the current turn; after a
-          // takeover it would be fenced, so it is not journalled.
+          // takeover it would be fenced, so it is not journalled. A block
+          // that streamed keeps the message ID its partials had.
+          const ids = this.stream?.ids;
+          this.stream = undefined;
           const turn = this.currentTurn();
           if (turn === undefined) return;
-          for (const update of assistantUpdates(message, this.cwd)) {
+          for (const {index, update: block} of assistantBlocks(
+            message,
+            this.cwd,
+          )) {
+            const id = index === undefined ? undefined : ids?.get(index);
+            const update =
+              id && isMessageUpdate(block) ? {...block, messageId: id} : block;
             this.journal(update, turn);
             if (update.sessionUpdate === 'tool_call_update') {
               this.announced.add(update.toolCallId);
@@ -807,6 +921,7 @@ export class DeltaSession {
         this.save();
       }
       this.announced.clear();
+      this.stream = undefined;
       // What Delta refused while this run was live is recorded again now.
       this.startSettle();
       this.inbox.runSettled();
@@ -869,10 +984,14 @@ export class DeltaSession {
     return this.store.state.paused && !this.pausePending;
   }
 
-  /** Numbers, journals and (if connected) sends a record. Synchronous. */
+  /**
+   * Numbers, journals and (if connected) sends a record. Synchronous. A
+   * partial of a streaming reply is marked so in the journal.
+   */
   private journal(
     update: AcpUpdate,
     turn: number | 'self' | undefined,
+    options: {partial?: boolean} = {},
   ): number {
     const sequence = this.store.takeSequence();
     const record: DeltaRecord = {
@@ -883,6 +1002,7 @@ export class DeltaSession {
     if (turn === 'self') record.turnSequence = sequence;
     else if (turn !== undefined) record.turnSequence = turn;
     if (this.holding()) record.held = true;
+    if (options.partial) record.partial = true;
     try {
       this.store.append(record);
     } catch (err) {
@@ -1285,7 +1405,12 @@ export class DeltaSession {
     const oldTurn = state.openTurn?.sequence;
     const open = state.openTurn && !wasSuperseded ? oldTurn : undefined;
     const renumbered = renumberRecords(
-      [...this.store.fencedRecords(), ...this.store.unacked()],
+      [
+        ...this.store.fencedRecords(),
+        ...this.store
+          .unacked()
+          .filter((r) => !this.store.isPartial(r.sequence)),
+      ],
       open,
       state.titleSent,
     );
@@ -1366,7 +1491,11 @@ export class DeltaSession {
         if (r.sequence > state.sentThrough) break;
         const t = r.turnSequence;
         if (r.sequence < serverNext || t === undefined) continue;
-        if (isRunningRecord(r) || r.update.sessionUpdate === 'user_message') {
+        if (
+          isRunningRecord(r) ||
+          r.update.sessionUpdate === 'user_message' ||
+          this.store.isPartial(r.sequence)
+        ) {
           continue;
         }
         if (this.turnEnded(t)) this.store.markFenced(r.sequence);
@@ -1424,7 +1553,11 @@ export class DeltaSession {
     const refused = this.store
       .fencedRecords()
       .filter((r) => r.turnSequence !== undefined && !isRunningRecord(r));
-    const tail = this.store.unacked().filter((r) => r.sequence >= from);
+    // A partial never handed to Delta is dropped by the rewrite: whatever
+    // it carried, a later record of the same message carries too.
+    const tail = this.store
+      .unacked()
+      .filter((r) => r.sequence >= from && !this.store.isPartial(r.sequence));
     if (tail.length === 0 && refused.length === 0) return;
     const open = state.openTurn;
     const startedInTail = new Set(
@@ -1506,10 +1639,15 @@ export class DeltaSession {
     this.refreshStatusLine();
   }
 
-  /** Records that would go now: not held, and not waiting on the guard. */
+  /**
+   * Records that waiting can get sent: not held, not partials, not waiting
+   * on the guard, and not refused records while a run is still live (they
+   * are recorded again only once it settles).
+   */
   private flushable(): number {
     const from = this.store.state.guardFrom;
-    return this.store.sendableBelow(from ?? Number.POSITIVE_INFINITY);
+    const n = this.store.sendableBelow(from ?? Number.POSITIVE_INFINITY);
+    return this.openLive() ? n - this.store.fencedRecords().length : n;
   }
 
   private async startWatch(attempts: number): Promise<CliResult<void>> {
@@ -1769,6 +1907,9 @@ export class DeltaSession {
     if (receipt.disposition !== 'fenced') return;
     const turn = receipt.turnSequence;
     if (turn !== null) this.takeover(turn);
+    // A partial is superseded by its message's final record, which is the
+    // one that is recorded again if need be.
+    if (this.store.isPartial(sequence)) return;
     const record = this.store.getRecord(sequence);
     if (!record) return;
     if (turn === null || this.takenOverTurns().has(turn)) {
@@ -1776,7 +1917,7 @@ export class DeltaSession {
       if (u !== 'state_update' && u !== 'session_info_update') {
         this.notifyOnce(
           `dropped-${turn}`,
-          "Delta: someone else took over a turn before all of pi's output in it reached the thread, so that output is not in the thread. The pi session still has it.",
+          'Delta: someone else took over a turn before all of it reached the thread, so the rest of that turn is not in the thread. The pi session still has it.',
           'warning',
         );
       }
@@ -1831,6 +1972,16 @@ export class DeltaSession {
       return 'stop';
     }
     const record = JSON.parse(line) as DeltaRecord;
+    if (this.store.isPartial(sequence)) {
+      // A partial changes nothing about the turn: skip it quietly. Its
+      // message's final record follows, and is reported if it fails too.
+      this.store.replace({
+        schemaVersion: 1,
+        sequence,
+        update: titleUpdate(this.store.state.titleSent),
+      });
+      return 'restart';
+    }
     if (isRunningRecord(record)) {
       // Later records reference this turn; tombstoning it would break them.
       this.stopSending({

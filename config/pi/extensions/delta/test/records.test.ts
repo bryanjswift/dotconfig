@@ -7,6 +7,9 @@ import {
   idleUpdate,
   renumberRecords,
   runningUpdate,
+  STREAM_MAX_CHARS,
+  streamedBlocks,
+  streamInterval,
   toolCallAnnouncement,
   toolEndUpdate,
   toolResultContent,
@@ -123,6 +126,38 @@ describe('assistant messages', () => {
         content: [{type: 'text', text: 'Error: rate limited'}],
       },
     ]);
+  });
+});
+
+describe('streaming', () => {
+  it('streams thinking and text before the first tool call, as recorded at the end', () => {
+    const {blocks, length} = streamedBlocks({
+      role: 'assistant',
+      content: [
+        {type: 'thinking', thinking: ''},
+        {type: 'thinking', thinking: 'hmm'},
+        {type: 'text', text: '  '},
+        {type: 'text', text: 'Hi'},
+        {type: 'toolCall', id: 't', name: 'read', arguments: {}},
+        {type: 'text', text: 'after the call'},
+      ],
+    });
+    assert.deepEqual(
+      blocks.map((b) => [b.index, b.update.sessionUpdate, b.length]),
+      [
+        [1, 'agent_thought', 3],
+        [3, 'agent_message', 2],
+      ],
+    );
+    assert.equal(length, 5);
+  });
+
+  it('widens the interval by the base for every 8192 characters', () => {
+    assert.equal(streamInterval(1000, 0), 1000);
+    assert.equal(streamInterval(1000, 8192), 1000);
+    assert.equal(streamInterval(1000, 16_384), 2000);
+    assert.equal(streamInterval(1000, STREAM_MAX_CHARS), 8000);
+    assert.equal(STREAM_MAX_CHARS, 65_536);
   });
 });
 

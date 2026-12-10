@@ -8,6 +8,9 @@
 //                             A line marked `fenced` is a record Delta refused
 //                             without writing it; it stays, acknowledged or
 //                             not, until it is recorded again (see `markFenced`).
+//                             A line marked `partial` is a reply still
+//                             streaming, superseded by its later records; it
+//                             is sent without the mark.
 //   <id>.lock                 the pi process that owns the session
 //   <id>.rejected.jsonl       records Delta rejected, kept for debugging
 //
@@ -461,6 +464,10 @@ export class SessionStore {
    * `rewriteTail` records them again under new numbers.
    */
   private readonly fenced = new Map<number, string>();
+  /** Pending records that are partials of a streaming reply. */
+  private readonly partials = new Set<number>();
+  /** Characters of partials acknowledged since the last compaction. */
+  private partialCharsSinceCompact = 0;
   private nextSeq = 1;
   private ackedSinceCompact = 0;
   private lockToken: string | undefined;
@@ -565,7 +572,12 @@ export class SessionStore {
       }
       maxSeq = Math.max(maxSeq, seq);
       maxMessageId = Math.max(maxMessageId, messageIdNumber(parsed) ?? 0);
-      // The mark is journal-only: what is sent is the line without it.
+      // The marks are journal-only: what is sent is the line without them.
+      const partial = parsed.partial === true;
+      if (partial) {
+        delete parsed.partial;
+        line = JSON.stringify(parsed);
+      }
       const marked = parsed.fenced === true;
       if (marked) {
         delete parsed.fenced;
@@ -578,6 +590,8 @@ export class SessionStore {
       }
       if (this.pending.has(seq)) needsRewrite = true;
       this.pending.set(seq, line);
+      if (partial) this.partials.add(seq);
+      else this.partials.delete(seq);
       if (parsed.held === true) this.held.add(seq);
       else this.held.delete(seq);
     });
@@ -681,7 +695,8 @@ export class SessionStore {
    * first, so this record starts on a line of its own.
    */
   append(record: DeltaRecord): string {
-    const line = JSON.stringify(record);
+    const {partial, ...sent} = record;
+    const line = JSON.stringify(sent);
     if (this.frozen) return line;
     const fd = openSync(this.journalFile, 'a+', 0o600);
     try {
@@ -692,11 +707,13 @@ export class SessionStore {
         readSync(fd, last, 0, 1, size - 1);
         if (last[0] !== 0x0a) prefix = '\n';
       }
-      writeSync(fd, `${prefix}${line}\n`);
+      writeSync(fd, `${prefix}${partial ? JSON.stringify(record) : line}\n`);
     } finally {
       closeSync(fd);
     }
     this.pending.set(record.sequence, line);
+    if (partial) this.partials.add(record.sequence);
+    else this.partials.delete(record.sequence);
     if (record.held === true) this.held.add(record.sequence);
     else this.held.delete(record.sequence);
     return line;
@@ -723,9 +740,21 @@ export class SessionStore {
       .map((seq) => JSON.parse(this.pending.get(seq) as string) as DeltaRecord);
   }
 
-  /** Records not yet in the thread: unacknowledged, or fenced and kept. */
+  /**
+   * Records not yet in the thread: unacknowledged, or fenced and kept. Not
+   * partials of a streaming reply: what they carry, its final record does.
+   */
   get queued(): number {
-    return this.pending.size + this.fencedOnly().length;
+    return this.pending.size - this.partials.size + this.fencedOnly().length;
+  }
+
+  /** Nothing is unacknowledged or waiting to be recorded again, partials included. */
+  get drained(): boolean {
+    return this.pending.size === 0 && this.fenced.size === 0;
+  }
+
+  isPartial(sequence: number): boolean {
+    return this.partials.has(sequence);
   }
 
   /** Whether a pending record is held back until resume. */
@@ -740,7 +769,7 @@ export class SessionStore {
   sendableBelow(before = Number.POSITIVE_INFINITY): number {
     let n = this.fencedOnly().length;
     for (const seq of this.pending.keys()) {
-      if (seq < before && !this.held.has(seq)) n++;
+      if (seq < before && !this.held.has(seq) && !this.partials.has(seq)) n++;
     }
     return n;
   }
@@ -819,7 +848,10 @@ export class SessionStore {
       lines.set(seq, JSON.stringify(record));
     }
     if (!this.frozen) {
-      writeFileAtomic(this.journalFile, journalText(lines, this.fenced));
+      writeFileAtomic(
+        this.journalFile,
+        journalText(lines, this.fenced, this.partials),
+      );
     }
     for (const [seq, line] of lines) this.pending.set(seq, line);
     this.held.clear();
@@ -830,7 +862,7 @@ export class SessionStore {
    * from `from`, contiguous), in one atomic rewrite of the journal, and
    * continues numbering after them. For records never handed to Delta. The
    * acknowledged fenced records in `recorded` are dropped in the same
-   * rewrite: `records` holds them again.
+   * rewrite: `records` holds them again. `records` holds no partials.
    */
   rewriteTail(
     from: number,
@@ -851,11 +883,14 @@ export class SessionStore {
     for (const seq of recorded) {
       if (!this.pending.has(seq)) fenced.delete(seq);
     }
+    const partials = new Set([...this.partials].filter((seq) => seq < from));
     if (!this.frozen) {
-      writeFileAtomic(this.journalFile, journalText(lines, fenced));
+      writeFileAtomic(this.journalFile, journalText(lines, fenced, partials));
     }
     this.fenced.clear();
     for (const [seq, line] of fenced) this.fenced.set(seq, line);
+    this.partials.clear();
+    for (const seq of partials) this.partials.add(seq);
     this.pending.clear();
     this.held.clear();
     for (const [seq, line] of lines) {
@@ -886,14 +921,23 @@ export class SessionStore {
     if (sequence <= this.state.ackedThrough) return;
     for (let s = this.state.ackedThrough + 1; s <= sequence; s++) {
       this.held.delete(s);
+      if (this.partials.delete(s)) {
+        this.partialCharsSinceCompact += this.pending.get(s)?.length ?? 0;
+      }
       if (this.pending.delete(s)) this.ackedSinceCompact++;
     }
     this.state.ackedThrough = sequence;
     if (sequence > this.state.sentThrough) this.state.sentThrough = sequence;
   }
 
+  /**
+   * After 256 acknowledged records, or a megabyte of acknowledged partials
+   * (each carries its whole reply so far, so a long one adds up quickly).
+   */
   shouldCompact(): boolean {
-    return this.ackedSinceCompact >= 256;
+    return (
+      this.ackedSinceCompact >= 256 || this.partialCharsSinceCompact >= 1 << 20
+    );
   }
 
   /** Saves state, then rewrites the journal with only unacknowledged records. */
@@ -902,10 +946,11 @@ export class SessionStore {
     this.saveState();
     writeFileAtomic(this.journalFile, this.journalText());
     this.ackedSinceCompact = 0;
+    this.partialCharsSinceCompact = 0;
   }
 
   private journalText(): string {
-    return journalText(this.pending, this.fenced);
+    return journalText(this.pending, this.fenced, this.partials);
   }
 
   writeRejected(line: string, error: unknown): void {
@@ -937,6 +982,7 @@ export class SessionStore {
     this.pending.clear();
     this.held.clear();
     this.fenced.clear();
+    this.partials.clear();
     for (const record of records) {
       this.pending.set(record.sequence, JSON.stringify(record));
       if (record.held === true) this.held.add(record.sequence);
@@ -975,13 +1021,19 @@ export class SessionStore {
 /**
  * Journal file text: one line per record, in sequence order, with the
  * `fenced` mark on the records in `fenced` (which may be acknowledged, and
- * so missing from `lines`).
+ * so missing from `lines`) and the `partial` mark on those in `partials`.
  */
 function journalText(
   lines: ReadonlyMap<number, string>,
   fenced: ReadonlyMap<number, string> = new Map(),
+  partials: ReadonlySet<number> = new Set(),
 ): string {
   const all = new Map(lines);
+  for (const seq of partials) {
+    const line = all.get(seq);
+    if (line === undefined) continue;
+    all.set(seq, JSON.stringify({...JSON.parse(line), partial: true}));
+  }
   for (const [seq, line] of fenced) {
     const record = JSON.parse(all.get(seq) ?? line) as DeltaRecord;
     all.set(seq, JSON.stringify({...record, fenced: true}));

@@ -711,7 +711,17 @@ function appendOne(line, source, externalId, threadId) {
       turn_sequence: ts ?? null,
       version: `v${s.events.length}`,
     });
-    if (seq < p.nextSequence) return {receipt: receipt('duplicate')};
+    if (seq < p.nextSequence) {
+      // Delta keeps the original and says `duplicate` whatever was sent;
+      // the fake also notes a resend whose content differs, for the tests.
+      const stored = p.records.find((r) => r.sequence === seq);
+      const same = (r) => JSON.stringify({t: r.turnSequence, u: r.update});
+      if (stored && same(stored) !== same(rec)) {
+        s.conflicts ??= [];
+        s.conflicts.push({sequence: seq, stored, sent: rec});
+      }
+      return {receipt: receipt('duplicate')};
+    }
     if (seq > p.nextSequence) {
       return {
         error: {

@@ -51,7 +51,9 @@
 // - your `!` and `!!` shell commands and their output
 // - compaction and branch summaries
 // - other extensions' custom messages
-// - messages while they stream: each is recorded once, when it ends
+// - tool calls while they stream, text after a tool call in the same
+//   message, and replies over 65,536 characters: these are recorded when
+//   their message ends (other replies and thinking stream, see `session.ts`)
 // - tool calls made from inside another tool
 // - subagents' conversations: their sessions don't load this extension
 //
@@ -179,6 +181,12 @@ export default function delta(pi: ExtensionAPI): void {
 
   pi.on('agent_start', () => {
     session?.onAgentStart();
+  });
+  pi.on('message_start', (event) => {
+    session?.onMessageStart(event.message as PiMessage);
+  });
+  pi.on('message_update', (event) => {
+    session?.onMessageUpdate(event.message as PiMessage);
   });
   pi.on('message_end', (event) => {
     session?.onMessageEnd(event.message as PiMessage & {details?: unknown});

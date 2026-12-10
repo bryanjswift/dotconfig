@@ -60,6 +60,8 @@ export interface FakeState {
   counter: number;
   /** Directory -> the worktree first mounted on it. */
   bindings?: Record<string, string>;
+  /** Resends whose content differed from what Delta had at that sequence. */
+  conflicts?: {sequence: number; stored: unknown; sent: unknown}[];
   /** `thread capture`: running while it has `startedAt` and no `endedAt`. */
   captures?: FakeCapture[];
 }

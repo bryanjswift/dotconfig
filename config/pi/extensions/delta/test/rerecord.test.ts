@@ -454,7 +454,7 @@ describe('a reply in flight when pi exited (part 1)', () => {
       assert.equal(answers.length, 1);
       assert.ok(
         host.notes.some((n) =>
-          /that output is not in the thread/.test(n.message),
+          /the rest of that turn is not in the thread/.test(n.message),
         ),
         JSON.stringify(host.notes),
       );

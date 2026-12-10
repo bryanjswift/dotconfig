@@ -9,7 +9,7 @@
 // - compaction and branch summaries;
 // - other extensions' custom messages, and this extension's own context
 //   messages;
-// - streaming partial messages: a message is recorded once, at `message_end`;
+// - tool calls while they stream: a call is announced when its message ends;
 // - nested tool calls made by another tool (`parentToolCallId`), which never
 //   appear in the transcript.
 
@@ -104,6 +104,12 @@ export interface DeltaRecord {
    * line sent is the one without the mark.
    */
   fenced?: true;
+  /**
+   * A reply still streaming: a later record with the same `messageId`
+   * supersedes it. Only ever in the journal; the line sent is the one
+   * without the mark.
+   */
+  partial?: true;
 }
 
 // ---------------------------------------------------------------------------
@@ -362,60 +368,127 @@ export function messageText(message: PiMessage): string {
     .join('\n');
 }
 
+/** A thinking or text block as a message update, or undefined when it shows nothing. */
+function textBlockUpdate(block: PiContentBlock): MessageUpdate | undefined {
+  if (block.type === 'thinking') {
+    if (block.redacted || !block.thinking || block.thinking.trim() === '') {
+      return undefined;
+    }
+    return {
+      sessionUpdate: 'agent_thought',
+      content: [{type: 'text', text: block.thinking}],
+    };
+  }
+  if (block.type === 'text') {
+    if (!block.text || block.text.trim() === '') return undefined;
+    return {
+      sessionUpdate: 'agent_message',
+      content: [{type: 'text', text: block.text}],
+    };
+  }
+  return undefined;
+}
+
 /**
- * An assistant message's blocks, in order: thinking, text and tool calls.
- * Empty and redacted thinking are skipped (the `claude-sdk` provider keeps
- * only a signature). The empty message pi adds after an abort records
- * nothing. A provider error records its message so the failure is visible.
+ * An assistant message's blocks, in order: thinking, text and tool calls,
+ * each with the index of the content block it came from (none for a string
+ * message or the error note). Empty and redacted thinking are skipped (the
+ * `claude-sdk` provider keeps only a signature). The empty message pi adds
+ * after an abort records nothing. A provider error records its message so
+ * the failure is visible.
  */
-export function assistantUpdates(message: PiMessage, cwd: string): AcpUpdate[] {
-  const updates: AcpUpdate[] = [];
+export function assistantBlocks(
+  message: PiMessage,
+  cwd: string,
+): {index: number | undefined; update: AcpUpdate}[] {
+  const updates: {index: number | undefined; update: AcpUpdate}[] = [];
   const blocks = typeof message.content === 'string' ? [] : message.content;
   if (typeof message.content === 'string' && message.content !== '') {
     updates.push({
-      sessionUpdate: 'agent_message',
-      content: [{type: 'text', text: message.content}],
+      index: undefined,
+      update: {
+        sessionUpdate: 'agent_message',
+        content: [{type: 'text', text: message.content}],
+      },
     });
   }
-  for (const block of blocks ?? []) {
-    if (block.type === 'thinking') {
-      if (block.redacted || !block.thinking || block.thinking.trim() === '') {
-        continue;
-      }
+  (blocks ?? []).forEach((block, index) => {
+    const text = textBlockUpdate(block);
+    if (text) updates.push({index, update: text});
+    else if (block.type === 'toolCall' && typeof block.id === 'string') {
       updates.push({
-        sessionUpdate: 'agent_thought',
-        content: [{type: 'text', text: block.thinking}],
-      });
-    } else if (block.type === 'text') {
-      if (!block.text || block.text.trim() === '') continue;
-      updates.push({
-        sessionUpdate: 'agent_message',
-        content: [{type: 'text', text: block.text}],
-      });
-    } else if (block.type === 'toolCall' && typeof block.id === 'string') {
-      updates.push(
-        toolCallAnnouncement(
+        index,
+        update: toolCallAnnouncement(
           block.id,
           typeof block.name === 'string' ? block.name : 'tool',
           block.arguments,
           cwd,
           'pending',
         ),
-      );
+      });
     }
-  }
+  });
   if (message.stopReason === 'error') {
     updates.push({
-      sessionUpdate: 'agent_message',
-      content: [
-        {
-          type: 'text',
-          text: `Error: ${message.errorMessage?.trim() || 'the model request failed'}`,
-        },
-      ],
+      index: undefined,
+      update: {
+        sessionUpdate: 'agent_message',
+        content: [
+          {
+            type: 'text',
+            text: `Error: ${message.errorMessage?.trim() || 'the model request failed'}`,
+          },
+        ],
+      },
     });
   }
   return updates;
+}
+
+/** `assistantBlocks` without the block indexes. */
+export function assistantUpdates(message: PiMessage, cwd: string): AcpUpdate[] {
+  return assistantBlocks(message, cwd).map((b) => b.update);
+}
+
+/**
+ * The thinking and text of an assistant message still streaming, as
+ * `assistantBlocks` would record them, with their block indexes and the
+ * number of characters in all of them. Only blocks before the first tool
+ * call: a tool call is announced when the message ends, and text after it
+ * must not appear in the thread ahead of it.
+ */
+export function streamedBlocks(message: PiMessage): {
+  blocks: {index: number; update: MessageUpdate; length: number}[];
+  length: number;
+} {
+  const blocks: {index: number; update: MessageUpdate; length: number}[] = [];
+  let length = 0;
+  if (typeof message.content === 'string' || !message.content) {
+    return {blocks, length};
+  }
+  for (const [index, block] of message.content.entries()) {
+    if (block.type === 'toolCall') break;
+    const update = textBlockUpdate(block);
+    if (!update) continue;
+    const size = (block.thinking ?? block.text ?? '').length;
+    blocks.push({index, update, length: size});
+    length += size;
+  }
+  return {blocks, length};
+}
+
+/**
+ * A streaming reply is sent at most every `baseMs`, and less often as it
+ * grows: every partial carries the whole reply so far, so the interval
+ * widens by `baseMs` for each `STREAM_STEP_CHARS` characters, which keeps
+ * what is sent per second roughly flat (about 8,000 characters per `baseMs`).
+ */
+export const STREAM_STEP_CHARS = 8192;
+/** Above this many characters a reply is sent only when it ends. */
+export const STREAM_MAX_CHARS = 65_536;
+
+export function streamInterval(baseMs: number, length: number): number {
+  return baseMs * Math.max(1, length / STREAM_STEP_CHARS);
 }
 
 // ---------------------------------------------------------------------------

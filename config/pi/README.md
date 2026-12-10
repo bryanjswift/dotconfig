@@ -200,7 +200,9 @@ It sends nothing on its own. A session is uploaded when its checkout's
 `/delta share` in it. The upload holds the conversation
 (messages, thinking, tool calls with their inputs and outputs, images) and
 the checkout's files, including uncommitted and untracked ones, but not
-Git-ignored files.
+Git-ignored files. A reply and its thinking appear while the model writes
+them, updated about once a second (`streamIntervalMs`), and less often as
+they grow.
 
 File sync is two-way. When a thread is shared, a teammate's edits in it change
 the files in your working tree.
@@ -320,6 +322,7 @@ as Delta intends, and a notice says so; the pi session still has it.
 | `toolOutputLimit`      | `100000`    | Bytes of output sent per tool call.                                                        |
 | `footer`               | `"symbol"`  | `"words"` spells the footer's state out after the `Δ`.                                     |
 | `attributeEdits`       | `true`      | Lets `delta blame` name the tool call behind an edit. pi waits briefly before such calls.  |
+| `streamIntervalMs`     | `1000`      | How often a reply is sent while it streams, at most. 0 sends it only when it ends.         |
 | `participateName`      | `"pi"`      | The name collaborators see for this session.                                               |
 | `deltaBinary`          | `"delta"`   | The `delta` executable to run.                                                             |
 | `stateDir`             | `"delta"`   | Where journals and state go, relative to `~/.pi/agent`.                                    |
@@ -332,7 +335,10 @@ as Delta intends, and a notice says so; the pi session still has it.
 
 - `!` and `!!` shell commands, compaction and branch summaries, and other
   extensions' messages aren't recorded.
-- A message appears in Delta when it's complete, not while it streams.
+- A tool call appears in Delta once the model has written it, not while its
+  input streams. A reply's text after a tool call in the same message, and a
+  reply longer than 65,536 characters, appear only when the message ends.
+  A reply streams only while nothing else is waiting to be sent.
 - Subagents' conversations and tool calls aren't recorded.
 - Anything said before the extension was turned on isn't sent.
 - pi can't join a thread that somebody else started.

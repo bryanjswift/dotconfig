@@ -40,6 +40,26 @@ describe('loadConfig', () => {
     assert.equal(loaded.config.enabled, false);
   });
 
+  it('reads streamIntervalMs: 1000 by default, 0 turns streaming off', () => {
+    assert.equal(loadConfig({agentDir: tmp}).config.streamIntervalMs, 1000);
+    const dir = path.join(tmp, 'stream');
+    mkdirSync(dir);
+    writeFileSync(
+      path.join(dir, 'delta.json'),
+      JSON.stringify({streamIntervalMs: 0}),
+    );
+    assert.equal(loadConfig({agentDir: dir}).config.streamIntervalMs, 0);
+    for (const bad of [-1, 1.5, '500', 60_001]) {
+      writeFileSync(
+        path.join(dir, 'delta.json'),
+        JSON.stringify({streamIntervalMs: bad}),
+      );
+      const loaded = loadConfig({agentDir: dir});
+      assert.equal(loaded.config.streamIntervalMs, 1000);
+      assert.match(loaded.warnings[0] ?? '', /streamIntervalMs/);
+    }
+  });
+
   it('falls back on a malformed file without throwing', () => {
     const dir = path.join(tmp, 'b');
     mkdirSync(dir);
