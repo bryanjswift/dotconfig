@@ -375,11 +375,6 @@ async function share(
     extra.push(
       result.url ?? 'The thread has no link yet; /delta status will show it.',
     );
-    if (target.kind === 'emails') {
-      extra.push(
-        'Delta reports success even if one address fails, so check in Delta who was invited.',
-      );
-    }
     if (controller.status().paused) {
       extra.push('Delta is paused: nothing new is sent until /delta resume.');
     }

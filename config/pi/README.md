@@ -278,7 +278,7 @@ after the `Δ`: `Δ synced`, `Δ synced, no file sync`, `Δ connecting`,
 | `/delta share`                             | Asks whether only you or your organization should see the session, and confirms before sharing with the organization.                                                                                                     |
 | `/delta share org`                         | Shares with your organization, after confirming.                                                                                                                                                                          |
 | `/delta share private`                     | Syncs the session for you only. If the thread may already be visible to your organization, waits up to about 10 seconds for Delta to finish uploading it, then makes it private, and says so if it couldn't confirm that. |
-| `/delta share a@example.com b@example.com` | Invites those people, after confirming.                                                                                                                                                                                   |
+| `/delta share a@example.com b@example.com` | Invites those people, after confirming, and says which addresses Delta invited and which it refused.                                                                                                                      |
 | `/delta unshare`                           | Makes the thread private again, as `/delta share private` does. Invited people keep access, and syncing continues.                                                                                                        |
 | `/delta pause`                             | Stops sending and file sync. What is said while paused stays on this computer, also across restarts, until `/delta resume`.                                                                                               |
 | `/delta resume`                            | Starts again and sends what was held back. Also retries after an error.                                                                                                                                                   |
@@ -332,7 +332,6 @@ from the thread. The pi session still has it.
 - Subagents' conversations and tool calls aren't recorded.
 - Anything said before the extension was turned on isn't sent.
 - pi can't join a thread that somebody else started.
-- After an invitation, Delta has to be checked for addresses that failed.
 
 ## OpenRouter key
 

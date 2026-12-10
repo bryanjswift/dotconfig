@@ -2012,14 +2012,16 @@ export class DeltaSession {
         visibility,
       };
     }
+    const invited =
+      target.kind === 'emails'
+        ? describeInvite(target.emails, result?.ok ? result.value : undefined)
+        : undefined;
     const message =
       target.kind === 'organization'
         ? 'Shared with your organization.'
-        : target.kind === 'emails'
-          ? `Invited ${target.emails.join(', ')}.`
-          : 'Syncing privately.';
+        : (invited?.message ?? 'Syncing privately.');
     return {
-      ok: true,
+      ok: invited?.ok ?? true,
       message,
       url:
         this.store.state.url ?? pickUrl(result?.ok ? result.value : undefined),
@@ -2062,8 +2064,9 @@ export class DeltaSession {
   }
 
   /**
-   * Makes the thread private, deciding by what is known. A thread this
-   * extension created private and never shared needs nothing. One that may
+   * Makes the thread private, deciding by what Delta says now. A thread
+   * this extension created private and never shared needs nothing, once
+   * `thread status` has shown that nobody else shared it. One that may
    * be visible to the organization is unshared once Delta reports it
    * uploaded (Delta refuses `unshare` before its Cloud record exists),
    * waiting up to `uploadWaitMs` for that, and then confirmed from `thread
@@ -2077,7 +2080,24 @@ export class DeltaSession {
     | {ok: false; message: string; details?: unknown}
   > {
     const state = this.store.state;
-    if (state.audience === 'private') return {ok: true};
+    if (state.audience === 'private') {
+      // What this session remembers isn't enough to answer from: the thread
+      // can have been shared from the Delta app or another session since.
+      const status = await this.call(() =>
+        this.cli.threadStatus(threadId, this.externalId()),
+      );
+      if (this.stopped) return {ok: false, message: 'pi is shutting down.'};
+      if (!status.ok) {
+        return {
+          ok: false,
+          message: `Delta could not be asked whether this thread is private (${status.error.message}). This session never shared it with your organization, but it can have been shared elsewhere. Run ${retry} again in a minute.`,
+          details: status.error,
+        };
+      }
+      this.applyThreadStatus(status.value);
+      // Not uploaded yet counts as private: it uploads as it was created.
+      if (status.value.visibility !== 'organization') return {ok: true};
+    }
     const deadline = this.nowFn() + this.timing.uploadWaitMs;
     for (;;) {
       const status = await this.call(() =>
@@ -2426,6 +2446,54 @@ export class DeltaSession {
       this.reportError('Delta extension error', err);
     }
   }
+}
+
+/**
+ * What `thread invite` did, address by address. The command exits 0 and
+ * prints `"operation":"invited"` even when it invited nobody; only its
+ * `results` say who was invited, in no particular order.
+ */
+export function describeInvite(
+  emails: readonly string[],
+  value: Record<string, unknown> | undefined,
+): {ok: boolean; message: string} {
+  const results = Array.isArray(value?.results) ? value.results : undefined;
+  if (!results) {
+    return {
+      ok: true,
+      message: `Asked Delta to invite ${emails.join(', ')}. It didn't say who was invited, so check in Delta.`,
+    };
+  }
+  const invited: string[] = [];
+  const failed: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of results) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const r = entry as Record<string, unknown>;
+    const email = typeof r.email === 'string' ? r.email : undefined;
+    if (!email) continue;
+    seen.add(email);
+    if (r.status === 'invited') invited.push(email);
+    else if (r.reason === 'already_invited') {
+      failed.push(`${email} (already invited)`);
+    } else {
+      const why =
+        typeof r.message === 'string'
+          ? r.message
+          : typeof r.reason === 'string'
+            ? r.reason
+            : 'no reason given';
+      failed.push(`${email} (${why})`);
+    }
+  }
+  for (const email of emails) {
+    if (!seen.has(email)) failed.push(`${email} (Delta reported nothing)`);
+  }
+  const parts: string[] = [];
+  if (invited.length > 0) parts.push(`Invited ${invited.join(', ')}.`);
+  if (failed.length > 0) parts.push(`Not invited: ${failed.join('; ')}.`);
+  if (parts.length === 0) parts.push('Delta invited nobody.');
+  return {ok: invited.length > 0, message: parts.join(' ')};
 }
 
 function pickUrl(

@@ -501,6 +501,23 @@ describe('modes, sharing and pausing', () => {
         emails: ['a@example.com'],
       });
       assert.equal(invite.ok, true);
+      assert.equal(invite.message, 'Invited a@example.com.');
+      // Delta exits 0 for these too; only its results say who was invited.
+      const mixed = await session.share({
+        kind: 'emails',
+        emails: ['a@example.com', 'not-an-address', 'b@example.com'],
+      });
+      assert.equal(mixed.ok, true);
+      assert.equal(
+        mixed.message,
+        "Invited b@example.com. Not invited: a@example.com (already invited); not-an-address (Email address must contain an '@' sign).",
+      );
+      const none = await session.share({
+        kind: 'emails',
+        emails: ['not-an-address'],
+      });
+      assert.equal(none.ok, false);
+      assert.match(none.message, /^Not invited: not-an-address/);
       const unshare = await session.unshare();
       assert.equal(unshare.ok, true);
       assert.equal(unshare.visibility, 'private');
@@ -826,6 +843,31 @@ describe('the footer setting', () => {
       await waitFor(() => session.status().connection === 'paused', 'paused');
       simpleRun(session, host, 'more', 'ok');
       assert.match(session.statusLine() ?? '', /^Δ paused \(\d+ queued\)$/);
+    });
+  });
+});
+
+describe('a thread shared from outside this session', () => {
+  it('is really unshared by unshare, whatever the session remembers', async () => {
+    await withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions);
+      simpleRun(session, host, 'hello', 'hi');
+      await waitFor(
+        () =>
+          session.status().connection === 'connected' &&
+          session.status().queued === 0,
+        'synced',
+      );
+      const threadId = session.status().threadId ?? '';
+      // As the Delta app or another session would.
+      fake.update((s) => {
+        const t = s.threads[threadId];
+        if (t) t.visibility = 'organization';
+      });
+      const result = await session.unshare();
+      assert.equal(result.ok, true);
+      assert.ok(fake.calls().some((c) => c.includes('unshare')));
+      assert.equal(fake.state().threads[threadId]?.visibility, 'private');
     });
   });
 });

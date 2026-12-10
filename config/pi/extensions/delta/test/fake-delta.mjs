@@ -369,8 +369,32 @@ async function main() {
       t.uploadedAt ??= Date.now();
       if (command === 'share') t.visibility = 'organization';
       if (command === 'unshare') t.visibility = 'private';
-      if (command === 'invite') t.invited = [...(t.invited ?? []), ...emails];
-      return {url: urlOf(t), visibility: t.visibility};
+      // As observed live: one result per address, exit 0 whatever they say.
+      const results = [];
+      if (command === 'invite') {
+        t.invited ??= [];
+        for (const email of emails) {
+          if (!email.includes('@')) {
+            results.push({
+              status: 'failed',
+              email,
+              reason: 'invalid_email',
+              message: "Email address must contain an '@' sign",
+            });
+          } else if (t.invited.includes(email)) {
+            results.push({
+              status: 'failed',
+              email,
+              reason: 'already_invited',
+              message: `User with email ${email} has already been invited to this thread`,
+            });
+          } else {
+            t.invited.push(email);
+            results.push({status: 'invited', email});
+          }
+        }
+      }
+      return {url: urlOf(t), visibility: t.visibility, results};
     });
     if (!result) {
       fail({code: 'not_visible', message: 'no such thread', retryable: false});
@@ -390,10 +414,18 @@ async function main() {
     if (command === 'invite') {
       out({
         operation: 'invited',
+        thread_id: threadId,
         url: result.url,
-        results: emails.map((email) => ({email, status: 'invited'})),
+        results: result.results,
       });
-    } else out({operation: `${command}d`, thread_id: threadId, ...result});
+    } else {
+      out({
+        operation: `${command}d`,
+        thread_id: threadId,
+        url: result.url,
+        visibility: result.visibility,
+      });
+    }
     return;
   }
   if (group === 'worktree' && command === 'list') {
