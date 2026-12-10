@@ -59,6 +59,17 @@ export interface FakeState {
   counter: number;
   /** Directory -> the worktree first mounted on it. */
   bindings?: Record<string, string>;
+  /** `thread capture`: running while it has `startedAt` and no `endedAt`. */
+  captures?: FakeCapture[];
+}
+
+export interface FakeCapture {
+  threadId: string;
+  externalId: string;
+  toolCallId: string;
+  ownerPid?: number;
+  startedAt?: number;
+  endedAt?: number;
 }
 
 function sleepSync(ms: number): void {

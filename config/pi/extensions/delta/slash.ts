@@ -198,6 +198,21 @@ function describeFileSync({mount, paused}: StatusSnapshot): string {
   return `off (${reason})`;
 }
 
+function describeAttribution({attribution}: StatusSnapshot): string {
+  switch (attribution.state) {
+    case 'on':
+      return 'on';
+    case 'off_by_setting':
+      return 'off (attributeEdits is false in delta.json)';
+    case 'not_mounted':
+      return "off (the checkout isn't mounted)";
+    case 'unsupported':
+      return "off (this delta can't run `thread capture`)";
+    case 'turned_off':
+      return `turned off after errors (${attribution.reason})`;
+  }
+}
+
 function describeMode(s: StatusSnapshot): string {
   if (!s.mode) return 'not worked out yet';
   if (s.continuing) {
@@ -221,6 +236,7 @@ export function formatStatus(s: StatusSnapshot): string {
     `Upload: ${s.upload ?? unknown('nothing uploaded')}`,
     `Queued records: ${s.queued}`,
     `File sync: ${describeFileSync(s)}`,
+    `Edit attribution: ${describeAttribution(s)}`,
     `Paused: ${s.pausePending ? 'after the current turn' : s.paused ? 'yes' : 'no'}`,
   ];
   if (s.error) {

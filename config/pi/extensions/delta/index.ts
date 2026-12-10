@@ -4,10 +4,11 @@
 // pi has no Delta integration of its own, so this one shells out to the
 // `delta` command-line tool, which must be installed and signed in. It sends
 // the conversation to the thread; mounts the session's Git checkout so file
-// changes sync both ways; adds other participants' activity to the agent's
-// context without starting a turn; and aborts pi's turn when someone else
-// takes the turn over. The `/delta` command shows status and shares,
-// unshares, pauses and resumes.
+// changes sync both ways; tells Delta when each tool call runs, so that
+// `delta blame` can name the call that changed a line; adds other
+// participants' activity to the agent's context without starting a turn; and
+// aborts pi's turn when someone else takes the turn over. The `/delta`
+// command shows status and shares, unshares, pauses and resumes.
 //
 // On unless turned off: `"enabled": false` in `<agentDir>/delta.json`, or
 // PI_DELTA=0 in the environment (PI_DELTA=1 turns it on again). Turned off,
@@ -52,20 +53,22 @@
 // - messages while they stream: each is recorded once, when it ends
 // - tool calls made from inside another tool
 // - subagents' conversations: their sessions don't load this extension
-// - which tool call changed which file (`delta thread capture`)
 //
 // This file is wiring only: pi events in, calls to the controller in
 // `session.ts` out, plus the command (`slash.ts`) and the transcript block
 // for others' activity (`render.ts`). Everything starts at `session_start`
-// and stops at `session_shutdown`. No event handler waits on `delta` except
-// `session_shutdown`, which waits up to `shutdownFlushMs` (15 s) for queued
-// records to be acknowledged, so the end of a short session isn't lost, and
-// prints one line to stderr about any it couldn't send. It leaves no timer
-// or child behind, so `pi -p` exits as soon as it returns. Records of a turn
-// that Delta ended while pi was gone are sent as a new turn on resume.
-// `config.ts` documents the settings, and `session.ts` the behaviour. Nothing
-// in this folder imports from the rest of `extensions/`, so it can be lifted
-// into its own package.
+// and stops at `session_shutdown`. Only two event handlers wait on `delta`.
+// `tool_call` waits for `thread capture start` before a tool that can write
+// files, for at most a second, and only while the checkout is mounted
+// (`capture.ts`; `"attributeEdits": false` turns it off). `session_shutdown`
+// waits up to `shutdownFlushMs` (15 s) for queued records to be
+// acknowledged, so the end of a short session isn't lost, and prints one line
+// to stderr about any it couldn't send. It leaves no timer or child behind,
+// so `pi -p` exits as soon as it returns. Records of a turn that Delta ended
+// while pi was gone are sent as a new turn on resume. `config.ts` documents
+// the settings, and `session.ts` the behaviour. Nothing in this folder
+// imports from the rest of `extensions/`, so it can be lifted into its own
+// package.
 
 import {
   type ExtensionAPI,
@@ -185,6 +188,9 @@ export default function delta(pi: ExtensionAPI): void {
   pi.on('tool_execution_end', (event) => {
     session?.onToolEnd(event);
   });
+  // pi waits for this before running the tool. It must return no result and
+  // never throw: either could block the tool.
+  pi.on('tool_call', (event) => session?.onToolCall(event));
   pi.on('agent_settled', (event) => {
     session?.onAgentSettled(event);
   });

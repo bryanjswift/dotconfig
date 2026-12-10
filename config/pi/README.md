@@ -205,6 +205,16 @@ Git-ignored files.
 File sync is two-way. When a thread is shared, a teammate's edits in it change
 the files in your working tree.
 
+The extension also tells Delta when each tool call runs, so that `delta blame`
+can name the call that changed a line. This covers every tool except pi's
+read-only `read`, `grep`, `find` and `ls`, and only while the checkout's files
+are syncing. With it on, pi waits for one short `delta` command (tens of
+milliseconds) before each tool call that can write files, and for no longer
+than a second: after that the tool runs, and that call may go unattributed. If
+the command fails or times out three times in a row, the session stops
+attributing edits and says so once. `"attributeEdits": false` in `delta.json`
+turns this off.
+
 Other participants' messages appear in the transcript as a Delta block and are
 added to the agent's context, but don't start a turn. Those that arrive while
 the agent is working are added when it finishes, with a notice that they're
@@ -264,7 +274,7 @@ after the `Δ`: `Δ synced`, `Δ synced, no file sync`, `Δ connecting`,
 
 | Command                                    | What it does                                                                                                                                                                                                              |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/delta` or `/delta status`                | Shows the mode, the thread's link and visibility, upload and file sync state, queued records and any error.                                                                                                               |
+| `/delta` or `/delta status`                | Shows the mode, the thread's link and visibility, upload and file sync state, whether edits are attributed, queued records and any error.                                                                                 |
 | `/delta share`                             | Asks whether only you or your organization should see the session, and confirms before sharing with the organization.                                                                                                     |
 | `/delta share org`                         | Shares with your organization, after confirming.                                                                                                                                                                          |
 | `/delta share private`                     | Syncs the session for you only. If the thread may already be visible to your organization, waits up to about 10 seconds for Delta to finish uploading it, then makes it private, and says so if it couldn't confirm that. |
@@ -305,6 +315,7 @@ from the thread. The pi session still has it.
 | `remoteActivity`       | `"context"` | `"off"` keeps other participants' activity out of the agent's context.                     |
 | `toolOutputLimit`      | `100000`    | Bytes of output sent per tool call.                                                        |
 | `footer`               | `"symbol"`  | `"words"` spells the footer's state out after the `Δ`.                                     |
+| `attributeEdits`       | `true`      | Lets `delta blame` name the tool call behind an edit. pi waits briefly before such calls.  |
 | `participateName`      | `"pi"`      | The name collaborators see for this session.                                               |
 | `deltaBinary`          | `"delta"`   | The `delta` executable to run.                                                             |
 | `stateDir`             | `"delta"`   | Where journals and state go, relative to `~/.pi/agent`.                                    |
@@ -319,7 +330,6 @@ from the thread. The pi session still has it.
   extensions' messages aren't recorded.
 - A message appears in Delta when it's complete, not while it streams.
 - Subagents' conversations and tool calls aren't recorded.
-- File changes aren't attributed to the tool calls that made them.
 - Anything said before the extension was turned on isn't sent.
 - pi can't join a thread that somebody else started.
 - After an invitation, Delta has to be checked for addresses that failed.

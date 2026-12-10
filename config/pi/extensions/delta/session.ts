@@ -29,8 +29,12 @@
 //
 // The event methods (`onAgentStart`, `onMessageEnd`, ...) are synchronous and
 // never wait on `delta`; everything that talks to Delta runs in the
-// background, and every callback is guarded so nothing escapes into pi.
+// background, and every callback is guarded so nothing escapes into pi. The
+// exception is `onToolCall`, which pi waits for before running a tool, so that
+// Delta is capturing the tool's edits by then (`capture.ts`). Teardown and
+// shutdown end every capture while the checkout is still mounted.
 
+import {type Attribution, type CaptureTarget, EditCapture} from './capture.ts';
 import {
   type CliResult,
   createDeltaCli,
@@ -156,6 +160,8 @@ export interface StatusSnapshot {
   };
   /** In a Git checkout with a remote, so the session's files can sync. */
   hasCheckout: boolean;
+  /** Whether file edits are attributed to the tool calls that make them. */
+  attribution: Attribution;
   paused: boolean;
   pausePending: boolean;
   openTurn: {sequence: number; superseded: boolean} | undefined;
@@ -199,6 +205,12 @@ export interface Timing {
   shareLinkWaitMs: number;
   /** How long making a thread private waits for its first upload. */
   uploadWaitMs: number;
+  /** How long a tool call waits for `thread capture start`. */
+  captureStartTimeoutMs: number;
+  /** How long `thread capture stop` may run before it is killed. */
+  captureStopTimeoutMs: number;
+  /** Capture failures or timeouts in a row that turn it off. */
+  captureMaxFailures: number;
 }
 
 export const DEFAULT_TIMING: Timing = {
@@ -217,6 +229,9 @@ export const DEFAULT_TIMING: Timing = {
   stableMs: 30_000,
   shareLinkWaitMs: 5000,
   uploadWaitMs: 10_000,
+  captureStartTimeoutMs: 1000,
+  captureStopTimeoutMs: 3000,
+  captureMaxFailures: 3,
 };
 
 export interface SessionOptions {
@@ -237,6 +252,12 @@ export interface SessionOptions {
   now?: () => number;
   /** Where shutdown reports records it couldn't send. Never stdout. */
   stderr?: (line: string) => void;
+}
+
+export interface ToolCallEvent {
+  toolCallId: string;
+  toolName: string;
+  parentToolCallId?: string;
 }
 
 export interface ToolStartEvent {
@@ -353,6 +374,7 @@ export class DeltaSession {
   private readonly pid: number;
   private readonly ops: ProcessOps;
   private readonly inbox: Inbox;
+  private readonly capture: EditCapture;
   private readonly nowFn: () => number;
   private readonly stderr: (line: string) => void;
   private host: Host | undefined;
@@ -454,6 +476,16 @@ export class DeltaSession {
         cwd: options.cwd,
       });
     this.store = new SessionStore(this.config.stateDir, options.sessionId);
+    this.capture = new EditCapture({
+      cli: this.cli,
+      enabled: this.config.attributeEdits,
+      ownerPid: this.pid,
+      timing: this.timing,
+      target: () => this.captureTarget(),
+      onTurnedOff: (message) =>
+        this.notifyOnce('capture-off', message, 'warning'),
+      now: this.nowFn,
+    });
     this.modeReady = new Promise((resolve) => {
       this.resolveModeReady = resolve;
     });
@@ -678,6 +710,23 @@ export class DeltaSession {
     });
   }
 
+  /**
+   * `tool_call`. pi waits for what this returns before running the tool: for
+   * `thread capture start`, up to `captureStartTimeoutMs`. It returns nothing
+   * to wait for when the call isn't captured, and never throws or rejects,
+   * since that would block the tool.
+   */
+  onToolCall(event: ToolCallEvent): Promise<void> | undefined {
+    try {
+      // A nested call has no record to name; its parent's capture covers it.
+      if (event.parentToolCallId) return undefined;
+      return this.capture.start(event.toolCallId, event.toolName);
+    } catch (err) {
+      this.reportError('Delta extension error', err);
+      return undefined;
+    }
+  }
+
   onToolStart(event: ToolStartEvent): void {
     this.guard(() => {
       if (this.inert || this.stopped) return;
@@ -701,6 +750,8 @@ export class DeltaSession {
 
   onToolEnd(event: ToolEndEvent): void {
     this.guard(() => {
+      // Whatever else is true by now, a capture that was started is ended.
+      this.capture.stop(event.toolCallId);
       if (this.inert || this.stopped) return;
       if (event.parentToolCallId) return;
       const turn = this.currentTurn();
@@ -721,6 +772,7 @@ export class DeltaSession {
     this.guard(() => {
       if (this.inert || this.stopped) return;
       this.runActive = false;
+      void this.capture.endAll(); // none should be left; no call is running
       const open = this.store.state.openTurn;
       if (open) {
         if (!open.superseded)
@@ -741,6 +793,31 @@ export class DeltaSession {
       this.sessionName = name || undefined;
       if (this.sessionName) this.recordTitle(this.sessionName);
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Capture
+
+  /** Whether edits made now would reach the thread through a mount. */
+  private filesSyncing(): boolean {
+    return (
+      this.conn === 'connected' &&
+      this.mount?.state === 'mounted' &&
+      !this.holding()
+    );
+  }
+
+  /**
+   * Where to capture a tool call starting now: only a connected, unpaused
+   * session with its checkout mounted, in a turn nobody has taken over (the
+   * call is not recorded otherwise).
+   */
+  private captureTarget(): CaptureTarget | undefined {
+    if (this.inert || this.stopped || this.closing) return undefined;
+    const threadId = this.store.state.threadId;
+    if (!threadId || !this.filesSyncing()) return undefined;
+    if (this.currentTurn() === undefined) return undefined;
+    return {threadId, externalId: this.externalId()};
   }
 
   // -------------------------------------------------------------------------
@@ -1680,7 +1757,10 @@ export class DeltaSession {
     clearTimeout(this.watchRestartTimer);
     this.watchRestartTimer = undefined;
     clearTimeout(this.watchStableTimer);
+    // Ended while the mount is still up, so the edits already made land.
+    const captures = this.capture.endAll();
     if (sender) await sender.stop(this.timing.killGraceMs);
+    await captures;
     await Promise.all([watch?.stop(this.timing.killGraceMs), mount?.stop()]);
     if (mount) {
       this.lastMount = {
@@ -1701,6 +1781,8 @@ export class DeltaSession {
     const open = this.store.state.openTurn;
     if (!open || open.superseded || open.sequence !== turnSequence) return;
     open.superseded = true;
+    // A tool may take a while to stop, and its edits are no longer this turn's.
+    void this.capture.endAll();
     this.store.state.supersededTurns = [
       ...(this.store.state.supersededTurns ?? []),
       turnSequence,
@@ -2084,6 +2166,7 @@ export class DeltaSession {
         reference: this.mount?.reference ?? state.worktree?.reference,
       },
       hasCheckout: this.checkout?.hasRemote === true,
+      attribution: this.capture.attribution(!this.inert && this.filesSyncing()),
       paused: state.paused,
       pausePending: this.pausePending,
       openTurn: state.openTurn ? {...state.openTurn} : undefined,
@@ -2170,6 +2253,7 @@ export class DeltaSession {
       this.inbox.close();
       clearTimeout(this.reconnectTimer);
       if (!this.inert) {
+        await this.capture.close(); // before `cli.close` would kill its `stop`
         await this.flushForShutdown(this.nowFn() + this.timing.shutdownFlushMs);
         const report = !this.journalBroken && this.sendingAllowed();
         this.markStopped();

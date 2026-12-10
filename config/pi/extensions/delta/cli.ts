@@ -54,6 +54,16 @@ export interface ChildExit {
   error?: DeltaError;
 }
 
+/** Names one tool call's capture, and bounds the command about it. */
+export interface CaptureCall {
+  threadId: string;
+  externalId: string;
+  /** The same ID the call's `tool_call_update` records carry. */
+  toolCallId: string;
+  /** The command is killed (SIGKILL) after this long. */
+  timeoutMs: number;
+}
+
 export interface LineHandlers {
   onJson(value: unknown): void;
   onExit(exit: ChildExit): void;
@@ -104,6 +114,11 @@ export interface DeltaCli {
     reference: string,
     threadId: string,
   ): Promise<CliResult<Record<string, unknown>>>;
+  /** Attributes edits made from now on to the call, until `captureStop`. */
+  captureStart(
+    call: CaptureCall & {ownerPid: number},
+  ): Promise<CliResult<void>>;
+  captureStop(call: CaptureCall & {endedAt: number}): Promise<CliResult<void>>;
   spawnAppend(
     threadId: string,
     externalId: string,
@@ -313,7 +328,13 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
     retryable: false,
   };
 
-  const runRaw = (args: string[]): Promise<RawResult> =>
+  const runRaw = (
+    args: string[],
+    limit: {timeoutMs: number; killSignal: NodeJS.Signals} = {
+      timeoutMs: timeout,
+      killSignal: 'SIGTERM',
+    },
+  ): Promise<RawResult> =>
     new Promise((resolve) => {
       if (closed) {
         resolve({code: null, stdout: '', stderr: '', error: stoppedError});
@@ -324,7 +345,12 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
         child = execFile(
           binary,
           ['--json', ...args],
-          {cwd: options.cwd, timeout, maxBuffer: 64 * 1024 * 1024},
+          {
+            cwd: options.cwd,
+            timeout: limit.timeoutMs,
+            killSignal: limit.killSignal,
+            maxBuffer: 64 * 1024 * 1024,
+          },
           (err, stdout, stderr) => {
             if (child) inflight.delete(child);
             const out = String(stdout ?? '');
@@ -447,6 +473,54 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       };
     }
     return {ok: true, value};
+  };
+
+  // `thread capture`. Its success output isn't relied on: exit 0 without an
+  // error object is success. A `delta` too old to have the command prints a
+  // usage error on stderr, reported as `unknown_command`.
+  const capture = async (
+    action: 'start' | 'stop',
+    call: CaptureCall,
+    extra: string[],
+  ): Promise<CliResult<void>> => {
+    const raw = await runRaw(
+      [
+        'thread',
+        'capture',
+        action,
+        '--source',
+        source,
+        '--external-id',
+        call.externalId,
+        '--tool-call-id',
+        call.toolCallId,
+        ...extra,
+        call.threadId,
+      ],
+      {timeoutMs: call.timeoutMs, killSignal: 'SIGKILL'},
+    );
+    const what = `delta thread capture ${action}`;
+    if (raw.error) {
+      const error =
+        raw.error.code === 'timeout'
+          ? {...raw.error, message: `${what} timed out`}
+          : raw.error;
+      return {ok: false, error};
+    }
+    const error = toDeltaError(parseJsonOutput(raw.stdout));
+    if (error) return {ok: false, error};
+    if (raw.code === 0) return {ok: true, value: undefined};
+    return {
+      ok: false,
+      error: {
+        code:
+          raw.code === 2 && /unrecognized subcommand/i.test(raw.stderr)
+            ? 'unknown_command'
+            : `exit_${raw.code}`,
+        message: lastLine(raw.stderr) || `${what} exited with ${raw.code}`,
+        retryable: false,
+      },
+    };
   };
 
   const spawnLines = (
@@ -589,6 +663,12 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
 
     worktreeDetach: (reference, threadId) =>
       run(['worktree', 'detach', reference, '--thread', threadId]),
+
+    captureStart: (call) =>
+      capture('start', call, ['--owner-pid', String(call.ownerPid)]),
+
+    captureStop: (call) =>
+      capture('stop', call, ['--ended-at', String(call.endedAt)]),
 
     close() {
       closed = true;

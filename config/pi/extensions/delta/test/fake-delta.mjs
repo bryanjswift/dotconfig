@@ -32,6 +32,21 @@
 //   watchReadyDelayMs: n          thread watch waits n ms before `ready`
 //   delays: {"<group> <command>": n}  one-shot commands wait n ms first;
 //                                 their PIDs go to oneshot-pids.jsonl
+//   capture: {                    `thread capture`; its PIDs go to
+//     startDelayMs, stopDelayMs   oneshot-pids.jsonl. Wait before doing
+//                                 anything,
+//     startReplyDelayMs           or after recording the start, before exiting
+//     startError, stopError       print this error object, exit 1
+//     unknownCommand: true        as a `delta` without the command: usage on
+//                                 stderr, exit 2
+//     ignoreTerm: true            ignore SIGTERM
+//   }
+//
+// `thread capture` follows the contract reference: only the `claude-code` and
+// `pi` sources, and a `stop` may run before its `start`, which then captures
+// what happened between the two times. Captures are in `state.captures`. What
+// the real command prints on success has not been observed, so the fake's
+// output is made up and the extension doesn't read it.
 //
 // Worktrees follow Delta's rules: a directory is bound to the first worktree
 // mounted on it, and mounting a different worktree there fails; a thread
@@ -103,6 +118,7 @@ function norm(state) {
   state.counter ??= 0;
   state.bindings ??= {};
   state.mounts ??= [];
+  state.captures ??= [];
   return state;
 }
 
@@ -324,6 +340,10 @@ async function main() {
     });
     return;
   }
+  if (group === 'thread' && command === 'capture') {
+    await capture();
+    return;
+  }
   if (group === 'thread' && command === 'append') {
     await append();
     return;
@@ -502,6 +522,78 @@ async function main() {
   }
   process.stderr.write(`fake delta: unsupported ${group} ${command}\n`);
   process.exit(2);
+}
+
+// ---------------------------------------------------------------------------
+// thread capture
+
+function usage(message) {
+  writeSync(
+    2,
+    `error: ${message}\n\nUsage: delta thread [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n`,
+  );
+  process.exit(2);
+}
+
+async function capture() {
+  const sc = script().capture ?? {};
+  if (sc.unknownCommand) usage("unrecognized subcommand 'capture'");
+  const action = argv.shift();
+  if (sc.ignoreTerm) process.on('SIGTERM', () => {});
+  appendFileSync(
+    path.join(dir, 'oneshot-pids.jsonl'),
+    `${JSON.stringify({command: `thread capture ${action}`, pid: process.pid})}\n`,
+  );
+  const source = flag('--source');
+  const externalId = flag('--external-id');
+  const toolCallId = flag('--tool-call-id');
+  const start = action === 'start';
+  if (!start && action !== 'stop') usage(`unrecognized subcommand '${action}'`);
+  const ownerPid = start ? flag('--owner-pid') : undefined;
+  const startedAt = start ? flag('--started-at') : undefined;
+  const endedAt = start ? undefined : flag('--ended-at');
+  const [threadId, ...extra] = argv;
+  if (!source || !externalId || !toolCallId || !threadId) {
+    usage('the following required arguments were not provided');
+  }
+  if (extra.length) usage(`unexpected argument '${extra[0]}' found`);
+  const delay = start ? sc.startDelayMs : sc.stopDelayMs;
+  if (delay) await sleep(delay);
+  if (source !== 'pi' && source !== 'claude-code') {
+    fail({
+      code: 'invalid_reference',
+      reason: 'invalid_identity',
+      message: 'capture supports only the claude-code and pi sources',
+      retryable: false,
+    });
+  }
+  const error = start ? sc.startError : sc.stopError;
+  if (error) fail(error);
+  const known = withLock((s) => {
+    norm(s);
+    if (!s.threads[threadId]) return false;
+    const found = s.captures.find(
+      (c) =>
+        c.threadId === threadId &&
+        c.externalId === externalId &&
+        c.toolCallId === toolCallId,
+    );
+    const entry = found ?? {threadId, externalId, toolCallId};
+    if (!found) s.captures.push(entry);
+    if (start) {
+      entry.ownerPid = Number(ownerPid ?? process.ppid);
+      entry.startedAt = Number(startedAt ?? Date.now());
+    } else {
+      // Without a start yet, this waits for one.
+      entry.endedAt = Number(endedAt ?? Date.now());
+    }
+    return true;
+  });
+  if (!known) {
+    fail({code: 'not_visible', message: 'no such thread', retryable: false});
+  }
+  if (start && sc.startReplyDelayMs) await sleep(sc.startReplyDelayMs);
+  out({operation: start ? 'capture_started' : 'capture_stopped'});
 }
 
 // ---------------------------------------------------------------------------

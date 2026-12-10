@@ -37,6 +37,12 @@ export interface DeltaConfig {
   remoteActivity: 'context' | 'off';
   /** Bytes of tool output per call sent to Delta. */
   toolOutputLimit: number;
+  /**
+   * Whether `delta blame` can name the tool call that changed a line. When on,
+   * pi waits for one `delta thread capture start` before each tool call that
+   * can write files (see `capture.ts`).
+   */
+  attributeEdits: boolean;
   /** Per-session state, journals and locks. */
   stateDir: string;
   /**
@@ -63,6 +69,7 @@ export function defaultConfig(agentDir: string): DeltaConfig {
     pausePolicy: 'queue',
     remoteActivity: 'context',
     toolOutputLimit: 100_000,
+    attributeEdits: true,
     stateDir: path.join(agentDir, 'delta'),
     shutdownFlushMs: 15_000,
     journalRetentionDays: 30,
@@ -181,6 +188,11 @@ function applyFile(
   config.remoteActivity =
     oneOf('remoteActivity', ['context', 'off'] as const) ??
     config.remoteActivity;
+  if (data.attributeEdits !== undefined) {
+    if (typeof data.attributeEdits === 'boolean') {
+      config.attributeEdits = data.attributeEdits;
+    } else bad('attributeEdits', 'true or false');
+  }
   if (data.toolOutputLimit !== undefined) {
     const v = data.toolOutputLimit;
     if (typeof v === 'number' && Number.isInteger(v) && v >= 1000) {

@@ -11,8 +11,7 @@
 //   messages;
 // - streaming partial messages: a message is recorded once, at `message_end`;
 // - nested tool calls made by another tool (`parentToolCallId`), which never
-//   appear in the transcript;
-// - `thread capture` attribution of file edits to tool calls.
+//   appear in the transcript.
 
 import {Buffer} from 'node:buffer';
 import path from 'node:path';
