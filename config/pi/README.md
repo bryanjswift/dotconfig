@@ -168,6 +168,22 @@ ln -s ~/Documents/code/dotconfig/config/pi/pi-exa.json \
   ~/.pi/agent/pi-exa.json
 ```
 
+## OpenRouter key
+
+`../../scripts/rotate-openrouter-key` replaces the OpenRouter API key in
+`~/.pi/agent/auth.json` with a new one. It reads an OpenRouter management
+key from 1Password, saves the new key in the same 1Password item, and
+deletes the keys made by earlier runs except the newest. Run it every few
+days, with `-n` first to see what it would change:
+
+```sh
+~/Documents/code/dotconfig/scripts/rotate-openrouter-key \
+  'op://<vault>/<item>/<field>'
+```
+
+The argument is the management key's secret reference. `-h` describes the
+options and where in the item the new key goes.
+
 ## Type-checking
 
 pi runs the TypeScript directly, so this is only for development. After

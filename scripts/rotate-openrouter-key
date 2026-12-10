@@ -1,0 +1,306 @@
+#!/usr/bin/env bash
+#
+# Rotates the OpenRouter API key pi uses. With a management key read from
+# 1Password, it creates a new API key, saves it in 1Password, writes it to
+# pi's auth.json as openrouter.key, then deletes keys made by earlier runs,
+# except the newest few.
+#
+# Usage: rotate-openrouter-key [options] <management-key>
+#
+#   <management-key>  where the OpenRouter management key is in 1Password,
+#                     as a secret reference such as
+#                     op://Private/OpenRouter/credential. The new key is
+#                     saved in the same item twice, as password fields: one
+#                     in its "api keys" section, labelled with the key's
+#                     name, and "cinematic" in its "api key - pi" section,
+#                     which always holds the current key so one reference
+#                     can follow it.
+#
+#   -p PREFIX  start of the names of keys this script creates and deletes
+#              (default: pi). Names are PREFIX-YYYYMMDDTHHMMSSZ in UTC. Only
+#              keys whose whole name has that form are ever deleted.
+#   -e DAYS    expire the new key after DAYS days, or 0 for never
+#              (default: 7)
+#   -l USD     credit limit for the new key (default: none)
+#   -k KEEP    how many earlier keys to leave alive, so a pi that's already
+#              running keeps working until the next rotation (default: 1)
+#   -a FILE    auth.json to update (default: $PI_CODING_AGENT_DIR/auth.json,
+#              or ~/.pi/agent/auth.json without it)
+#   -n         dry run: show what would be created and deleted, change nothing
+#   -h         show this help
+#
+# The steps run in this order, so a failure never loses the new key or
+# strands pi without a working one:
+#
+# 1. Create the key in the management key's workspace, and check that it
+#    authenticates.
+# 2. Save it in 1Password. If that fails, delete it from OpenRouter again.
+# 3. Write it to auth.json, holding the same lock pi takes on that file.
+# 4. Delete earlier keys from OpenRouter, then their fields in "api keys".
+#
+# The management key and the new key reach curl and jq through file
+# descriptors, not the command line, so `ps` can't show them. The new key is
+# on op's command line for a moment: `op item edit` takes a field's value
+# only as an argument or in a JSON template of the whole item, and a
+# template can overwrite parts of the item op doesn't round-trip, such as
+# passkeys.
+#
+# The management key needs read/write access to API keys. With no
+# workspace_id, OpenRouter creates the key in a workspace-scoped management
+# key's own workspace, or the default one for an organization-scoped key.
+#
+# Needs bash 3.2 or newer, curl 7.76 or newer, jq 1.6 or newer, and op.
+
+set -euo pipefail
+
+me=${0##*/}
+api_base=${OPENROUTER_API_BASE:-https://openrouter.ai/api/v1}
+section='api keys'
+current_section='api key - pi'
+current_field=cinematic
+prefix=pi
+expire_days=7
+limit=''
+keep=1
+auth_file=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/auth.json
+dry_run=0
+
+log() { printf '%s: %s\n' "$me" "$*" >&2; }
+fail() {
+  log "$1"
+  exit "${2:-1}"
+}
+usage() { awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; }
+
+while getopts ':p:e:l:k:a:nh' opt; do
+  case "$opt" in
+    p) prefix=$OPTARG ;;
+    e) expire_days=$OPTARG ;;
+    l) limit=$OPTARG ;;
+    k) keep=$OPTARG ;;
+    a) auth_file=$OPTARG ;;
+    n) dry_run=1 ;;
+    h)
+      usage
+      exit 0
+      ;;
+    :) fail "-$OPTARG needs a value; see -h" 2 ;;
+    *) fail "unknown option -$OPTARG; see -h" 2 ;;
+  esac
+done
+shift $((OPTIND - 1))
+[ $# -eq 1 ] || fail "usage: $me [options] <management-key>; see -h" 2
+reference=$1
+
+prefix_re='^[A-Za-z0-9_-]+$'
+days_re='^[0-9]+$'
+limit_re='^[0-9]+(\.[0-9]+)?$'
+[[ $prefix =~ $prefix_re ]] || fail "-p may only have letters, digits, - and _" 2
+[[ $expire_days =~ $days_re ]] || fail "-e must be a whole number of days" 2
+[[ $keep =~ $days_re ]] || fail "-k must be a whole number" 2
+[[ -z $limit || $limit =~ $limit_re ]] || fail "-l must be a number" 2
+
+# op://<vault>/<item>/[<section>/]<field>[?<query>]
+case "$reference" in
+  op://*/*/*) ;;
+  *) fail "<management-key> must be an op:// secret reference to a field" 2 ;;
+esac
+rest=${reference#op://}
+rest=${rest%%\?*}
+vault=${rest%%/*}
+rest=${rest#*/}
+item=${rest%%/*}
+[ -n "$vault" ] && [ -n "$item" ] || fail "can't find the vault and item in $reference" 2
+
+for tool in curl jq op; do
+  command -v "$tool" >/dev/null 2>&1 || fail "$tool isn't on PATH"
+done
+
+tmp_file=''
+lock_dir=''
+# shellcheck disable=SC2329 # the EXIT trap calls it
+cleanup() {
+  if [ -n "$tmp_file" ]; then rm -f "$tmp_file"; fi
+  if [ -n "$lock_dir" ]; then rmdir "$lock_dir" 2>/dev/null || true; fi
+}
+trap cleanup EXIT
+
+# call <key> <method> <path> [<curl args>...] prints the response body. curl
+# reads the Authorization header from a file descriptor.
+call() {
+  local key=$1 method=$2 path=$3
+  shift 3
+  curl -sS --fail-with-body -X "$method" "$api_base$path" \
+    -H @<(printf 'Authorization: Bearer %s\n' "$key") \
+    -H 'Content-Type: application/json' "$@"
+}
+
+# ISO 8601 UTC time N days from now, with GNU date, then BSD date.
+days_from_now() {
+  date -u -d "+$1 days" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+    || date -u -v+"$1"d +%Y-%m-%dT%H:%M:%SZ
+}
+
+# Prints every API key the management key can see as one JSON array,
+# including disabled and expired keys, which the API leaves out by default.
+list_keys() {
+  local all='[]' page n offset=0
+  while :; do
+    page=$(call "$mgmt_key" GET \
+      "/keys?include_disabled=true&include_expired=true&offset=$offset") \
+      || fail "couldn't list API keys: $page"
+    n=$(jq '.data | length' <<<"$page")
+    [ "$n" -gt 0 ] || break
+    all=$(printf '%s\n%s\n' "$all" "$page" | jq -cs '.[0] + .[1].data')
+    offset=$((offset + n))
+    [ "$offset" -le 10000 ] || fail "more than 10000 API keys; giving up"
+  done
+  printf '%s\n' "$all"
+}
+
+# Writes $new_key to auth.json's openrouter entry, keeping everything else.
+# pi locks auth.json with proper-lockfile, which takes the lock by creating
+# the directory <real path of auth.json>.lock, so this does the same.
+# It's called with ||, which turns off set -e, so each step checks itself.
+write_auth_file() {
+  local target tries=0
+  if [ ! -e "$auth_file" ]; then
+    (umask 077 && mkdir -p "$(dirname "$auth_file")" \
+      && printf '{}\n' >"$auth_file") || return 1
+  fi
+  target=$(realpath "$auth_file") || return 1
+  until mkdir "$target.lock" 2>/dev/null; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 100 ]; then
+      log "$target.lock has been held for 10 seconds"
+      return 1
+    fi
+    sleep 0.1
+  done
+  lock_dir=$target.lock
+  tmp_file=$(mktemp "$target.XXXXXX") || return 1
+  jq --rawfile key <(printf '%s' "$new_key") \
+    '.openrouter = ((.openrouter // {}) + {type: "api_key", key: $key})' \
+    "$target" >"$tmp_file" || return 1
+  chmod 600 "$tmp_file" || return 1
+  mv -f "$tmp_file" "$target" || return 1
+  tmp_file=''
+  rmdir "$lock_dir"
+  lock_dir=''
+}
+
+mgmt_key=$(op read --no-newline "$reference") || fail "op couldn't read $reference"
+[ -n "$mgmt_key" ] || fail "$reference is empty"
+
+# 1. Create the new key and check that it authenticates.
+name=$prefix-$(date -u +%Y%m%dT%H%M%SZ)
+expires=''
+if [ "$expire_days" -gt 0 ]; then expires=$(days_from_now "$expire_days"); fi
+body=$(jq -n --arg name "$name" --arg exp "$expires" --arg limit "$limit" '
+  {name: $name}
+  + (if $exp != "" then {expires_at: $exp} else {} end)
+  + (if $limit != "" then {limit: ($limit | tonumber)} else {} end)')
+
+new_hash=''
+new_key=''
+if [ "$dry_run" -eq 1 ]; then
+  log "dry run: would create a key with $body"
+else
+  resp=$(call "$mgmt_key" POST /keys -d "$body") || fail "couldn't create a key: $resp"
+  new_key=$(jq -r '.key // empty' <<<"$resp")
+  new_hash=$(jq -r '.data.hash // empty' <<<"$resp")
+  [ -n "$new_key" ] && [ -n "$new_hash" ] \
+    || fail "OpenRouter's reply to creating $name had no key or hash"
+  log "created $name ($new_hash${expires:+, expires $expires})"
+
+  rollback() {
+    if call "$mgmt_key" DELETE "/keys/$new_hash" >/dev/null; then
+      log "deleted the new key $name from OpenRouter again"
+    else
+      log "couldn't delete the new key $name ($new_hash); delete it by hand"
+    fi
+  }
+
+  tries=0
+  until call "$new_key" GET /key >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 5 ]; then
+      rollback
+      fail "the new key $name doesn't authenticate"
+    fi
+    sleep 2
+  done
+
+  # 2. Save it in 1Password, the copy that outlives everything else here.
+  field="op://$vault/$item/$section/$name"
+  current="op://$vault/$item/$current_section/$current_field"
+  if ! op item edit "$item" --vault "$vault" \
+    "$section.${name}[password]=$new_key" \
+    "$current_section.${current_field}[password]=$new_key" >/dev/null; then
+    rollback
+    fail "couldn't save $name in 1Password"
+  fi
+  for ref in "$field" "$current"; do
+    saved=$(op read --no-newline "$ref") || saved=''
+    if [ "$saved" != "$new_key" ]; then
+      rollback
+      fail "$ref doesn't hold the new key after saving it"
+    fi
+  done
+  log "saved $name in 1Password at $field and $current"
+
+  # 3. Write it to auth.json.
+  write_auth_file || fail "couldn't update $auth_file; $name is in 1Password at $field, and no keys were deleted"
+  log "wrote $name to $auth_file"
+fi
+
+# 4. Delete earlier keys, past the newest $keep, then their 1Password fields.
+stale=$(list_keys | jq -r \
+  --arg re "^$prefix-[0-9]{8}T[0-9]{6}Z\$" --arg new "$new_hash" \
+  --argjson keep "$keep" '
+  map(select((.name // "" | test($re)) and .hash != $new))
+  | sort_by(.created_at) | reverse | .[$keep:][]
+  | "\(.hash)\t\(.name)"')
+if [ -z "$stale" ]; then
+  log "no earlier keys to delete"
+  exit 0
+fi
+
+status=0
+deleted=()
+while IFS=$'\t' read -r hash old_name; do
+  if [ "$dry_run" -eq 1 ]; then
+    log "dry run: would delete $old_name ($hash)"
+    deleted+=("$old_name")
+  elif call "$mgmt_key" DELETE "/keys/$hash" >/dev/null; then
+    log "deleted $old_name ($hash)"
+    deleted+=("$old_name")
+  else
+    log "couldn't delete $old_name ($hash)"
+    status=1
+  fi
+done <<<"$stale"
+
+if [ ${#deleted[@]} -gt 0 ]; then
+  labels=$(op item get "$item" --vault "$vault" --format json \
+    | jq -r --arg s "$section" '.fields[]? | select(.section.label? == $s) | .label') \
+    || fail "couldn't read $item's fields from 1Password"
+  removals=()
+  for old_name in "${deleted[@]}"; do
+    if grep -qxF -- "$old_name" <<<"$labels"; then
+      removals+=("$section.${old_name}[delete]")
+    fi
+  done
+  if [ ${#removals[@]} -eq 0 ]; then
+    :
+  elif [ "$dry_run" -eq 1 ]; then
+    log "dry run: would remove ${#removals[@]} field(s) from $section in 1Password"
+  elif op item edit "$item" --vault "$vault" "${removals[@]}" >/dev/null; then
+    log "removed ${#removals[@]} field(s) from $section in 1Password"
+  else
+    log "couldn't remove the deleted keys' fields from $section in 1Password"
+    status=1
+  fi
+fi
+
+exit "$status"
