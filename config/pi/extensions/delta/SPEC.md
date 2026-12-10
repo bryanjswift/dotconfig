@@ -378,9 +378,10 @@ say that they exist.
 
 - **L15.1** Delta refuses an update to a tool call once a turn that has ended
   stored the call, in every later turn. If a turn ends between a tool call's
-  start reaching Delta and its result doing so (pi killed in between, or a
-  teammate taking the turn over while it was being recorded again), the
-  thread shows the call without its result. The pi session still has it.
+  start reaching Delta and its result doing so (pi killed in between, pi
+  exiting while Delta can't be reached, or a teammate taking the turn over
+  while it was being recorded again), the thread shows the call as cancelled,
+  without its result. The pi session still has it.
   Recording again what Delta may already have (S6.5) can add a turn that
   shows nothing new.
 - **L15.2** A streamed update that was sent just before a crash stays in the
@@ -442,31 +443,74 @@ say that they exist.
 
 ## 16. Where the code doesn't yet meet this document
 
-Kept current until empty. As of 2026-12-10:
+Kept current until empty. As of 2026-12-10, all found in the run against
+Delta described in section 17:
 
-- **S11.4** failed in the one run against Delta: a subagent's edit was
-  attributed to no tool call. S11.7 is the fix and hasn't been run against
-  Delta.
+- **S6.6** Records that were handed to Delta while it couldn't be reached,
+  and so were never acknowledged, are sent on reconnecting without waiting
+  for a teammate's running turn. That turn is taken over and what the
+  teammate's agent says afterwards is lost. Records that were never handed
+  over wait as S6.6 says.
+- **S6.2, S12.1** After about thirty seconds without Delta the session stops
+  trying to reconnect and shows an error. Nothing more is sent until
+  `/delta resume`, although nothing is lost. For the first twenty to thirty
+  seconds without Delta the footer still shows the session as syncing.
+- **S12.1** The footer isn't redrawn when `/delta share` or `/delta unshare`
+  changes who can see the thread. It shows the earlier audience until the
+  session's state next changes.
+- **S8.5** Two of the messages for an unshare that couldn't be confirmed
+  (Delta couldn't be asked beforehand, or couldn't be asked afterwards)
+  don't say that the thread may still be visible to the organization.
+- **S13.3** With a `deltaBinary` that is a wrapper script, the `delta thread
+  watch` it started outlives pi, and the next pi doesn't stop it either.
+  Commands that time out are stopped with what they started.
+- **S12.2** `/delta status` counts a subagent as having a thread, and as
+  recording, when its thread could not be created.
 
 ## 17. What has been checked against Delta itself
 
 Everything above is covered by tests that run against a stand-in for `delta`.
-Against the real service, as of 2026-12-10:
+Against the real service, through pi, as of 2026-12-10:
 
-- **Checked:** recording, resume, crash recovery, takeover, others' activity,
-  pause, the session lock, `/reload`, `/new`, exit times, file sync, private
-  and organization sharing, unsharing, invitations, and organization mode from
-  `.delta/settings.json`. A subagent's conversation was recorded as a child
-  thread through pi (two runs). Edit attribution was checked with the `delta`
-  tool directly, not yet through pi. Crash recovery and unsharing were
-  checked before the changes that S6.5, S6.6 and S8.5 now describe.
-- **Not yet checked:** streaming and clearing what streamed (S5.3), recording
-  again what Delta refused or may have refused (S6.5, S6.6, L15.1), unsharing
-  as S8.5 now confirms it, edit attribution through pi (section 10, S11.4),
-  a "tool call ended" message told again (S10.6), stopping a killed pi's
-  `thread append` and a wrapper `deltaBinary`'s children (S13.3), several
-  subagents at once and a subagent cut off by pi exiting (S11.5), continuing
-  in a new thread (S6.7), signed-out and offline behaviour, and pi 1.9.0.
+- **Checked:**
+  - Recording, resume, crash recovery, takeover, others' activity, pause,
+    the session lock, `/reload`, `/new`, file sync, and exit times with and
+    without syncing (S13.2).
+  - A repository that hasn't opted in (section 4), organization mode from
+    `.delta/settings.json`, and running without `delta` (S3.5).
+  - Streaming a reply, and clearing a streamed block that the finished
+    message empties or replaces (S5.3).
+  - Recording again what Delta refused or may have refused, with nothing
+    shown twice (S6.5, L15.1), and continuing in a new thread (S6.7).
+  - Waiting for a teammate's turn (S6.6) after a fresh refusal and for
+    records never handed to Delta. It fails for the case in section 16.
+  - Sharing with the organization, unsharing as S8.5 confirms it (also a
+    thread shared from outside the session and one not yet uploaded), the
+    confirmations declining by default (S8.1), and invitations with their
+    result per address (S8.6).
+  - Edit attribution through pi, for a session and for a subagent (section
+    10, S11.4), and a "tool call ended" message told again (S10.6).
+  - Subagents: several at once, one cut off by pi being killed, a cancelled
+    `worktree: true` one (S11.5), one started while paused or in a
+    repository that hasn't opted in (S11.2), unsent records (S11.8), and a
+    subagent's session file opened directly (S11.9). Setting up a subagent's
+    thread took about one second (0.85 to 1.25 s in eight runs), which is
+    about when its first tool call comes; a call that had to wait waited as
+    S11.7 says.
+  - Stopping a killed pi's `thread append` before a new one starts (S13.3).
+- **Checked only with a stand-in that makes `delta` fail on request:** being
+  signed out, and being offline. Real network loss, a stopped Delta app and
+  a real sign-out weren't tried.
+- **Not yet checked:** the fixes for what section 16 lists, clearing the
+  streamed text of a run that failed, streamed thinking (S5.3), unsharing a
+  thread that was shared from the Delta app (it was shared with the `delta`
+  tool instead), unsharing where Delta has the thread but answers that it
+  isn't shared, and pi 1.9.0 or later.
+- **Seen once and not explained:** attaching the checkout to the new thread
+  of S6.7 failed straight after the thread was created (Delta answered that
+  remote synchronization wasn't enabled). The session carried on without
+  file sync as S5.6 says, and opening it again attached the checkout. Two
+  repeats didn't show it.
 - **Can't be checked with one account:** what an invited person or another
   member of the organization sees, and a real second person taking over a
   turn (simulated with a second producer on the same account).
