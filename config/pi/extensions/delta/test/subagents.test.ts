@@ -293,11 +293,17 @@ describe('subagents', () => {
       );
       await childDone(parent);
       const parentThread = parent.session.status().threadId as string;
-      const [thread] = childThreads(fake, parentThread);
-      assert.ok(thread);
       const worktree = fake.state().worktrees[0]?.id;
       assert.ok(worktree);
-      assert.deepEqual(thread.worktrees, [worktree]);
+      // A subagent that finished before the session's worktree was attached
+      // gets it from the session, in the background: neither the mount
+      // being ready nor the subagent being done waits for that.
+      await waitFor(
+        () => childThreads(fake, parentThread)[0]?.worktrees?.[0] === worktree,
+        'the subagent’s thread has the session’s worktree',
+      );
+      const [thread] = childThreads(fake, parentThread);
+      assert.deepEqual(thread?.worktrees, [worktree]);
       const attach = fake
         .calls()
         .filter(
