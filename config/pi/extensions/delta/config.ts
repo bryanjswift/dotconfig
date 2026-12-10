@@ -13,7 +13,7 @@ import path from 'node:path';
 export type Mode = 'manual' | 'private' | 'organization';
 
 export interface DeltaConfig {
-  /** Off unless the file or PI_DELTA turns it on. */
+  /** On unless the file or PI_DELTA turns it off. */
   enabled: boolean;
   /** The mode for a Git checkout with a remote and no `.delta/settings.json`. */
   defaultMode: 'manual' | 'private';
@@ -47,7 +47,7 @@ export const CONTRACT_VERSION = 8;
 
 export function defaultConfig(agentDir: string): DeltaConfig {
   return {
-    enabled: false,
+    enabled: true,
     defaultMode: 'private',
     deltaBinary: 'delta',
     source: 'pi',

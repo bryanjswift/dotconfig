@@ -119,6 +119,8 @@ export type ConnectionState =
   | 'signed_out'
   | 'incompatible'
   | 'error'
+  /** The `delta` executable can't be run. Quiet: no notice, footer as if off. */
+  | 'not_installed'
   | 'inactive'
   | 'stopped';
 
@@ -282,6 +284,7 @@ const GIVE_UP_STATES = new Set<ConnectionState>([
   'signed_out',
   'incompatible',
   'error',
+  'not_installed',
   'offline',
 ]);
 
@@ -295,7 +298,7 @@ export const FOOTER = {
   /** Connected, but the checkout's files aren't syncing. */
   conversationOnly: '◐',
   connecting: '◌',
-  /** Not connected: manual, nothing sent yet or offline. */
+  /** Not connected: manual, nothing sent yet, offline, or no `delta`. */
   off: '○',
   paused: '‖',
   /** Signed out, versions incompatible, or an error. */
@@ -977,7 +980,9 @@ export class DeltaSession {
   private failConnect(error: DeltaError, step: string): void {
     if (this.stopped) return;
     if (error.code === 'not_installed' || error.code === 'spawn_failed') {
-      this.setConn('error', {
+      // No notice: the extension is on by default, also on computers that
+      // have no Delta, and saying so in every session would be noise.
+      this.setConn('not_installed', {
         message: `Cannot run ${this.config.deltaBinary}`,
         fix: 'Install Delta (https://delta.dev) or set deltaBinary in delta.json',
       });
@@ -2071,6 +2076,7 @@ export class DeltaSession {
         return undefined;
       case 'manual':
       case 'idle':
+      case 'not_installed':
         return FOOTER_MARK + FOOTER.off;
       case 'connecting':
         return FOOTER_MARK + FOOTER.connecting;

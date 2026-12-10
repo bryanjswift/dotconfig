@@ -785,3 +785,24 @@ describe('shutdown', () => {
     });
   });
 });
+
+describe('a computer without delta', () => {
+  it('stays quiet: no notice, and the footer reads as not connected', async () => {
+    await withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions, {
+        config: testConfig(fake, {
+          deltaBinary: path.join(fake.root, 'no-such-delta'),
+        }),
+      });
+      simpleRun(session, host, 'hello', 'hi');
+      await waitFor(
+        () => session.status().connection === 'not_installed',
+        'not installed',
+      );
+      assert.equal(session.statusLine(), 'Δ○');
+      assert.deepEqual(host.notes, []);
+      assert.match(session.status().error?.message ?? '', /Cannot run/);
+      assert.ok(session.status().queued > 0, 'still journalled');
+    });
+  });
+});

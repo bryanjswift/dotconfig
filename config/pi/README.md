@@ -26,7 +26,7 @@ The examples below assume this repository is checked out at
   explains why it compares with npm and not with the `claude` on `$PATH`.
 - `delta/` records each session into a [Delta](https://delta.dev) thread
   that teammates can read and continue, and adds the `/delta` command. It's
-  off unless enabled; see [Delta](#delta). Its `index.ts` header comment says
+  on by default; see [Delta](#delta). Its `index.ts` header comment says
   what it records and what it doesn't.
 - `lmstudio.ts` adds the `lmstudio` provider for LM Studio on
   `ncase.home.arpa:1234`, listing the models currently loaded there. Its
@@ -182,18 +182,20 @@ in:
 delta auth login
 ```
 
-It does nothing until it's turned on, either with `PI_DELTA=1` in the
-environment or with this in `~/.pi/agent/delta.json`:
+It's on unless it's turned off, either with `PI_DELTA=0` in the environment
+or with this in `~/.pi/agent/delta.json`:
 
 ```json
-{ "enabled": true }
+{ "enabled": false }
 ```
 
-`PI_DELTA=0` turns it off even when the file turns it on. It also stays
-inactive in a `--no-session` session, and in a session that another running pi
-process is already syncing.
+`PI_DELTA=1` turns it on even when the file turns it off. It stays inactive
+in a `--no-session` session, and in a session that another running pi process
+is already syncing. On a computer where `delta` isn't installed it sends
+nothing and says nothing: the footer shows `Δ○`, and `/delta status` says
+that `delta` can't be run.
 
-Once it's on, a session in a Git checkout with a remote is uploaded without
+While it's on, a session in a Git checkout with a remote is uploaded without
 being asked, privately by default. The upload holds the conversation
 (messages, thinking, tool calls with their inputs and outputs, images) and
 the checkout's files, including uncommitted and untracked ones, but not
@@ -238,14 +240,14 @@ stops it.
 
 The footer shows `Δ` and one symbol, and `/delta status` has the words:
 
-| Footer | Meaning                                                                                                                                                   |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Δ●`   | Connected. The conversation and the checkout's files are syncing.                                                                                         |
-| `Δ◐`   | Connected, but only the conversation is syncing: the session is in a Git checkout with a remote that couldn't be mounted. A notice gives the reason once. |
-| `Δ◌`   | Connecting.                                                                                                                                               |
-| `Δ○`   | Not connected: the mode is `manual`, nothing has been sent yet, Delta can't be reached, or another pi process is syncing this session.                    |
-| `Δ‖`   | Paused.                                                                                                                                                   |
-| `Δ!`   | Signed out, the `delta` version doesn't fit, or an error.                                                                                                 |
+| Footer | Meaning                                                                                                                                                         |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Δ●`   | Connected. The conversation and the checkout's files are syncing.                                                                                               |
+| `Δ◐`   | Connected, but only the conversation is syncing: the session is in a Git checkout with a remote that couldn't be mounted. A notice gives the reason once.       |
+| `Δ◌`   | Connecting.                                                                                                                                                     |
+| `Δ○`   | Not connected: the mode is `manual`, nothing has been sent yet, Delta can't be reached, `delta` isn't installed, or another pi process is syncing this session. |
+| `Δ‖`   | Paused.                                                                                                                                                         |
+| `Δ!`   | Signed out, the `delta` version doesn't fit, or an error.                                                                                                       |
 
 A number after the symbol counts the records waiting to be sent. Connected,
 it appears from 10 up.
@@ -290,7 +292,7 @@ from the thread. The pi session still has it.
 
 | Key                    | Default     | Meaning                                                                                    |
 | ---------------------- | ----------- | ------------------------------------------------------------------------------------------ |
-| `enabled`              | `false`     | Turns the extension on.                                                                    |
+| `enabled`              | `true`      | `false` turns the extension off.                                                           |
 | `defaultMode`          | `"private"` | The mode for a checkout with a remote whose settings name none. `"manual"` or `"private"`. |
 | `remoteActivity`       | `"context"` | `"off"` keeps other participants' activity out of the agent's context.                     |
 | `toolOutputLimit`      | `100000`    | Bytes of output sent per tool call.                                                        |

@@ -66,7 +66,7 @@ function stubCtx(sessionFile: string | undefined) {
 
 describe('index', () => {
   it('registers nothing when disabled', () => {
-    delete process.env.PI_DELTA;
+    process.env.PI_DELTA = '0';
     const {pi, handlers, commands, renderers} = stubPi();
     extension(pi);
     assert.equal(handlers.size + commands.size + renderers.size, 0);

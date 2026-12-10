@@ -9,11 +9,12 @@
 // takes the turn over. The `/delta` command shows status and shares,
 // unshares, pauses and resumes.
 //
-// Off unless enabled: `"enabled": true` in `<agentDir>/delta.json`, or
-// PI_DELTA=1 in the environment (PI_DELTA=0 turns it off again). Disabled,
-// this registers no handlers or commands and starts nothing. Enabled, it
-// still does nothing for ephemeral (`--no-session`) sessions, or for a
-// session another live pi process is already syncing.
+// On unless turned off: `"enabled": false` in `<agentDir>/delta.json`, or
+// PI_DELTA=0 in the environment (PI_DELTA=1 turns it on again). Turned off,
+// this registers no handlers or commands and starts nothing. On, it still
+// does nothing for ephemeral (`--no-session`) sessions, or for a session
+// another live pi process is already syncing. Where `delta` isn't installed
+// it sends nothing and gives no notice; `/delta status` says why.
 //
 // Each session has a mode, from the checkout's `.delta/settings.json` (read,
 // never written):

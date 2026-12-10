@@ -179,6 +179,8 @@ function describeSyncing(s: StatusSnapshot): string {
       return 'no (signed out)';
     case 'incompatible':
       return 'no (incompatible versions)';
+    case 'not_installed':
+      return 'no (the delta command is not installed)';
     case 'error':
       return 'no (error)';
     default:

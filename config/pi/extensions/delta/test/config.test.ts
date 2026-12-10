@@ -15,9 +15,9 @@ const tmp = mkdtempSync(path.join(os.tmpdir(), 'pi-delta-config-'));
 after(() => rmSync(tmp, {recursive: true, force: true}));
 
 describe('loadConfig', () => {
-  it('is disabled by default', () => {
+  it('is enabled by default', () => {
     const {config, warnings} = loadConfig({agentDir: tmp});
-    assert.equal(config.enabled, false);
+    assert.equal(config.enabled, true);
     assert.equal(config.defaultMode, 'private');
     assert.equal(config.stateDir, path.join(tmp, 'delta'));
     assert.deepEqual(warnings, []);
@@ -28,16 +28,16 @@ describe('loadConfig', () => {
     mkdirSync(dir);
     writeFileSync(
       path.join(dir, 'delta.json'),
-      JSON.stringify({enabled: true, toolOutputLimit: 5000, stateDir: 's'}),
+      JSON.stringify({enabled: false, toolOutputLimit: 5000, stateDir: 's'}),
     );
     let loaded = loadConfig({agentDir: dir});
-    assert.equal(loaded.config.enabled, true);
+    assert.equal(loaded.config.enabled, false);
     assert.equal(loaded.config.toolOutputLimit, 5000);
     assert.equal(loaded.config.stateDir, path.join(dir, 's'));
-    loaded = loadConfig({agentDir: dir, env: {PI_DELTA: 'off'}});
-    assert.equal(loaded.config.enabled, false);
-    loaded = loadConfig({agentDir: tmp, env: {PI_DELTA: '1'}});
+    loaded = loadConfig({agentDir: dir, env: {PI_DELTA: '1'}});
     assert.equal(loaded.config.enabled, true);
+    loaded = loadConfig({agentDir: tmp, env: {PI_DELTA: 'off'}});
+    assert.equal(loaded.config.enabled, false);
   });
 
   it('falls back on a malformed file without throwing', () => {
