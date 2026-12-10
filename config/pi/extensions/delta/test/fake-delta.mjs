@@ -10,6 +10,17 @@
 //   failFirst: {"<command>": n}   first n runs print a retryable
 //                                 `disconnected` error and exit 1
 //                                 (commands: watch, append, status, create, auth)
+//   offline: true                 Delta can't be reached: every command
+//                                 prints a retryable `disconnected` error
+//                                 and exits 1 (`worktree` ones 2), and a
+//                                 running `thread watch` or `thread append`
+//                                 prints it and exits within 25 ms, without
+//                                 a receipt for what it was given. A running
+//                                 `worktree mount` keeps the checkout.
+//   appendFailLines: n            the next n lines any `thread append`
+//                                 reads are answered with `disconnected`,
+//                                 which ends the process: nothing of them is
+//                                 stored (contract 2.4)
 //   reject: [{sequence, error, times}]  reject that record (exit 1)
 //   gapAt: n                      answer record n with sequence_gap (once)
 //   mountError: {...}             worktree mount prints this error, exit 2
@@ -209,6 +220,19 @@ function failFirst(name) {
   });
 }
 
+/** Whether the line an append just read is lost with its process. */
+function lineFails() {
+  const n = script().appendFailLines ?? 0;
+  if (!n) return false;
+  return withLock((s) => {
+    norm(s);
+    const used = s.consumed.appendFailLines ?? 0;
+    if (used >= n) return false;
+    s.consumed.appendFailLines = used + 1;
+    return true;
+  });
+}
+
 /** Whether this `stop` fails: always, or the first `times` while scripted. */
 function stopFails(times) {
   if (times === undefined) return true;
@@ -314,6 +338,7 @@ function threadRunning(s, threadId) {
 }
 
 async function main() {
+  if (script().offline) fail(disconnected, group === 'worktree' ? 2 : 1);
   const delay = script().delays?.[`${group} ${command}`];
   if (delay) {
     appendFileSync(
@@ -1132,8 +1157,13 @@ async function append() {
   });
   const delay = script().receiptDelayMs ?? 0;
   const firstDelay = script().firstReceiptDelayMs ?? 0;
+  // Delta going away ends a running append, also an idle one.
+  const gone = setInterval(() => {
+    if (script().offline) fail(disconnected);
+  }, 25);
   const rl = createInterface({input: process.stdin});
   for await (const line of rl) {
+    if (script().offline || lineFails()) fail(disconnected);
     if (firstDelay) {
       const first = withLock((s) => {
         const k = `uploaded.${threadId}`;
@@ -1155,6 +1185,7 @@ async function append() {
     if (result.error) fail(result.error);
     out(result.receipt);
   }
+  clearInterval(gone);
 }
 
 // ---------------------------------------------------------------------------
@@ -1206,6 +1237,7 @@ async function watch() {
   let cursor = start.cursor;
   for (;;) {
     await sleep(25);
+    if (script().offline) fail(disconnected);
     if (!existsSync(stateFile)) continue;
     const s = norm(readState());
     while (cursor < s.events.length) {

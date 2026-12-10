@@ -24,6 +24,9 @@
 // is dropped when a later record of its turn was recorded, which shows the
 // turn was still running (`resolveKnownCalls`). Whether nobody else is
 // running a turn is taken only from a watch started after the last refusal.
+// A turn Delta doesn't have also waits until nobody else is running one
+// (`guardBacklog`): a backlog, and also a turn handed to a `thread append`
+// that failed before answering, whenever a sender starts.
 //
 // A reply streams as partials: each thinking or text block is journalled
 // and sent again whole, under the message ID its final record keeps, at most
@@ -215,6 +218,11 @@ export interface StatusSnapshot {
   upload: string | undefined;
   access: string | undefined;
   queued: number;
+  /**
+   * Some queued records start a turn, and wait until nobody else is running
+   * one in the thread, or until a run starts in pi (S6.6).
+   */
+  waitingForTurn: boolean;
   mount: {
     state: MountState;
     reason: string | undefined;
@@ -2090,6 +2098,9 @@ export class DeltaSession {
     }
     this.idleRetried.clear();
     this.settleFrom = undefined;
+    // What Delta said about the old producer says nothing about the new one.
+    this.readyProducer = undefined;
+    this.producerTurn = null;
     // Carried into the new generation unmarked, as records to send.
     this.unmarked.clear();
     clearTimeout(this.markRetryTimer);
@@ -2147,8 +2158,9 @@ export class DeltaSession {
    * itself; an update to a tool call it has is refused). Nothing after them
    * is handed until all of them have receipts; then whatever was refused is
    * recorded again ahead of the rest (`reopenEndedTurns`). A user message is
-   * not marked: Delta records one whatever turn it names. Turns that were
-   * never handed at all wait for the guard too (`guardBacklog`).
+   * not marked: Delta records one whatever turn it names. Turns Delta
+   * doesn't have wait for the guard too (`guardBacklog`, also when the
+   * sender starts).
    */
   private prepareSending(): void {
     this.settleFrom = undefined;
@@ -2175,15 +2187,20 @@ export class DeltaSession {
   }
 
   /**
-   * A turn whose `running` was never handed to Delta and isn't pi's run now
-   * (left by an earlier pi process, or journalled while offline) takes over
-   * whatever turn is running in the thread when it is sent, so it waits for
-   * the guard like a turn recorded again. pi's own run, which takes over
-   * anyway, releases it (`checkGuard`).
+   * A turn whose `running` Delta doesn't have and that isn't pi's run now
+   * (left by an earlier pi process, journalled while offline, or handed to a
+   * `thread append` that failed before answering) takes over whatever turn
+   * is running in the thread when it is sent, so it waits for the guard like
+   * a turn recorded again. pi's own run, which takes over anyway, releases
+   * it (`checkGuard`). `from` is the first record that may be one Delta
+   * doesn't have: by default the first not yet handed to the sender that
+   * runs now, and for a sender that starts (`deltaHasThrough`) the first
+   * Delta isn't known to have.
    */
-  private guardBacklog(): void {
+  private guardBacklog(
+    from = Math.max(this.store.state.sentThrough, this.store.ackedThrough) + 1,
+  ): void {
     const state = this.store.state;
-    const from = Math.max(state.sentThrough, this.store.ackedThrough) + 1;
     const open = state.openTurn;
     const own = open && !open.superseded ? open.sequence : undefined;
     const first = this.store
@@ -2201,6 +2218,20 @@ export class DeltaSession {
       this.save();
     }
     this.checkGuard();
+  }
+
+  /**
+   * The last record Delta is known to have: acknowledged, below the
+   * `next_sequence` the watch's `ready` reported, or the start of the
+   * producer's turn Delta last reported. A record handed without an answer
+   * may or may not be there.
+   */
+  private deltaHasThrough(): number {
+    return Math.max(
+      this.store.ackedThrough,
+      (this.readyProducer?.nextSequence ?? 1) - 1,
+      this.producerTurn?.sequence ?? 0,
+    );
   }
 
   /**
@@ -2480,6 +2511,9 @@ export class DeltaSession {
   private onWatchExit(watch: ThreadWatch): void {
     if (watch !== this.watch) return;
     this.watch = undefined;
+    // What it said about the thread is no longer kept up to date.
+    this.threadIdle = false;
+    this.threadSeen = false;
     clearTimeout(this.watchStableTimer);
     this.recordChildren();
     if (this.stopped || this.conn !== 'connected') return;
@@ -2575,6 +2609,10 @@ export class DeltaSession {
             return false;
           }
         },
+        // What an earlier `thread append` was handed without answering may
+        // not be in Delta: a turn it starts waits like a backlog's (S6.6).
+        starting: () =>
+          this.guard(() => this.guardBacklog(this.deltaHasThrough() + 1)),
       },
       timing: this.timing,
       hooks: {
@@ -3400,6 +3438,7 @@ export class DeltaSession {
       upload: this.upload,
       access: this.access,
       queued: this.store.queued,
+      waitingForTurn: state.guardFrom !== undefined,
       mount: {
         state: this.mount?.state ?? this.lastMount.state,
         reason: this.mount?.reason ?? this.lastMount.reason,

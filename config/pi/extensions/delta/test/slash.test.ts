@@ -34,6 +34,7 @@ function snapshot(over: Partial<StatusSnapshot> = {}): StatusSnapshot {
     upload: 'uploaded',
     access: 'granted',
     queued: 3,
+    waitingForTurn: false,
     mount: {state: 'mounted', reason: undefined, reference: 'wt-1'},
     hasCheckout: true,
     attribution: {state: 'on'},

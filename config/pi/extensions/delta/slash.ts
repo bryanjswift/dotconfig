@@ -235,6 +235,11 @@ function describeSubagents({subagents}: StatusSnapshot): string {
   }
 }
 
+function describeQueued(s: StatusSnapshot): string {
+  if (s.queued === 0 || !s.waitingForTurn) return String(s.queued);
+  return `${s.queued}, waiting until nobody else is running a turn in the thread, or until a run starts here: sending them starts a turn, which would take over someone else's`;
+}
+
 function describeMode(s: StatusSnapshot): string {
   if (!s.mode) return 'not worked out yet';
   if (s.continuing) {
@@ -259,7 +264,7 @@ export function formatStatus(s: StatusSnapshot): string {
     `Thread: ${s.url ?? (s.threadId ? 'created, no link yet' : 'none yet')}`,
     `Visibility: ${s.visibility ?? unknown('no thread yet')}`,
     `Upload: ${s.upload ?? unknown('nothing uploaded')}`,
-    `Queued records: ${s.queued}`,
+    `Queued records: ${describeQueued(s)}`,
     `File sync: ${describeFileSync(s)}`,
     `Edit attribution: ${describeAttribution(s)}`,
     `Subagents: ${describeSubagents(s)}`,

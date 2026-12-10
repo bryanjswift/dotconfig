@@ -159,11 +159,17 @@ When requirements conflict, the earlier one wins.
   so such output is recorded again, and whatever Delta already had stays as
   it was (a message replaces itself; an update to a tool call it has is
   refused and dropped). (Limit: L15.1.)
-- **S6.6** Recording old content again, and sending a turn that an earlier pi
-  process left unsent, must not interrupt a turn that somebody else is
-  running in the thread. It waits until no turn is running, or until the
-  user starts a new run in pi, which takes the thread over anyway. After a
-  refusal, only a view of the thread taken after it counts. (Limit: L15.3.)
+- **S6.6** Recording old content again must not interrupt a turn that
+  somebody else is running in the thread, and neither may anything Delta
+  hasn't acknowledged that is sent after the connection to Delta was lost
+  and regained, by the same pi process or by a later one that opens the
+  session: a turn an earlier pi process left unsent, and records that were
+  handed to a `thread append` that then failed or was stopped (handing a
+  record over isn't sending it). It waits until no turn is running, or until
+  the user starts a new run in pi, which takes the thread over anyway. The
+  session's own turn that is still running in Delta isn't somebody else's.
+  After a refusal, only a view of the thread taken after it counts.
+  `/delta status` says when records wait for this. (Limit: L15.3.)
 - **S6.7** If the session's local state and Delta disagree in a way that can't
   be repaired in place, the session continues in a new thread and the user is
   told. Nothing unsent is dropped.
@@ -446,11 +452,6 @@ say that they exist.
 Kept current until empty. As of 2026-12-10, all found in the run against
 Delta described in section 17:
 
-- **S6.6** Records that were handed to Delta while it couldn't be reached,
-  and so were never acknowledged, are sent on reconnecting without waiting
-  for a teammate's running turn. That turn is taken over and what the
-  teammate's agent says afterwards is lost. Records that were never handed
-  over wait as S6.6 says.
 - **S6.2, S12.1** After about thirty seconds without Delta the session stops
   trying to reconnect and shows an error. Nothing more is sent until
   `/delta resume`, although nothing is lost. For the first twenty to thirty

@@ -365,9 +365,11 @@ whether it stored or refused it, so pi records it again, and what Delta
 already has stays as it was. A tool call whose start Delta stored in a turn
 that ended before its result arrived shows without its result, because
 Delta refuses the result in every later turn. Starting a turn takes over
-whichever turn is running in the thread, so that new turn, and any turn an
-earlier pi left unsent, waits until nobody else is running one, or until pi
-starts a run of its own. What reaches Delta
+whichever turn is running in the thread, so that new turn, any turn an
+earlier pi left unsent, and any turn pi handed to Delta without hearing back
+before the connection was lost, waits until nobody else is running one, or
+until pi starts a run of its own; `/delta status` says when records wait
+for this. What reaches Delta
 after someone else took over a turn while pi was running it isn't recorded,
 as Delta intends, and a notice says so; the pi session still has it.
 

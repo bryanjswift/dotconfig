@@ -25,6 +25,12 @@ export interface RecordSource {
    * Returning false holds them back.
    */
   markSent(sequence: number): boolean;
+  /**
+   * A child has started and nothing is written to it yet. It is given
+   * everything from the first unacknowledged record on, including what an
+   * earlier child was handed and never answered.
+   */
+  starting?(): void;
 }
 
 export interface SenderHooks {
@@ -136,6 +142,7 @@ export class Sender {
     this.child = child;
     this.hooks.onPid(child.pid);
     this.lastWritten = this.source.ackedThrough();
+    this.source.starting?.();
     this.pump();
   }
 
