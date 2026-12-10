@@ -311,5 +311,6 @@ export function crash(fake: FakeDelta, parent: Parent): void {
     void s.mount?.stop();
     process.off('exit', s.exitBackstop);
   }
-  fake.killLiveChildren();
+  // pi and every watch gone: Delta ends the subagents' running turns.
+  fake.crash();
 }

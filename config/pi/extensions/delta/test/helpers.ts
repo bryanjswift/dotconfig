@@ -64,6 +64,8 @@ export interface FakeState {
   events: {thread: string; producer?: string; event: Record<string, unknown>}[];
   worktrees: {id: string; directories: string[]; attached: string[]}[];
   pids: {watch: number[]; mount: number[]; append: number[]};
+  /** Each watch's producer (`source|externalId`). */
+  watchers?: {pid: number; producer: string}[];
   consumed: Record<string, unknown>;
   counter: number;
   /** Directory -> the worktree first mounted on it. */
@@ -355,6 +357,48 @@ export class FakeDelta {
     } finally {
       rmdirSync(lock);
     }
+  }
+
+  /**
+   * pi killed: every long-lived fake `delta` dies at once, and, as Delta
+   * does once a producer's watch and its owner have both exited, each
+   * producer whose watch died has its running turn ended as superseded.
+   * (`killLiveChildren` alone leaves the turns running, as an orphaned
+   * watch that lives on does.)
+   */
+  crash(): void {
+    const lock = this.lock();
+    let killed: {pid: number; producer: string}[] = [];
+    try {
+      const s = this.state();
+      for (const pid of [...s.pids.watch, ...s.pids.mount, ...s.pids.append]) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // gone
+        }
+      }
+      killed = s.watchers ?? [];
+    } finally {
+      rmdirSync(lock);
+    }
+    this.update((s) => {
+      for (const producer of new Set(killed.map((w) => w.producer))) {
+        const p = s.producers[producer];
+        if (p?.turn?.status !== 'running') continue;
+        p.turn.status = 'superseded';
+        s.events.push({
+          thread: p.threadId,
+          producer,
+          event: {
+            type: 'producer.turn',
+            sequence: p.turn.sequence,
+            status: 'superseded',
+          },
+        });
+      }
+      s.watchers = [];
+    });
   }
 
   cleanup(): void {

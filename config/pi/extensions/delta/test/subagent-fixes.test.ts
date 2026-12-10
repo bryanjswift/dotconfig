@@ -20,6 +20,7 @@ import type {ExtensionFactory} from '@earendil-works/pi-coding-agent';
 import {createDeltaCli} from '../cli.ts';
 import {formatStatus} from '../slash.ts';
 import {removeStaleJournals} from '../store.ts';
+import {startSubagentRecorder} from '../subagents.ts';
 import {
   contiguous,
   type FakeDelta,
@@ -28,6 +29,7 @@ import {
   simpleRun,
   sleep,
   stateFile,
+  testConfig,
   waitFor,
   withFake,
 } from './helpers.ts';
@@ -35,7 +37,9 @@ import {
   childDone,
   childRecords,
   childThreads,
+  crash,
   kinds,
+  livePids,
   type Parent,
   parentReady,
   root,
@@ -643,5 +647,206 @@ describe('a subagent is not harmed (R4-8, R4-10, R4-13)', () => {
       await shutdown(parent);
       const took = Date.now() - started;
       assert.ok(took < 1500, `shutdown took ${took} ms`);
+    }));
+});
+
+describe('what a killed pi left of a subagent (R4-9, R4-11, R4-14)', () => {
+  it('closes a subagent whose turn Delta ended once nothing of it is left to send (R4-9)', () =>
+    withFake(async (fake, sessions) => {
+      const a = startParent(fake, sessions, {pid: 3_999_970});
+      await parentReady(a);
+      const child = new Subagent('child-1', a.root).load(a.registry);
+      child.start('Task before the crash');
+      child.answer('Answer that reached Delta');
+      await waitFor(
+        () => (fake.producer('child-1')?.records.length ?? 0) >= 3,
+        'the content recorded',
+      );
+      await sleep(150);
+      crash(fake, a);
+      assert.equal(fake.producer('child-1')?.turn?.status, 'superseded');
+
+      const b = startParent(fake, sessions, {pid: 3_999_971});
+      await waitFor(
+        () => b.session.status().connection === 'connected',
+        'the session connected',
+      );
+      await childDone(b, 'the leftover closed');
+      // Its `delta` processes are gone; the session's own run on.
+      await waitFor(
+        () =>
+          livePids(fake, 'watch').length === 1 &&
+          livePids(fake, 'append').length === 1,
+        'only the session’s delta processes',
+      );
+      assert.ok(!existsSync(path.join(fake.stateDir, 'child-1.lock')));
+      await shutdown(b);
+    }));
+
+  it('closes a subagent whose journal holds only what Delta has (R4-9)', () =>
+    withFake(async (fake, sessions) => {
+      const a = startParent(fake, sessions, {pid: 3_999_972});
+      await parentReady(a);
+      const child = new Subagent('child-1', a.root).load(a.registry);
+      child.start('Done task');
+      child.answer('Done answer');
+      await waitFor(
+        () => (fake.producer('child-1')?.records.length ?? 0) >= 3,
+        'the content recorded',
+      );
+      await sleep(150);
+      // Killed with the turn closed on disk and the journal not yet
+      // compacted.
+      // biome-ignore lint/suspicious/noExplicitAny: shaping what the crash leaves
+      const session = entryOf(a, 'child-1')?.session as any;
+      session.store.state.openTurn = undefined;
+      session.store.saveState();
+      crash(fake, a);
+
+      const b = startParent(fake, sessions, {pid: 3_999_973});
+      await waitFor(
+        () => b.session.status().connection === 'connected',
+        'the session connected',
+      );
+      await childDone(b, 'the leftover closed');
+      // Its `delta` processes are gone; the session's own run on.
+      await waitFor(
+        () =>
+          livePids(fake, 'watch').length === 1 &&
+          livePids(fake, 'append').length === 1,
+        'only the session’s delta processes',
+      );
+      assert.ok(!existsSync(path.join(fake.stateDir, 'child-1.lock')));
+      await shutdown(b);
+    }));
+
+  it('records no subagent and reports nothing at exit where delta isn’t installed (R4-11)', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions, {
+        config: {deltaBinary: path.join(fake.root, 'no-such-delta')},
+      });
+      simpleRun(parent.session, parent.host, 'a prompt', 'an answer');
+      await waitFor(
+        () => parent.session.status().connection === 'not_installed',
+        'delta found missing',
+      );
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.run('A task', 'An answer');
+      await sleep(200);
+      await shutdown(parent);
+      assert.deepEqual(stateFiles(fake, 'child-1'), []);
+      assert.deepEqual(parent.stderr, []);
+      assert.deepEqual(parent.host.stderr, [], 'nothing for the session');
+      assert.deepEqual(parent.host.notes, []);
+      // The session's own records are journalled all the same (S6.1).
+      assert.ok(
+        stateFiles(fake, 'session-1').includes('session-1.journal.jsonl'),
+      );
+    }));
+
+  it('says nothing at exit about a session’s records where delta isn’t installed (R4-11)', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host} = newSession(fake, {
+        sessionFile: '/tmp/session.jsonl',
+        checkout: REPO_CHECKOUT(root(fake)),
+        config: {deltaBinary: path.join(fake.root, 'no-such-delta')},
+      });
+      sessions.push(session);
+      simpleRun(session, host, 'a prompt', 'an answer');
+      await waitFor(
+        () => session.status().connection === 'not_installed',
+        'delta found missing',
+      );
+      assert.ok(session.queued > 0, 'records were journalled (S6.1)');
+      await session.shutdown();
+      assert.deepEqual(host.stderr, []);
+      assert.deepEqual(host.notes, []);
+    }));
+
+  it('reports nothing at exit for a subagent that started before delta was found missing (R4-11)', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions, {
+        config: {deltaBinary: path.join(fake.root, 'no-such-delta')},
+      });
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      simpleRun(parent.session, parent.host, 'a prompt', 'an answer');
+      child.run('A task', 'An answer');
+      await waitFor(
+        () => parent.session.status().connection === 'not_installed',
+        'delta found missing',
+      );
+      await sleep(200);
+      await shutdown(parent);
+      assert.deepEqual(parent.stderr, []);
+      assert.deepEqual(parent.host.stderr, []);
+    }));
+
+  it('starts no recorder for a session that couldn’t take its lock (R4-14)', () =>
+    withFake(async (fake, sessions) => {
+      const notDir = path.join(fake.root, 'not-a-directory');
+      writeFileSync(notDir, '');
+      const {session} = newSession(fake, {
+        sessionFile: '/tmp/session.jsonl',
+        config: {stateDir: path.join(notDir, 'state')},
+      });
+      sessions.push(session);
+      assert.equal(session.status().connection, 'error');
+      const registry = new Map<string, ExtensionFactory>();
+      const recorder = startSubagentRecorder({
+        parent: session,
+        config: testConfig(fake, {stateDir: path.join(notDir, 'state')}),
+        sessionId: 'session-1',
+        sessionFile: '/tmp/session.jsonl',
+        cwd: fake.root,
+        notify: () => {},
+        registry,
+      });
+      assert.equal(recorder, undefined);
+      assert.equal(registry.size, 0);
+    }));
+
+  it('shows one notice in all about subagents, also for a finished one’s worktree (R4-14)', () =>
+    withFake(async (fake, sessions) => {
+      // The session's `worktree attach` is slow, so a subagent finishes
+      // before the session's worktree exists, and the session attaches it
+      // to the subagent's thread later, which fails.
+      fake.script({
+        delays: {'worktree attach': 800},
+        childAttachError: {code: 'failed', message: 'no', retryable: false},
+      });
+      const parent = startParent(fake, sessions);
+      simpleRun(parent.session, parent.host, 'parent', 'answer');
+      // A problem with another subagent first: the one notice.
+      const broken = new Subagent('child-x', parent.root).load(parent.registry);
+      broken.throwFrom = 'header';
+      broken.run('anything', 'anything');
+      assert.equal(parent.notes.length, 1);
+      await waitFor(
+        () => parent.session.status().threadId !== undefined,
+        'the session’s thread',
+      );
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.run('A quick task', 'Done');
+      await childDone(parent);
+      await waitFor(
+        () => parent.session.status().mount.state === 'mounted',
+        'the session mounted',
+      );
+      await waitFor(
+        () =>
+          fake
+            .calls()
+            .some(
+              (c) => c.includes('attach') && c.some((a) => a.includes('#s=')),
+            ),
+        'the attach to the subagent’s thread',
+      );
+      await sleep(1000);
+      assert.equal(parent.notes.length, 1, parent.notes.join('\n'));
+      assert.deepEqual(
+        parent.host.notes.filter((n) => /subagent/.test(n.message)),
+        [],
+      );
+      await shutdown(parent);
     }));
 });

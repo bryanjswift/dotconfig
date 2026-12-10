@@ -196,8 +196,9 @@ or with this in `~/.pi/agent/delta.json`:
 `PI_DELTA=1` turns it on even when the file turns it off. It stays inactive
 in a `--no-session` session, and in a session that another running pi process
 is already syncing. On a computer where `delta` isn't installed it sends
-nothing and says nothing: the footer shows `Δ○`, and `/delta status` says
-that `delta` can't be run.
+nothing and says nothing, not even at exit about what wasn't sent, and
+records no subagents: the footer shows `Δ○`, and `/delta status` says
+that `delta` can't be run. The session's own records are still journalled.
 
 It sends nothing on its own. A session is uploaded when its checkout's
 `.delta/settings.json` chooses a syncing [mode](#modes), or when you run
@@ -355,8 +356,8 @@ When pi exits, it waits up to `shutdownFlushMs` for Delta to acknowledge
 what's queued, and stops waiting early when waiting can't help (signed out,
 offline, paused, sending not allowed, or a refusal from Delta that can't be
 noted in the journal); then pi exits at once. Records
-still unsent are reported in one line on stderr and sent when the session is
-resumed. If pi exited partway through a turn and Delta has ended that turn
+still unsent are reported in one line on stderr (unless `delta` can't be
+run) and sent when the session is resumed. If pi exited partway through a turn and Delta has ended that turn
 since, Delta refuses the rest of it, so the rest is recorded again as a new
 turn, with the same messages and tool calls. That includes what pi handed to
 Delta without hearing back: Delta answers a record sent twice the same way

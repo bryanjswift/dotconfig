@@ -500,6 +500,11 @@ export class DeltaSession {
   /** Subagents' controllers, told when this thread or its worktree appears. */
   private readonly childListeners = new Set<() => void>();
   private subagentInfo: () => SubagentStatus;
+  /**
+   * Reports a problem with a subagent's thread under the one notice about
+   * subagents (S11.6); a notice of its own until a recorder sets it.
+   */
+  private subagentProblem: ((message: string) => void) | undefined;
   /** A subagent's `worktree attach` is running. */
   private attaching = false;
   /** Delta refused this subagent's thread for good (`identity_mismatch`). */
@@ -566,6 +571,11 @@ export class DeltaSession {
   private pauseDraining = false;
   /** The journal couldn't be written: nothing more is sent this process. */
   private journalBroken = false;
+  /**
+   * The last try to reach Delta found `delta` can't be run (S3.5): nothing
+   * is said about what wasn't sent, and no subagent is recorded.
+   */
+  private deltaMissing = false;
   /** Turns whose rejected `idle` was replaced by a fresh one. */
   private readonly idleRetried = new Set<number>();
   /**
@@ -835,6 +845,11 @@ export class DeltaSession {
     this.resolveModeReady();
     if (this.journalBroken) this.refreshStatusLine();
     else this.setConn('idle');
+    // Records left by a pi that was killed, which Delta turned out to have
+    // already: nothing to send, so it closes without connecting. A
+    // subagent's own run starts in the same pi event that started this
+    // controller, so this never closes one that is about to run.
+    this.maybeDrained();
     this.maybeConnect();
     // Other sessions' leftovers are the parent's to stop (`cleanup`); its
     // own were stopped from the constructor.
@@ -1297,6 +1312,8 @@ export class DeltaSession {
   subagentPolicy(): 'record' | 'skip' | undefined {
     if (this.inert || this.stopped || this.closing) return 'skip';
     if (this.journalBroken || !this.config.recordSubagents) return 'skip';
+    // `delta` can't be run here: nothing would be sent (S3.5).
+    if (this.deltaMissing) return 'skip';
     const state = this.store.state;
     if (state.paused) return 'skip';
     if (state.threadId || state.shared) return 'record';
@@ -1325,13 +1342,31 @@ export class DeltaSession {
     this.subagentInfo = info;
   }
 
+  /** Where a problem with a subagent's thread is reported (S11.6). */
+  setSubagentProblem(report: (message: string) => void): void {
+    this.subagentProblem = report;
+  }
+
   /**
    * What resuming the session does for the records still unsent:
    * `resend` sends them; `never` can't, because Delta refused this thread
-   * for good.
+   * for good; `quiet` means nothing is said about them: `delta` can't be run
+   * here (S3.5), for this controller or its parent, or the journal couldn't
+   * be written, which was reported when it happened.
    */
-  unsentOutlook(): 'resend' | 'never' {
+  unsentOutlook(): 'resend' | 'never' | 'quiet' {
+    if (this.journalBroken || this.deltaMissing) return 'quiet';
+    if (this.child?.parent.deltaMissing) return 'quiet';
     return this.refusedForGood ? 'never' : 'resend';
+  }
+
+  /**
+   * This controller does nothing for this pi process: another one holds the
+   * session's lock, the lock couldn't be taken, or it is a subagent's
+   * session opened on its own.
+   */
+  get dormant(): boolean {
+    return this.inert;
   }
 
   /** A run is open: between `agent_start` and `agent_settled`. */
@@ -1609,6 +1644,9 @@ export class DeltaSession {
         this.setConn('connected');
         void this.capture.retryOwed();
         if (mount) this.startMountInBackground();
+        // A subagent left over from a pi that was killed may have nothing
+        // left to send once Delta's own end of its turn is known.
+        this.maybeDrained();
         return true;
       }
       this.setConn('error', {message: 'Could not settle on a Delta thread'});
@@ -1941,7 +1979,10 @@ export class DeltaSession {
       this.childAttaches.delete(target);
       void this.call(() => this.cli.worktreeAttach(reference, target)).then(
         (r) => {
-          if (!r.ok && r.error.code !== 'stopped') {
+          if (r.ok || r.error.code === 'stopped') return;
+          const message = `the session's worktree could not be attached to it: ${r.error.message}`;
+          if (this.subagentProblem) this.subagentProblem(message);
+          else {
             this.notifyOnce(
               'child-attach',
               `Delta: a subagent's thread could not get the session's worktree (${r.error.message}).`,
@@ -3463,7 +3504,9 @@ export class DeltaSession {
       if (!this.inert) {
         await this.capture.close(); // before `cli.close` would kill its `stop`
         await this.flushForShutdown(this.nowFn() + this.timing.shutdownFlushMs);
-        const report = !this.journalBroken && this.sendingAllowed();
+        // Nothing is said where `delta` can't be run (S3.5).
+        const report =
+          !this.journalBroken && !this.deltaMissing && this.sendingAllowed();
         this.markStopped();
         this.cli.close();
         // Let a running operation notice; then stop whatever is left.
@@ -3590,6 +3633,8 @@ export class DeltaSession {
   private setConn(conn: ConnectionState, error?: StatusError): void {
     this.conn = conn;
     this.error = error;
+    if (conn === 'not_installed') this.deltaMissing = true;
+    else if (conn === 'connected') this.deltaMissing = false;
     this.wakeWaiters();
     if (
       error &&

@@ -149,8 +149,10 @@ export function startSubagentRecorder(
 ): SubagentRecorder | undefined {
   const registry = options.registry ?? childExtensionRegistry();
   if (!registry) return undefined;
-  // Another pi process syncs this session, and records its subagents.
-  if (options.parent.status().connection === 'inactive') return undefined;
+  // Another pi process syncs this session, and records its subagents; or
+  // this one can't (its state directory can't be used, or it is itself a
+  // subagent's session).
+  if (options.parent.dormant) return undefined;
   const recorder = new SubagentRecorder(options, registry);
   recorder.start();
   return recorder;
@@ -195,6 +197,7 @@ export class SubagentRecorder {
     this.registry.set(this.key, this.factory);
     process.on('exit', this.backstop);
     this.options.parent.setSubagentStatus(() => this.status());
+    this.options.parent.setSubagentProblem((message) => this.problem(message));
     void this.options.parent.whenModeReady().then(() => {
       this.modeKnown = true;
       for (const entry of this.entries.values()) this.decided(entry);
@@ -243,8 +246,9 @@ export class SubagentRecorder {
     let unsent = 0;
     let refused = 0;
     for (const session of sessions) {
-      if (session.unsentOutlook() === 'never') refused += session.queued;
-      else unsent += session.queued;
+      const outlook = session.unsentOutlook();
+      if (outlook === 'never') refused += session.queued;
+      else if (outlook === 'resend') unsent += session.queued;
     }
     const records = (n: number) =>
       `${n} record${n === 1 ? '' : 's'} of this session's subagents ${n === 1 ? 'was' : 'were'} not sent`;

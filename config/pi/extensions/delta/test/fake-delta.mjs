@@ -30,6 +30,8 @@
 //   watchExitAfterReady: true     thread watch exits right after `ready`
 //   watchIgnoreTerm: true         thread watch ignores SIGTERM
 //   watchReadyDelayMs: n          thread watch waits n ms before `ready`
+//   childAttachError: {...}       worktree attach to a child thread prints
+//                                 this error, exit 1 (the attach is made)
 //   delays: {"<group> <command>": n}  one-shot commands wait n ms first;
 //                                 their PIDs go to oneshot-pids.jsonl
 //   capture: {                    `thread capture`; its PIDs go to
@@ -685,6 +687,11 @@ async function main() {
       if (w && !w.attached.includes(threadId)) w.attached.push(threadId);
       return undefined;
     });
+    const childError = script().childAttachError;
+    if (command === 'attach' && childError) {
+      const isChild = withLock((s) => !!norm(s).threads[threadId]?.parent);
+      if (isChild) fail(childError);
+    }
     if (conflict) {
       fail(
         {
@@ -1150,6 +1157,10 @@ async function watch() {
     norm(s);
     s.pids.watch.push(process.pid);
     threadId = resolve(s, threadId);
+    // Whose turn Delta ends when this watch and pi are both gone (`crash`
+    // in the tests' helpers).
+    s.watchers ??= [];
+    s.watchers.push({pid: process.pid, producer: key(source, externalId)});
     const t = s.threads[threadId];
     if (!t) return undefined;
     return {

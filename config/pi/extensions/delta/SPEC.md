@@ -78,7 +78,10 @@ When requirements conflict, the earlier one wins.
   syncs it. The second does nothing and `/delta` there says which process
   owns the session.
 - **S3.5** Where `delta` isn't installed, the extension sends nothing and
-  shows no error or notice. The footer shows the not-connected state, and
+  shows no error or notice, and pi prints nothing about unsent records when
+  it exits, also in a repository that opted in to syncing. The session's
+  records are still journalled (S6.1); its subagents aren't recorded or
+  journalled (limit: L15.17). The footer shows the not-connected state, and
   `/delta status` says that `delta` can't be run.
 - **S3.6** A malformed `delta.json`, or a bad value in it, produces one
   warning naming the problem, and the default is used for that value.
@@ -146,7 +149,8 @@ When requirements conflict, the earlier one wins.
   (offline, signed out, paused, not syncing, or a refusal can't be noted in
   the journal); nor for a subagent's records when the session that started
   it can't send for one of these reasons. Anything still unsent is
-  reported in one line on stderr and sent when the session is resumed.
+  reported in one line on stderr, except where `delta` can't be run
+  (S3.5), and sent when the session is resumed.
 - **S6.5** If Delta ended a turn while pi was gone and therefore refuses the
   rest of it, the rest is recorded again as a new turn, with the same messages
   and tool calls. The user is told once. This includes agent output that was
@@ -293,8 +297,12 @@ When requirements conflict, the earlier one wins.
   (`/delta pause`). No call is told to Delta as started after it ended.
 - **S11.8** What a subagent said that wasn't sent before pi exited is sent
   the next time its parent session is opened. pi reports the number in one
-  line on stderr when it exits; records Delta refuses for good are reported
-  as not going to be sent.
+  line on stderr when it exits, except where `delta` can't be run (S3.5);
+  records Delta refuses for good are reported as not going to be sent. Such
+  a subagent's recording closes as soon as nothing of it is left to send,
+  also when Delta had already ended its turn or had everything it left: no
+  `delta` process stays for it, and `/delta status` doesn't count it as
+  recording.
 - **S11.9** A subagent's session file opened directly as a pi session isn't
   recorded as a thread of its own, whether or not the subagent was recorded,
   and `/delta` says that it is a subagent's session. A subagent's session is
@@ -417,6 +425,10 @@ say that they exist.
   `PI_SUBAGENTS_DIR` is set, as `extensions/subagents.ts` sets it, and only
   in that directory; a copy of its file opened from elsewhere is recorded
   like any session.
+- **L15.17** Whether `delta` can be run is learnt from the session's first
+  try to reach Delta. A subagent started before that try fails is recorded
+  into its journal, and kept like any subagent's unsent records (S6.8),
+  though nothing about it is printed at exit (S3.5).
 
 ## 16. Where the code doesn't yet meet this document
 
