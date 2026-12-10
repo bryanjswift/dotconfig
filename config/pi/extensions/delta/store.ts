@@ -123,6 +123,26 @@ export interface PersistedState {
   owner?: {pid: number; children: ChildRecord[]};
   /** Children of earlier, dead owners, kept until each is verified gone. */
   orphans?: ChildRecord[];
+  /**
+   * Set when this session is a subagent's, recorded as a child thread by the
+   * session that started it (`subagents.ts`): a session opened on its own
+   * never syncs a state that has it.
+   */
+  child?: ChildThreadState;
+}
+
+/** What a subagent's state adds; `threadId` above holds its `reference`. */
+export interface ChildThreadState {
+  /** The session that started the subagent. */
+  parentSessionId: string;
+  /** The child thread's name, from the subagent's first prompt. */
+  name: string;
+  /** Created with `--shared-worktrees`: it works in the parent's checkout. */
+  shared: boolean;
+  /** The child thread's `thread_id`, for `thread show` and `thread tree`. */
+  id?: string;
+  /** The parent's worktree, once the child thread is known to have it. */
+  worktree?: string;
 }
 
 export function emptyState(sessionId: string): PersistedState {
@@ -194,6 +214,14 @@ function parseState(raw: string, sessionId: string): PersistedState {
     paused: data.paused === true,
     shared: data.shared === true,
     orphans: Array.isArray(data.orphans) ? data.orphans : [],
+    child:
+      data.child && typeof data.child.parentSessionId === 'string'
+        ? {
+            ...data.child,
+            name: typeof data.child.name === 'string' ? data.child.name : '',
+            shared: data.child.shared === true,
+          }
+        : undefined,
   };
 }
 
@@ -1222,6 +1250,8 @@ export async function cleanupOrphans(
     if (signal?.aborted) break;
     if (!name.endsWith('.json') || name === skip) continue;
     const file = path.join(dir, name);
+    // A session this process holds (a subagent's) stops its own leftovers.
+    if (readLockPid(file.replace(/\.json$/, '.lock')) === selfPid) continue;
     const state = readState(file);
     if (!state) continue;
     const candidates = orphanCandidates(state, selfPid, ops);
@@ -1232,6 +1262,8 @@ export async function cleanupOrphans(
     if (result.gone.size === 0) continue;
 
     const lockFile = file.replace(/\.json$/, '.lock');
+    // Taken meanwhile by this process: taking it again would take it over.
+    if (readLockPid(lockFile) === selfPid) continue;
     let lock: LockResult;
     try {
       lock = acquireLockFile(lockFile, selfPid, ops);
@@ -1258,6 +1290,56 @@ export async function cleanupOrphans(
     }
   }
   return killed;
+}
+
+/** A subagent's saved state, if `sessionId` has one in `dir`. */
+export function savedChildState(
+  dir: string,
+  sessionId: string,
+): ChildThreadState | undefined {
+  const state = readState(path.join(dir, `${safeId(sessionId)}.json`));
+  return typeof state?.child?.parentSessionId === 'string'
+    ? state.child
+    : undefined;
+}
+
+/**
+ * Subagents of `parentSessionId` (see `ChildThreadState`) whose journal still
+ * holds records, and whose lock no live process other than `selfPid` holds:
+ * their session IDs.
+ */
+export function subagentLeftovers(
+  dir: string,
+  parentSessionId: string,
+  selfPid: number,
+  isAlive: IsAlive = pidAlive,
+): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const withRecords = new Set<string>();
+  for (const name of names) {
+    const base = journalBase(name);
+    if (!base) continue;
+    try {
+      if (statSync(path.join(dir, name)).size > 0) withRecords.add(base);
+    } catch {
+      // gone
+    }
+  }
+  const found: string[] = [];
+  for (const base of withRecords) {
+    const state = readState(path.join(dir, `${base}.json`));
+    if (state?.child?.parentSessionId !== parentSessionId) continue;
+    if (typeof state.sessionId !== 'string') continue;
+    const holder = readLockPid(path.join(dir, `${base}.lock`));
+    if (holder !== undefined && holder !== selfPid && isAlive(holder)) continue;
+    found.push(state.sessionId);
+  }
+  return found;
 }
 
 /**

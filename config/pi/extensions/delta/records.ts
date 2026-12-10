@@ -47,6 +47,11 @@ export interface MessageUpdate {
   /** Assigned once, when the record is created; see `withMessageId`. */
   messageId?: string;
   content: ContentBlock[];
+  /**
+   * `delta.sender.external_id` names the producer that sent a user message:
+   * a subagent's prompts come from the session that started it.
+   */
+  _meta?: {delta: {sender: {external_id: string}}};
 }
 
 export interface ToolLocation {
@@ -353,10 +358,17 @@ function contentBlocks(
 /** A user message as the model saw it. `undefined` when it has no content. */
 export function userMessageUpdate(
   message: PiMessage,
+  sender?: string,
 ): MessageUpdate | undefined {
   const content = contentBlocks(message.content);
   if (content.length === 0) return undefined;
-  return {sessionUpdate: 'user_message', content};
+  return sender
+    ? {
+        sessionUpdate: 'user_message',
+        content,
+        _meta: {delta: {sender: {external_id: sender}}},
+      }
+    : {sessionUpdate: 'user_message', content};
 }
 
 /** The plain text of a user message, for deriving a title. */

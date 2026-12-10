@@ -66,6 +66,8 @@ export interface MountOptions {
   onChange(): void;
   /** A mount child started (with its reference) or ended. */
   onPid(pid: number | undefined, reference: string | undefined): void;
+  /** The worktree was attached to the thread (`attached`). */
+  onAttached?(): void;
 }
 
 function describe(error: DeltaError): string {
@@ -80,6 +82,8 @@ function worktreeId(reference: string): string {
 export class MountManager {
   state: MountState = 'off';
   reason: string | undefined;
+  /** The worktree this start attached to the thread, once it has. */
+  attached: string | undefined;
   private child: LineChild | undefined;
   private childReference: string | undefined;
   private stopped = false;
@@ -210,7 +214,9 @@ export class MountManager {
       this.fail(attached.error);
       return;
     }
-    this.spawn(attached.value.reference || reference, threadId, root);
+    this.attached = attached.value.reference || reference;
+    this.options.onAttached?.();
+    this.spawn(this.attached, threadId, root);
   }
 
   /** The checkout turned out to be bound to another worktree: adopt it, once. */

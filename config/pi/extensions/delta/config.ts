@@ -58,7 +58,21 @@ export interface DeltaConfig {
   shutdownFlushMs: number;
   /** Days before the files of a session that never got a thread are deleted. */
   journalRetentionDays: number;
+  /**
+   * Whether the conversations of `@nicknisi/pi-subagents` subagents started
+   * while the session syncs are recorded as child threads of its thread
+   * (see `subagents.ts`).
+   */
+  recordSubagents: boolean;
 }
+
+/**
+ * The tool of `@nicknisi/pi-subagents` that runs subagents. While
+ * `recordSubagents` is on, the session doesn't capture this call's edits:
+ * overlapping captures are all credited, so each subagent edit, captured
+ * against the subagent's own thread, would be credited to it too.
+ */
+export const SUBAGENT_TOOL = 'dispatch';
 
 /** The Delta recording contract this extension was written against. */
 export const CONTRACT_VERSION = 8;
@@ -80,6 +94,7 @@ export function defaultConfig(agentDir: string): DeltaConfig {
     stateDir: path.join(agentDir, 'delta'),
     shutdownFlushMs: 15_000,
     journalRetentionDays: 30,
+    recordSubagents: true,
   };
 }
 
@@ -199,6 +214,11 @@ function applyFile(
     if (typeof data.attributeEdits === 'boolean') {
       config.attributeEdits = data.attributeEdits;
     } else bad('attributeEdits', 'true or false');
+  }
+  if (data.recordSubagents !== undefined) {
+    if (typeof data.recordSubagents === 'boolean') {
+      config.recordSubagents = data.recordSubagents;
+    } else bad('recordSubagents', 'true or false');
   }
   if (data.toolOutputLimit !== undefined) {
     const v = data.toolOutputLimit;

@@ -55,11 +55,19 @@
 //   message, and replies over 65,536 characters: these are recorded when
 //   their message ends (other replies and thinking stream, see `session.ts`)
 // - tool calls made from inside another tool
-// - subagents' conversations: their sessions don't load this extension
+// - edits a `worktree: true` subagent makes, until its patch is applied
+//
+// Subagents started by `dispatch` (`@nicknisi/pi-subagents`, loaded by
+// `extensions/subagents.ts`) don't load this file. `subagents.ts` here adds a
+// factory to that package's registry of extensions for children, found on
+// `globalThis` without importing it, and records each subagent of a session
+// that syncs as a child thread of the session's thread, decided once when
+// the subagent starts. `"recordSubagents": false` turns it off.
 //
 // This file is wiring only: pi events in, calls to the controller in
-// `session.ts` out, plus the command (`slash.ts`) and the transcript block
-// for others' activity (`render.ts`). Everything starts at `session_start`
+// `session.ts` out, plus the command (`slash.ts`), the transcript block
+// for others' activity (`render.ts`) and the subagents' recorder
+// (`subagents.ts`). Everything starts at `session_start`
 // and stops at `session_shutdown`. Only two event handlers wait on `delta`.
 // `tool_call` waits for `thread capture start` before a tool that can write
 // files, for at most a second, and only while the checkout is mounted
@@ -84,6 +92,7 @@ import type {PiMessage} from './records.ts';
 import {registerActivityRenderer} from './render.ts';
 import {type DeltaSession, type Host, startDeltaSession} from './session.ts';
 import {registerDeltaCommand} from './slash.ts';
+import {type SubagentRecorder, startSubagentRecorder} from './subagents.ts';
 
 /** `details` of the custom message that carries other participants' activity. */
 export interface DeltaActivityDetails {
@@ -143,6 +152,7 @@ export default function delta(pi: ExtensionAPI): void {
   if (!enabled) return;
 
   let session: DeltaSession | undefined;
+  let subagents: SubagentRecorder | undefined;
   /** Why there is no session, for `/delta`. */
   let inactive = 'it has not started.';
   const reported = new Set<string>();
@@ -159,18 +169,34 @@ export default function delta(pi: ExtensionAPI): void {
       }
       const fresh = warnings.filter((w) => !reported.has(w));
       for (const w of fresh) reported.add(w);
+      const host = makeHost(pi, ctx);
+      const sessionId = ctx.sessionManager.getSessionId();
+      const sessionFile = ctx.sessionManager.getSessionFile();
       session = startDeltaSession({
         config,
         warnings: fresh,
-        sessionId: ctx.sessionManager.getSessionId(),
-        sessionFile: ctx.sessionManager.getSessionFile(),
+        sessionId,
+        sessionFile,
         cwd: ctx.cwd,
-        host: makeHost(pi, ctx),
+        host,
         sessionName: pi.getSessionName(),
       });
       if (!session) {
         inactive =
           'there is no session file (--no-session), so nothing can be attached to a Delta thread.';
+      } else if (config.recordSubagents && sessionFile) {
+        try {
+          subagents = startSubagentRecorder({
+            parent: session,
+            config,
+            sessionId,
+            sessionFile,
+            cwd: ctx.cwd,
+            notify: (message) => host.notify(message, 'warning'),
+          });
+        } catch (err) {
+          console.error(`Delta: recording subagents failed to start: ${err}`);
+        }
       }
     } catch (err) {
       session = undefined;
@@ -208,8 +234,12 @@ export default function delta(pi: ExtensionAPI): void {
   });
   pi.on('session_shutdown', async () => {
     const s = session;
+    const r = subagents;
     session = undefined;
+    subagents = undefined;
     inactive = 'it has shut down.';
-    await s?.shutdown();
+    // Before the subagents package aborts its runs: each subagent's turn is
+    // closed and flushed alongside this session's records.
+    await Promise.all([s?.shutdown(), r?.shutdown()]);
   });
 }

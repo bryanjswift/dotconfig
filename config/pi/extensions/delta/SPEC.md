@@ -229,7 +229,8 @@ When requirements conflict, the earlier one wins.
 - **S10.3** Attribution needs Delta to be told before the tool runs, so pi
   waits for one `delta` command before each such tool call: tens of
   milliseconds normally, never more than one second. After that the tool runs
-  anyway and that call may go unattributed.
+  anyway and that call may go unattributed. (A subagent's first tool call can
+  wait longer: S11.7.)
 - **S10.4** A tool call is never delayed when attribution can't work: the
   setting is off, the session isn't syncing, is paused, or the checkout's
   files aren't syncing.
@@ -257,8 +258,19 @@ When requirements conflict, the earlier one wins.
   ends: finished, aborted, failed, or cut off by pi exiting. A subagent run
   that pi resumes continues the same child thread.
 - **S11.6** Recording subagents changes nothing in how they are set up or
-  run. A failure to record one never stops or delays it, and produces at most
-  one notice per session.
+  run. A failure to record one never stops it or changes what it does, and
+  produces at most one notice per session.
+- **S11.7** A subagent's thread is set up when the subagent starts, and its
+  first tool call often comes before that is done. So that the call's edits
+  can be attributed (S11.4), a tool call that could write files waits for the
+  setup, for at most five seconds, and then runs whether or not it finished.
+  Tool calls of a subagent that isn't recorded, or whose edits can't be
+  attributed, never wait.
+- **S11.8** What a subagent said that wasn't sent before pi exited is sent
+  the next time its parent session is opened. pi reports the number in one
+  line on stderr when it exits.
+- **S11.9** A subagent's session file opened directly as a pi session isn't
+  recorded as a thread of its own, and `/delta` says why.
 
 ## 12. What the user sees
 
@@ -277,9 +289,10 @@ When requirements conflict, the earlier one wins.
 
 ## 13. Not getting in the way
 
-- **S13.1** No pi event waits on Delta, with two exceptions: a tool call may
-  wait up to one second (S10.3), and exiting may wait up to `shutdownFlushMs`
-  (S6.4).
+- **S13.1** No pi event waits on Delta, with three exceptions: a tool call
+  may wait up to one second (S10.3), a subagent's tool call may wait up to
+  five seconds while its thread is set up (S11.7), and exiting may wait up to
+  `shutdownFlushMs` (S6.4).
 - **S13.2** A session that isn't syncing exits as fast as one without the
   extension. A syncing one adds no more than the wait in S6.4.
 - **S13.3** No `delta` process started by a session outlives it. Processes
@@ -348,6 +361,13 @@ say that they exist.
   edits aren't attributed.
 - **L15.12** While it runs, each recorded subagent adds two `delta`
   processes.
+- **L15.13** With subagents recorded, the parent's tool call that starts them
+  isn't named for their edits (S11.4). An edit a subagent makes while its own
+  tool call couldn't be registered with Delta is then attributed to no tool
+  call.
+- **L15.14** A subagent started while its parent session has no thread and
+  can't get one (offline throughout) is sent only after the session has been
+  closed and opened again.
 
 ## 16. Where the code doesn't yet meet this document
 
@@ -364,7 +384,9 @@ Kept current until empty. As of 2026-12-10:
 - **S10.6**: a failed "tool call ended" message to Delta isn't retried.
 - **S13.3**: a `deltaBinary` that is a wrapper script can leave its child
   running after a timeout.
-- **S11** is being built and hasn't been reviewed.
+- **S11** hasn't been reviewed. **S11.4** failed in the one run against
+  Delta: a subagent's edit was attributed to no tool call. S11.7 is the fix
+  and hasn't been run against Delta.
 
 ## 17. What has been checked against Delta itself
 
@@ -374,11 +396,12 @@ Against the real service, as of 2026-12-10:
 - **Checked:** recording, resume, crash recovery, takeover, others' activity,
   pause, the session lock, `/reload`, `/new`, exit times, file sync, private
   and organization sharing, unsharing, invitations, and organization mode from
-  `.delta/settings.json`. Child threads and edit attribution were checked with
-  the `delta` tool directly, not yet through pi.
+  `.delta/settings.json`. A subagent's conversation was recorded as a child
+  thread through pi (two runs). Edit attribution was checked with the `delta`
+  tool directly, not yet through pi.
 - **Not yet checked:** streaming (S5.3), recording refused turns again (S6.5,
-  S6.6), edit attribution through pi (section 10), subagents (section 11),
-  continuing in a new thread (S6.7), signed-out and offline behaviour, and pi
+  S6.6), edit attribution through pi (section 10, S11.4), several subagents at once
+  and a subagent cut off by pi exiting (S11.5), continuing in a new thread (S6.7), signed-out and offline behaviour, and pi
   1.9.0.
 - **Can't be checked with one account:** what an invited person or another
   member of the organization sees, and a real second person taking over a

@@ -37,6 +37,7 @@ function snapshot(over: Partial<StatusSnapshot> = {}): StatusSnapshot {
     mount: {state: 'mounted', reason: undefined, reference: 'wt-1'},
     hasCheckout: true,
     attribution: {state: 'on'},
+    subagents: {state: 'on', recorded: 0, recording: 0},
     paused: false,
     pausePending: false,
     openTurn: undefined,
@@ -200,6 +201,29 @@ describe('formatStatus', () => {
       assert.ok(text.split('\n').includes(line), `${line}\n---\n${text}`);
     }
     assert.doesNotMatch(text, /Error/);
+  });
+
+  it('counts subagent threads, or says why there are none', () => {
+    const line = (subagents: StatusSnapshot['subagents']) =>
+      formatStatus(snapshot({subagents}))
+        .split('\n')
+        .find((l) => l.startsWith('Subagents:'));
+    assert.equal(
+      line({state: 'on', recorded: 2, recording: 1}),
+      'Subagents: 2 threads recorded in this session, 1 recording now',
+    );
+    assert.equal(
+      line({state: 'on', recorded: 1, recording: 0}),
+      'Subagents: 1 thread recorded in this session, 0 recording now',
+    );
+    assert.equal(
+      line({state: 'off_by_setting'}),
+      'Subagents: not recorded (recordSubagents is false in delta.json)',
+    );
+    assert.equal(
+      line({state: 'unavailable'}),
+      'Subagents: not recorded (the subagents package is not loaded)',
+    );
   });
 
   it('says why files are not synced and how to fix an error', () => {

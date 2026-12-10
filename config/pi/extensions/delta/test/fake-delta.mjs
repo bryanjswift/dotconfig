@@ -56,6 +56,18 @@
 // mounted on it, and mounting a different worktree there fails; a thread
 // takes one worktree per repository.
 //
+// Child threads follow the live child probe (contract section 11):
+// `thread create --parent P --name N [--shared-worktrees]` takes no audience
+// (`--organization` with `--parent` is a usage error, exit 2), follows the
+// root's visibility, and prints a `reference` (`<root>#s=<key>`) that
+// `status`, `append`, `watch`, `capture`, `share` and `worktree attach`
+// accept as well as its `thread_id`. The same external ID under another
+// parent, or of a top-level thread, is `identity_mismatch`. A shared child
+// copies the parent's attached worktrees at creation and never follows
+// later attaches. `capture start` on a child with no worktree is
+// `checkout_inactive`. Sharing a child shares its root; unsharing one is
+// refused.
+//
 // Turns follow the contract's turn protocol: a `running` record takes over
 // whatever turn is running in the thread, any producer's, and a watch sees
 // `producer.turn` events only for its own producer (events stored with a
@@ -217,6 +229,25 @@ function urlOf(t) {
 
 const key = (source, externalId) => `${source}|${externalId}`;
 
+/** A thread's ID from its ID or, for a child, its reference. */
+function resolve(s, given) {
+  if (!given) return given;
+  if (s.threads?.[given]) return given;
+  const shareKey = given.split('#s=')[1];
+  if (!shareKey) return given;
+  const found = Object.values(s.threads ?? {}).find(
+    (t) => t.shareKey === shareKey,
+  );
+  return found ? found.id : given;
+}
+
+/** The top of a thread's tree. */
+function rootOf(s, t) {
+  let r = t;
+  while (r?.parent && s.threads[r.parent]) r = s.threads[r.parent];
+  return r;
+}
+
 function producerInfo(p) {
   if (!p) return null;
   return {
@@ -281,10 +312,104 @@ async function main() {
     const externalId = flag('--external-id');
     const organization = flag('--organization');
     const visibility = flag('--visibility');
+    const parentGiven = flag('--parent');
+    const name = flag('--name');
+    const shared = bool('--shared-worktrees');
+    const isolated = bool('--isolated-worktrees');
+    if (parentGiven !== undefined) {
+      if (organization !== undefined) {
+        usage(
+          "the argument '--parent <THREAD>' cannot be used with '--organization <ORG_ID>'",
+        );
+      }
+      if (shared && isolated) {
+        usage(
+          "the argument '--shared-worktrees' cannot be used with '--isolated-worktrees'",
+        );
+      }
+      const result = withLock((s) => {
+        norm(s);
+        const parentId = resolve(s, parentGiven);
+        const parent = s.threads[parentId];
+        if (!parent) return {error: 'not_visible'};
+        const k = key(source, externalId);
+        const existing = s.producers[k];
+        if (existing) {
+          const t = s.threads[existing.threadId];
+          if (t.parent !== parentId) {
+            return {
+              error: 'identity_mismatch',
+              message: t.parent
+                ? 'this producer identity is bound to a child of another parent'
+                : 'this producer identity is bound to a top-level thread',
+            };
+          }
+          return {thread_id: t.id, created: false, reference: t.reference};
+        }
+        s.counter++;
+        const id = `thread-${s.counter}`;
+        const shareKey = `k${s.counter}`;
+        const root = rootOf(s, parent);
+        const t = {
+          id,
+          parent: parentId,
+          reference: `${root.id}#s=${shareKey}`,
+          shareKey,
+          url: null,
+          items: [],
+          title: name && name.trim() !== '' ? name : null,
+          createdAt: Date.now(),
+          worktrees: shared ? [...(parent.worktrees ?? [])] : [],
+          worktreeMode: shared ? 'shared' : isolated ? 'isolated' : 'none',
+          agentSpawned: true,
+        };
+        s.threads[id] = t;
+        s.producers[k] = {
+          source,
+          externalId,
+          threadId: id,
+          nextSequence: 1,
+          records: [],
+          turn: null,
+          turns: [],
+        };
+        return {thread_id: id, created: true, reference: t.reference};
+      });
+      if (result.error === 'not_visible') {
+        fail({
+          code: 'not_visible',
+          reason: 'not_visible',
+          message:
+            'this thread is not known locally; retry when Delta can reach the server',
+          retryable: false,
+        });
+      }
+      if (result.error) {
+        fail({
+          code: 'failed',
+          reason: result.error,
+          message: result.message,
+          retryable: false,
+        });
+      }
+      out({operation: 'created', ...result});
+      return;
+    }
     const result = withLock((s) => {
       norm(s);
       const k = key(source, externalId);
       const existing = s.producers[k];
+      if (existing && s.threads[existing.threadId]?.parent) {
+        return {
+          error: {
+            code: 'failed',
+            reason: 'identity_mismatch',
+            message:
+              'this producer identity is bound to a child of another parent',
+            retryable: false,
+          },
+        };
+      }
       if (existing) {
         const t = s.threads[existing.threadId];
         if (organization) t.organization = organization;
@@ -314,6 +439,7 @@ async function main() {
       };
       return {thread_id: id, created: true};
     });
+    if (result.error) fail(result.error);
     out({operation: 'created', ...result});
     return;
   }
@@ -321,8 +447,8 @@ async function main() {
     if (failFirst('status')) fail(disconnected, 1, true);
     const source = flag('--source');
     const externalId = flag('--external-id');
-    const threadId = argv[0];
     const s = norm(readState());
+    const threadId = resolve(s, argv[0]);
     const t = s.threads[threadId];
     if (!t) {
       fail(
@@ -338,19 +464,27 @@ async function main() {
     }
     const p = s.producers[key(source, externalId)];
     const url = urlOf(t);
+    // A child has no audience of its own: it follows its root's.
+    const audience = rootOf(s, t).visibility;
     out({
       operation: 'status',
       thread_id: threadId,
       title: t.title,
       url,
-      visibility: url && !script().noVisibility ? t.visibility : null,
+      visibility: url && !script().noVisibility ? audience : null,
       upload: {
         state: url && uploaded(t) ? 'uploaded' : 'queued',
         organization_id: t.organization,
         error: null,
       },
       access: {state: url ? 'granted' : 'local_only', is_owner: true},
-      worktrees: {status: 'available', items: []},
+      worktrees: {
+        status: 'available',
+        items: (t.worktrees ?? []).map((w) => ({
+          reference: `${w}#t=${w}-timeline.1`,
+          checkouts: [],
+        })),
+      },
       producer: producerInfo(p) ?? {
         source,
         external_id: externalId,
@@ -377,13 +511,20 @@ async function main() {
     group === 'thread' &&
     (command === 'share' || command === 'unshare' || command === 'invite')
   ) {
-    const threadId = argv[0];
+    const given = argv[0];
     const emails = argv.slice(1).filter((a) => !a.startsWith('--'));
     flag('--visibility');
+    let threadId = given;
     const result = withLock((s) => {
       norm(s);
-      const t = s.threads[threadId];
+      threadId = resolve(s, given);
+      let t = s.threads[threadId];
       if (!t) return undefined;
+      if (t.parent) {
+        if (command === 'unshare') return {subthread: true};
+        // Sharing a child shares the whole tree, from its root.
+        t = rootOf(s, t);
+      }
       if (command === 'unshare' && !uploaded(t)) return {noRecord: true};
       // Sharing and inviting upload the thread first if needed.
       t.url ??= `https://delta.dev/join/${threadId}`;
@@ -419,6 +560,18 @@ async function main() {
     });
     if (!result) {
       fail({code: 'not_visible', message: 'no such thread', retryable: false});
+    }
+    if (result.subthread) {
+      fail(
+        {
+          code: 'invalid_reference',
+          reason: 'invalid_reference',
+          message: 'unshare the parent thread, not one of its subthreads',
+          retryable: false,
+        },
+        1,
+        true,
+      );
     }
     if (result.noRecord) {
       fail(
@@ -486,12 +639,14 @@ async function main() {
     return;
   }
   if (group === 'worktree' && (command === 'attach' || command === 'detach')) {
-    const threadId = flag('--thread');
+    const given = flag('--thread');
+    let threadId = given;
     const reference = argv[0];
     const id = reference.split('#')[0];
     const ref = (wid) => `${wid}#t=${wid}-timeline.1`;
     const conflict = withLock((s) => {
       norm(s);
+      threadId = resolve(s, given);
       const t = s.threads[threadId];
       const w = s.worktrees.find((x) => x.id === id);
       if (t) t.worktrees ??= [];
@@ -624,14 +779,19 @@ async function capture() {
   if (error) fail(error);
   const known = withLock((s) => {
     norm(s);
-    if (!s.threads[threadId]) return false;
+    const id = resolve(s, threadId);
+    const t = s.threads[id];
+    if (!t) return false;
+    if (start && t.parent && (t.worktrees ?? []).length === 0) {
+      return 'checkout_inactive';
+    }
     const found = s.captures.find(
       (c) =>
-        c.threadId === threadId &&
+        c.threadId === id &&
         c.externalId === externalId &&
         c.toolCallId === toolCallId,
     );
-    const entry = found ?? {threadId, externalId, toolCallId};
+    const entry = found ?? {threadId: id, externalId, toolCallId};
     if (!found) s.captures.push(entry);
     if (start) {
       entry.ownerPid = Number(ownerPid ?? process.ppid);
@@ -645,6 +805,15 @@ async function capture() {
   if (!known) {
     fail({code: 'not_visible', message: 'no such thread', retryable: false});
   }
+  if (known === 'checkout_inactive') {
+    fail({
+      code: 'checkout_inactive',
+      reason: 'checkout_inactive',
+      message:
+        "none of the thread's checkouts is mounted here, so its edits can't be captured",
+      retryable: false,
+    });
+  }
   if (start && sc.startReplyDelayMs) await sleep(sc.startReplyDelayMs);
   out({operation: start ? 'capture_started' : 'capture_stopped'});
 }
@@ -652,9 +821,10 @@ async function capture() {
 // ---------------------------------------------------------------------------
 // thread append
 
-function appendOne(line, source, externalId, threadId) {
+function appendOne(line, source, externalId, given) {
   return withLock((s) => {
     norm(s);
+    const threadId = resolve(s, given);
     const k = key(source, externalId);
     const p = s.producers[k];
     const t = s.threads[threadId];
@@ -893,11 +1063,12 @@ async function watch() {
   const source = flag('--source');
   const externalId = flag('--external-id');
   flag('--participate');
-  const threadId = argv[0];
   if (failFirst('watch')) fail(disconnected);
+  let threadId = argv[0];
   const start = withLock((s) => {
     norm(s);
     s.pids.watch.push(process.pid);
+    threadId = resolve(s, threadId);
     const t = s.threads[threadId];
     if (!t) return undefined;
     return {

@@ -216,6 +216,19 @@ function describeAttribution({attribution}: StatusSnapshot): string {
   }
 }
 
+function describeSubagents({subagents}: StatusSnapshot): string {
+  switch (subagents.state) {
+    case 'off_by_setting':
+      return 'not recorded (recordSubagents is false in delta.json)';
+    case 'unavailable':
+      return 'not recorded (the subagents package is not loaded)';
+    case 'on': {
+      const n = subagents.recorded;
+      return `${n} thread${n === 1 ? '' : 's'} recorded in this session, ${subagents.recording} recording now`;
+    }
+  }
+}
+
 function describeMode(s: StatusSnapshot): string {
   if (!s.mode) return 'not worked out yet';
   if (s.continuing) {
@@ -240,6 +253,7 @@ export function formatStatus(s: StatusSnapshot): string {
     `Queued records: ${s.queued}`,
     `File sync: ${describeFileSync(s)}`,
     `Edit attribution: ${describeAttribution(s)}`,
+    `Subagents: ${describeSubagents(s)}`,
     `Paused: ${s.pausePending ? 'after the current turn' : s.paused ? 'yes' : 'no'}`,
   ];
   if (s.error) {

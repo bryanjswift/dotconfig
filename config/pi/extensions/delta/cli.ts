@@ -86,11 +86,27 @@ export interface DeltaCli {
     CliResult<{signedIn: boolean; accountId?: string; login?: string}>
   >;
   orgCurrent(): Promise<CliResult<{id: string; name?: string}>>;
-  threadCreate(options: {
-    externalId: string;
-    organization: string;
-    visibility: 'private' | 'organization';
-  }): Promise<CliResult<{threadId: string; created: boolean}>>;
+  /**
+   * A top-level thread with its audience, or (with `parent`) a child thread,
+   * which takes no audience: it follows the parent's.
+   */
+  threadCreate(
+    options:
+      | {
+          externalId: string;
+          organization: string;
+          visibility: 'private' | 'organization';
+        }
+      | {
+          externalId: string;
+          parent: string;
+          name: string;
+          /** `--shared-worktrees`; otherwise the child has no worktrees. */
+          sharedWorktrees: boolean;
+        },
+  ): Promise<
+    CliResult<{threadId: string; created: boolean; reference?: string}>
+  >;
   threadStatus(
     threadId: string,
     externalId: string,
@@ -592,7 +608,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
         'org current',
       ),
 
-    threadCreate: ({externalId, organization, visibility}) =>
+    threadCreate: (create) =>
       map(
         [
           'thread',
@@ -600,15 +616,31 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
           '--source',
           source,
           '--external-id',
-          externalId,
-          '--organization',
-          organization,
-          '--visibility',
-          visibility,
+          create.externalId,
+          ...('parent' in create
+            ? [
+                '--parent',
+                create.parent,
+                '--name',
+                create.name,
+                ...(create.sharedWorktrees ? ['--shared-worktrees'] : []),
+              ]
+            : [
+                '--organization',
+                create.organization,
+                '--visibility',
+                create.visibility,
+              ]),
         ],
         (v) => {
           const threadId = str(v.thread_id);
-          return threadId ? {threadId, created: v.created === true} : undefined;
+          return threadId
+            ? {
+                threadId,
+                created: v.created === true,
+                reference: str(v.reference),
+              }
+            : undefined;
         },
         'thread create',
       ),

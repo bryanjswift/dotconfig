@@ -46,9 +46,14 @@ export interface FakeState {
       visibility?: string;
       url?: string | null;
       items: Record<string, unknown>[];
-      title?: string;
+      title?: string | null;
       invited?: string[];
       worktrees?: string[];
+      /** Set for a child thread: its parent's ID. */
+      parent?: string;
+      /** A child's reference, `<root>#s=<shareKey>`. */
+      reference?: string;
+      worktreeMode?: 'shared' | 'isolated' | 'none';
     }
   >;
   producers: Record<string, FakeProducer>;
@@ -386,7 +391,7 @@ export const NO_CHECKOUT: CheckoutInfo = {
 
 export function newSession(
   fake: FakeDelta,
-  options: Partial<SessionOptions> & {
+  options: Omit<Partial<SessionOptions>, 'config'> & {
     sessionId?: string;
     checkout?: CheckoutInfo;
     config?: Partial<DeltaConfig>;
