@@ -1,0 +1,626 @@
+#!/usr/bin/env bash
+#
+# Sets up a machine to develop the pi extensions in config/pi from this
+# checkout: a cloud runner's setup script, or a fresh macOS or Linux machine.
+# Run it from anywhere; it finds the repository from its own path:
+#
+#   bash dotconfig/.agents/setup [--no-packages] [--strict]
+#
+# It installs, links or configures:
+#
+# - git, jq, gpg, curl, ShellCheck and shfmt with the system's package
+#   manager (Homebrew on macOS; apt-get, dnf, yum, zypper, pacman or apk on
+#   Linux), using sudo when it isn't root. Only missing commands are
+#   installed, plus the CA certificates that apt-get would leave out and
+#   that curl and git need for HTTPS. With pacman it doesn't refresh the
+#   package lists, because Arch doesn't support installing against newer
+#   lists than the installed packages; run `pacman -Syu` first if pacman
+#   can't find a package. --no-packages skips this step.
+# - Node.js, when `node` is missing or older than pi needs (MIN_NODE below):
+#   Homebrew's or apk's package, or else the official nodejs.org build of
+#   NODE_MAJOR (default 26) in /usr/local, or ~/.local when that isn't
+#   writable. On Linux that build needs libatomic, which is installed when
+#   it's missing.
+# - pi, at the version config/pi pins in devDependencies, and Biome, at the
+#   version biome.json's $schema names, with `npm install -g`. When npm's
+#   global prefix isn't writable they go in ~/.local instead.
+# - config/pi's dependencies (`npm ci`, which also applies its patches), and
+#   config/pi registered as a pi package (`pi install`).
+# - Links into ~/.pi/agent for pi's keybindings, APPEND_SYSTEM.md, subagent
+#   profiles and extension config files, and for the shared AGENTS.md
+#   through ~/.agents/AGENTS.md.
+# - ~/.claude/CLAUDE.md, importing ~/.agents/AGENTS.md, when no CLAUDE.md is
+#   there. Claude Code doesn't read a global AGENTS.md itself.
+# - Links for each skill in config/agents/skills into ~/.agents/skills (pi)
+#   and ~/.claude/skills (Claude Code).
+# - The skills skills-lock.json pins, restored into .agents/skills and linked
+#   into .claude/skills.
+# - pi's trust in this repository, saved in pi's trust.json, so pi loads
+#   its .agents/skills and .pi resources without asking.
+# - The clone's git hooks (core.hooksPath=.githooks).
+#
+# It finishes with `npm run check` in config/pi.
+#
+# It doesn't include config/gitconfig, which turns on commit signing, and it
+# never replaces a file or directory that isn't a symbolic link. It can be
+# run again: tools and links already in place are left alone, while `npm ci`,
+# `pi install`, the skills restore and the type-check run every time.
+#
+# It doesn't install pi-automode, whose classifier settings aren't in this
+# repository, so subagents.ts can't start subagents: on a machine set up only
+# by this script, pi lists the `dispatch` tool but a call to it fails with
+# "Subagents not started".
+#
+# A failed step is reported and the rest still run, so a cloud session can
+# start and show what's missing. The script exits non-zero only when it
+# can't get a usable Node.js, or with --strict when any step failed.
+#
+# Written for bash 3.2 (macOS /bin/bash) as well as newer versions.
+
+set -u
+
+# pi's own engines field.
+MIN_NODE=22.19.0
+NODE_MAJOR=${NODE_MAJOR:-26}
+
+script_dir=$(cd "$(dirname "$0")" && pwd -P)
+repo=$(cd "$script_dir/.." && pwd -P)
+pi_package="$repo/config/pi"
+pi_agent_dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+
+# PATH as the caller has it, before this script adds install folders.
+caller_path=$PATH
+install_packages=1
+strict=0
+failed_steps=()
+
+usage() {
+  sed -n '2,/^$/s/^# \{0,1\}//p' "$0"
+}
+
+while (($# > 0)); do
+  case $1 in
+    --no-packages) install_packages=0 ;;
+    --strict) strict=1 ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      printf 'setup: unknown option %s\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+step() {
+  printf '\n==> %s\n' "$*"
+}
+
+info() {
+  printf '    %s\n' "$*"
+}
+
+warn() {
+  printf 'setup: warning: %s\n' "$*" >&2
+}
+
+fail() {
+  printf 'setup: %s\n' "$*" >&2
+  failed_steps+=("$*")
+}
+
+have() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+# Runs a command as root: directly when this is root, with sudo otherwise.
+as_root() {
+  if [ "$(id -u)" -eq 0 ]; then
+    "$@"
+  elif have sudo; then
+    sudo "$@"
+  else
+    warn "needs root for: $* (no sudo)"
+    return 1
+  fi
+}
+
+# version_at_least <version> <minimum>: both as X.Y.Z, with an optional v.
+version_at_least() {
+  local IFS=.
+  # shellcheck disable=SC2206 # Splitting on dots is the point.
+  local have_parts=(${1#v}) want_parts=(${2#v})
+  local i
+  for i in 0 1 2; do
+    if ((${have_parts[i]:-0} > ${want_parts[i]:-0})); then
+      return 0
+    elif ((${have_parts[i]:-0} < ${want_parts[i]:-0})); then
+      return 1
+    fi
+  done
+  return 0
+}
+
+# link <target> <link path>: makes <link path> a symbolic link to <target>,
+# replacing a link that points elsewhere but nothing else.
+link() {
+  local target=$1 path=$2
+  if [ -L "$path" ]; then
+    if [ "$(readlink "$path")" = "$target" ]; then
+      return 0
+    fi
+    info "relinking $path (was $(readlink "$path"))"
+  elif [ -e "$path" ]; then
+    fail "$path exists and isn't a symbolic link, so it was left alone; link it to $target by hand"
+    return 1
+  fi
+  if mkdir -p "$(dirname "$path")" && ln -sfn "$target" "$path"; then
+    info "linked $path -> $target"
+  else
+    fail "couldn't link $path to $target"
+    return 1
+  fi
+}
+
+detect_package_manager() {
+  if [ "$(uname -s)" = Darwin ]; then
+    have brew && echo brew
+    return
+  fi
+  local pm
+  for pm in apt-get dnf yum zypper pacman apk brew; do
+    if have "$pm"; then
+      echo "$pm"
+      return
+    fi
+  done
+}
+
+# The package that provides a command, for each package manager.
+package_for() {
+  local pm=$1 cmd=$2
+  case $cmd in
+    gpg)
+      case $pm in
+        dnf | yum) echo gnupg2 ;;
+        zypper) echo gpg2 ;;
+        *) echo gnupg ;;
+      esac
+      ;;
+    shellcheck)
+      case $pm in
+        dnf | yum | zypper) echo ShellCheck ;;
+        *) echo shellcheck ;;
+      esac
+      ;;
+    *) echo "$cmd" ;;
+  esac
+}
+
+# pm_install <package manager> <package>...
+pm_install() {
+  local pm=$1
+  shift
+  case $pm in
+    brew) brew install "$@" ;;
+    apt-get) as_root env DEBIAN_FRONTEND=noninteractive \
+      apt-get install -y -q --no-install-recommends "$@" ;;
+    dnf | yum) as_root "$pm" install -y "$@" ;;
+    zypper) as_root zypper --non-interactive install "$@" ;;
+    pacman) as_root pacman -S --noconfirm --needed "$@" ;;
+    apk) as_root apk add --no-cache "$@" ;;
+    *) return 1 ;;
+  esac
+}
+
+# pacman's lists aren't refreshed: `pacman -Sy` followed by an install of
+# some packages is a partial upgrade, which Arch doesn't support and which
+# can break installed programs. Only a full `pacman -Syu` is safe, and that
+# upgrades the whole system, which is the user's call.
+pm_refresh() {
+  case $1 in
+    apt-get) as_root apt-get update -q ;;
+    *) return 0 ;;
+  esac
+}
+
+# What to do when <package manager> couldn't install a package, or nothing.
+pm_install_hint() {
+  case $1 in
+    pacman) printf '; run pacman -Syu and run this again' ;;
+  esac
+}
+
+install_system_packages() {
+  step "System packages"
+  if ((install_packages == 0)); then
+    info "skipped (--no-packages)"
+    return
+  fi
+
+  local missing=() cmd
+  for cmd in git jq gpg curl shellcheck shfmt; do
+    have "$cmd" || missing+=("$cmd")
+  done
+
+  local pm packages=()
+  pm=$(detect_package_manager)
+  for cmd in ${missing[@]+"${missing[@]}"}; do
+    packages+=("$(package_for "$pm" "$cmd")")
+  done
+  # apt-get is told to skip recommended packages, and curl's CA certificates
+  # are one. Without them curl and git can't make an HTTPS connection.
+  if [ "$pm" = apt-get ] && [ ! -e /etc/ssl/certs/ca-certificates.crt ]; then
+    packages+=(ca-certificates)
+  fi
+  if ((${#packages[@]} == 0)); then
+    info "git, jq, gpg, curl, shellcheck and shfmt are installed"
+    return
+  fi
+  if [ -z "$pm" ]; then
+    fail "no supported package manager found; install by hand: ${missing[*]}"
+    return
+  fi
+
+  info "installing with $pm: ${packages[*]}"
+  pm_refresh "$pm" || warn "$pm couldn't refresh its package lists"
+  if pm_install "$pm" "${packages[@]}"; then
+    return
+  fi
+
+  # One unavailable package fails the whole command on most package
+  # managers, so try each on its own to install the rest.
+  local package
+  for package in "${packages[@]}"; do
+    pm_install "$pm" "$package" >/dev/null 2>&1 \
+      || fail "$pm couldn't install $package$(pm_install_hint "$pm")"
+  done
+}
+
+node_is_usable() {
+  have node && have npm && version_at_least "$(node --version)" "$MIN_NODE"
+}
+
+# nodejs.org's Linux builds load libatomic, which minimal images leave out.
+install_libatomic() {
+  if ((install_packages == 0)); then
+    warn "this Node.js needs libatomic, which --no-packages leaves out"
+    return 1
+  fi
+  local pm package
+  pm=$(detect_package_manager)
+  case $pm in
+    apt-get | zypper) package=libatomic1 ;;
+    dnf | yum) package=libatomic ;;
+    *)
+      warn "this Node.js needs libatomic; install it by hand"
+      return 1
+      ;;
+  esac
+  info "installing $package, which this Node.js needs"
+  pm_refresh "$pm" || warn "$pm couldn't refresh its package lists"
+  pm_install "$pm" "$package"
+}
+
+# Installs the latest NODE_MAJOR release from nodejs.org into a prefix,
+# after checking it against the release's SHASUMS256.txt.
+install_node_from_nodejs_org() {
+  local os arch
+  case $(uname -s) in
+    Darwin) os=darwin ;;
+    Linux) os=linux ;;
+    *) return 1 ;;
+  esac
+  case $(uname -m) in
+    x86_64 | amd64) arch=x64 ;;
+    arm64 | aarch64) arch=arm64 ;;
+    *) return 1 ;;
+  esac
+  if ! have curl; then
+    warn "curl is needed to download Node.js"
+    return 1
+  fi
+
+  local prefix=/usr/local
+  if ! { [ "$(id -u)" -eq 0 ] || [ -w "$prefix" ]; }; then
+    prefix="$HOME/.local"
+  fi
+
+  local base="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x"
+  local tmp sums file expected actual
+  tmp=$(mktemp -d) || return 1
+  sums=$(curl -fsSL "$base/SHASUMS256.txt") || {
+    rm -rf "$tmp"
+    return 1
+  }
+  file=$(printf '%s\n' "$sums" \
+    | awk -v want="-${os}-${arch}.tar.gz" '$2 ~ want"$" { print $2; exit }')
+  expected=$(printf '%s\n' "$sums" \
+    | awk -v want="$file" '$2 == want { print $1; exit }')
+  if [ -z "$file" ] || ! curl -fsSL -o "$tmp/$file" "$base/$file"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  if have sha256sum; then
+    actual=$(sha256sum "$tmp/$file" | awk '{print $1}')
+  else
+    actual=$(shasum -a 256 "$tmp/$file" | awk '{print $1}')
+  fi
+  if [ "$actual" != "$expected" ]; then
+    warn "checksum mismatch for $file"
+    rm -rf "$tmp"
+    return 1
+  fi
+
+  info "installing ${file%.tar.gz} into $prefix"
+  mkdir -p "$prefix" \
+    && tar -xz --strip-components=1 --exclude='*/CHANGELOG.md' \
+      --exclude='*/LICENSE' --exclude='*/README.md' -C "$prefix" -f "$tmp/$file"
+  local status=$?
+  rm -rf "$tmp"
+  export PATH="$prefix/bin:$PATH"
+  if [ "$status" -eq 0 ] \
+    && "$prefix/bin/node" --version 2>&1 | grep -q libatomic; then
+    install_libatomic
+  fi
+  return "$status"
+}
+
+ensure_node() {
+  step "Node.js (>= $MIN_NODE)"
+  # An earlier run without root put Node.js in ~/.local, which the caller's
+  # PATH needn't include.
+  if ! node_is_usable && [ -x "$HOME/.local/bin/node" ]; then
+    export PATH="$HOME/.local/bin:$PATH"
+    hash -r
+  fi
+
+  if ! node_is_usable; then
+    if have node; then
+      info "node $(node --version) is older than $MIN_NODE"
+    fi
+    local pm
+    pm=$(detect_package_manager)
+    case $pm in
+      brew) brew install node ;;
+      apk) as_root apk add --no-cache nodejs npm ;;
+    esac
+    # Distribution packages other than these are usually older than pi
+    # needs, so the rest use nodejs.org's build.
+    node_is_usable || install_node_from_nodejs_org
+    hash -r
+  fi
+
+  if ! node_is_usable; then
+    printf 'setup: Node.js %s or newer is needed and could not be installed; install it and run this again.\n' "$MIN_NODE" >&2
+    return 1
+  fi
+  info "node $(node --version), npm $(npm --version)"
+  warn_if_shadowed node "this Node.js, pi and Biome"
+  return 0
+}
+
+# prefer_local_bin <command>: when an earlier run of this script installed
+# <command> into ~/.local/bin, which the caller's PATH needn't include or may
+# list after another copy, runs that one for the rest of this script.
+prefer_local_bin() {
+  local local_copy="$HOME/.local/bin/$1" found
+  [ -x "$local_copy" ] || return 0
+  found=$(command -v "$1")
+  if [ -z "$found" ] || ! [ "$found" -ef "$local_copy" ]; then
+    export PATH="$HOME/.local/bin:$PATH"
+    hash -r
+  fi
+}
+
+# warn_if_shadowed <command> <what>: this script's PATH changes end with it,
+# so says when the caller's own PATH wouldn't find the <command> this script
+# uses first.
+warn_if_shadowed() {
+  local ours theirs
+  ours=$(command -v "$1") || return 0
+  theirs=$(PATH=$caller_path command -v "$1")
+  if [ -z "$theirs" ] || ! [ "$theirs" -ef "$ours" ]; then
+    warn "put ${ours%/*} first on PATH to use $2 after setup${theirs:+, ahead of $theirs}"
+  fi
+}
+
+# npm_global <command> <package spec>: installs into npm's global prefix, or
+# into ~/.local when that isn't writable, and makes sure the rest of this
+# script runs the <command> it installed rather than another one earlier on
+# PATH.
+npm_global() {
+  local cmd=$1 spec=$2 prefix
+  prefix=$(npm prefix -g)
+  if [ -w "$prefix" ] && { [ ! -e "$prefix/lib" ] || [ -w "$prefix/lib" ]; }; then
+    npm install -g --no-fund --no-audit "$spec" || return
+  else
+    info "$prefix isn't writable, installing into ~/.local"
+    prefix="$HOME/.local"
+    npm install -g --prefix "$prefix" --no-fund --no-audit "$spec" || return
+  fi
+
+  local installed="$prefix/bin/$cmd" found
+  hash -r
+  found=$(command -v "$cmd")
+  if [ -z "$found" ] || ! [ "$found" -ef "$installed" ]; then
+    export PATH="$prefix/bin:$PATH"
+    hash -r
+  fi
+  warn_if_shadowed "$cmd" "$spec"
+}
+
+# json_field <file> <key>...: prints a nested string value from a JSON file.
+json_field() {
+  node -e '
+    let value = require(process.argv[1]);
+    for (const key of process.argv.slice(2)) value = value?.[key];
+    if (typeof value === "string") console.log(value);
+  ' "$@"
+}
+
+install_pi() {
+  step "pi"
+  local want current=
+  want=$(json_field "$pi_package/package.json" \
+    devDependencies @earendil-works/pi-coding-agent)
+  if [ -z "$want" ]; then
+    fail "config/pi/package.json doesn't pin @earendil-works/pi-coding-agent"
+    return
+  fi
+  prefer_local_bin pi
+  if have pi; then
+    current=$(pi --version 2>/dev/null)
+  fi
+  if [ "$current" = "$want" ]; then
+    info "pi $current"
+    warn_if_shadowed pi "pi $want"
+    return
+  fi
+  npm_global pi "@earendil-works/pi-coding-agent@$want" \
+    || fail "couldn't install pi $want"
+}
+
+install_biome() {
+  step "Biome"
+  local want
+  want=$(sed -n 's#.*biomejs.dev/schemas/\([0-9.]*\)/schema.json.*#\1#p' \
+    "$repo/biome.json")
+  if [ -z "$want" ]; then
+    fail "biome.json's \$schema doesn't name a Biome version"
+    return
+  fi
+  prefer_local_bin biome
+  if have biome && biome --version 2>/dev/null | grep -q "$want"; then
+    info "biome $want"
+    warn_if_shadowed biome "Biome $want"
+    return
+  fi
+  npm_global biome "@biomejs/biome@$want" || fail "couldn't install Biome $want"
+}
+
+install_pi_package() {
+  step "config/pi dependencies and pi package"
+  (cd "$pi_package" && npm ci --no-fund --no-audit) \
+    || fail "npm ci failed in config/pi; subagents.ts and claude-subscription.ts won't load"
+  if have pi; then
+    pi install "$pi_package" </dev/null || fail "pi install $pi_package failed"
+  else
+    fail "pi isn't installed, so config/pi wasn't registered as a pi package"
+  fi
+}
+
+# Uses the pi that `npm ci` installs in config/pi, so it needs that step.
+trust_project() {
+  step "pi project trust"
+  if (cd "$pi_package" && node --input-type=module -e '
+    import {ProjectTrustStore, getAgentDir} from "@earendil-works/pi-coding-agent";
+    const store = new ProjectTrustStore(getAgentDir());
+    if (store.get(process.argv[1]) !== true) store.set(process.argv[1], true);
+  ' "$repo"); then
+    info "pi trusts $repo"
+  else
+    fail "couldn't save pi's trust in $repo; run /trust in pi there"
+  fi
+}
+
+link_pi_config() {
+  step "pi configuration links in $pi_agent_dir"
+  link "$pi_package/keybindings.json" "$pi_agent_dir/keybindings.json"
+  link "$pi_package/APPEND_SYSTEM.md" "$pi_agent_dir/APPEND_SYSTEM.md"
+  link "$pi_package/agents" "$pi_agent_dir/agents"
+  link "$pi_package/claude-sdk.json" "$pi_agent_dir/claude-sdk.json"
+  link "$pi_package/pi-exa.json" "$pi_agent_dir/pi-exa.json"
+  link "$repo/config/agents/AGENTS.md" "$HOME/.agents/AGENTS.md"
+  link "$HOME/.agents/AGENTS.md" "$pi_agent_dir/AGENTS.md"
+}
+
+# Claude Code reads the shared AGENTS.md only through an import in its own
+# global instructions file. One that's already there is left as it is.
+create_claude_instructions() {
+  step "Claude Code instructions"
+  local file="$HOME/.claude/CLAUDE.md"
+  if [ -e "$file" ] || [ -L "$file" ]; then
+    info "$file exists, so it was left as it is"
+    return
+  fi
+  if mkdir -p "$(dirname "$file")" && printf '%s\n' '@~/.agents/AGENTS.md' >"$file"; then
+    info "created $file, which imports ~/.agents/AGENTS.md"
+  else
+    fail "couldn't create $file"
+  fi
+}
+
+link_shared_skills() {
+  step "Shared skills from config/agents/skills"
+  local skill name
+  for skill in "$repo"/config/agents/skills/*/; do
+    [ -f "$skill/SKILL.md" ] || continue
+    skill=${skill%/}
+    name=$(basename "$skill")
+    link "$skill" "$HOME/.agents/skills/$name"
+    link "$skill" "$HOME/.claude/skills/$name"
+  done
+}
+
+restore_locked_skills() {
+  step "Skills pinned in skills-lock.json"
+  (cd "$repo" && DO_NOT_TRACK=1 npx -y skills install --frozen-lockfile \
+    -a pi -a claude-code </dev/null) \
+    || fail "couldn't restore the skills in skills-lock.json"
+}
+
+configure_git_hooks() {
+  step "git hooks"
+  if git -C "$repo" config core.hooksPath .githooks; then
+    info "core.hooksPath=.githooks"
+  else
+    fail "couldn't set core.hooksPath"
+  fi
+}
+
+check_pi_package() {
+  step "Type-check config/pi"
+  if (cd "$pi_package" && npm run --silent check); then
+    info "npm run check passed"
+  else
+    fail "npm run check failed in config/pi"
+  fi
+}
+
+install_system_packages
+if ! ensure_node; then
+  exit 1
+fi
+install_pi
+install_biome
+install_pi_package
+trust_project
+link_pi_config
+create_claude_instructions
+link_shared_skills
+restore_locked_skills
+configure_git_hooks
+check_pi_package
+
+step "Summary"
+for cmd in node npm pi biome shellcheck shfmt jq gpg; do
+  if have "$cmd"; then
+    info "$cmd: $(command -v "$cmd")"
+  else
+    info "$cmd: missing"
+  fi
+done
+if ((${#failed_steps[@]} > 0)); then
+  printf '\nsetup: %d step(s) failed:\n' "${#failed_steps[@]}" >&2
+  printf '  - %s\n' "${failed_steps[@]}" >&2
+  ((strict == 0)) || exit 1
+else
+  printf '\nsetup: done. pi needs a provider login (pi auth) before it can run.\n'
+  if ! grep -qs pi-automode "$pi_agent_dir/settings.json"; then
+    printf 'setup: pi-automode is not installed, so pi cannot start subagents: its dispatch tool fails when called.\n'
+  fi
+fi

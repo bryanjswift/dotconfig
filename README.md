@@ -148,6 +148,15 @@ harnesses. Link each one into `~/.agents/skills`, which pi reads, and into
 keybindings. pi doesn't load it until it's set up; see
 [config/pi/README.md](config/pi/README.md#setup).
 
+[.agents/setup](.agents/setup) does that setup, the skill links above
+and the git hooks in one step, for a cloud runner or a fresh macOS or Linux
+machine where this checkout is only used to develop pi extensions. It also
+installs Node.js, pi and the lint tools when they're missing, trusts this
+repository in pi, and leaves out `config/gitconfig`. Its header comment
+lists what it changes.
+
+    bash ~/Documents/code/dotconfig/.agents/setup
+
 ### Agent observability
 
 [`agento11y`](https://github.com/grafana/agento11y) sends coding agent
