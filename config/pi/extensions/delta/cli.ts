@@ -7,7 +7,12 @@
 // that `worktree mount` prints a multi-line error object, so line output is
 // fed through an accumulator that joins lines until they parse.
 
-import {type ChildProcess, execFile, spawn} from 'node:child_process';
+import {
+  type ChildProcess,
+  execFile,
+  execFileSync,
+  spawn,
+} from 'node:child_process';
 import {createInterface} from 'node:readline';
 
 export interface DeltaError {
@@ -326,6 +331,89 @@ interface RawResult {
   error?: DeltaError;
 }
 
+/**
+ * The processes started, directly or not, by `pid`, from a `pid ppid` table
+ * as `ps -A -o pid=,ppid=` prints it.
+ */
+export function descendants(pid: number, table: string): number[] {
+  const children = new Map<number, number[]>();
+  for (const line of table.split('\n')) {
+    const [p, pp] = line.trim().split(/\s+/).map(Number);
+    if (!p || pp === undefined || Number.isNaN(pp)) continue;
+    const list = children.get(pp) ?? [];
+    list.push(p);
+    children.set(pp, list);
+  }
+  const found: number[] = [];
+  const queue = [pid];
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    for (const child of children.get(next) ?? []) {
+      if (found.includes(child) || child === pid) continue;
+      found.push(child);
+      queue.push(child);
+    }
+  }
+  return found;
+}
+
+const PS_ARGS = ['-A', '-o', 'pid=,ppid='];
+
+/**
+ * Kills `child` and whatever it started: a `deltaBinary` that is a wrapper
+ * script may run the CLI as its child rather than replace itself with it.
+ * The processes are listed before any is killed, since a process whose
+ * parent died is no longer found under it. Where they can't be listed (no
+ * `ps`), only `child` is killed. `sync` lists them before returning, for
+ * shutdown.
+ */
+function killTree(
+  child: ChildProcess,
+  signal: NodeJS.Signals,
+  sync = false,
+): void {
+  const pid = child.pid;
+  const kill = (table: string) => {
+    const pids = pid === undefined ? [] : descendants(pid, table);
+    try {
+      child.kill(signal);
+    } catch {
+      // gone
+    }
+    for (const p of pids) {
+      try {
+        process.kill(p, signal);
+      } catch {
+        // gone
+      }
+    }
+  };
+  if (pid === undefined || process.platform === 'win32') {
+    kill('');
+    return;
+  }
+  if (sync) {
+    let table = '';
+    try {
+      table = execFileSync('ps', PS_ARGS, {
+        encoding: 'utf8',
+        timeout: 2000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+    } catch {
+      // only the child, then
+    }
+    kill(table);
+    return;
+  }
+  try {
+    execFile('ps', PS_ARGS, {timeout: 2000}, (_err, stdout) =>
+      kill(String(stdout ?? '')),
+    );
+  } catch {
+    kill('');
+  }
+}
+
 function lastLine(text: string): string {
   const lines = text.trim().split('\n');
   return (lines[lines.length - 1] ?? '').replace(/^delta:\s*/, '');
@@ -357,17 +445,19 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
         return;
       }
       let child: ChildProcess | undefined;
+      // Killed at the time limit with whatever it started (`killTree`).
+      let timedOut = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         child = execFile(
           binary,
           ['--json', ...args],
           {
             cwd: options.cwd,
-            timeout: limit.timeoutMs,
-            killSignal: limit.killSignal,
             maxBuffer: 64 * 1024 * 1024,
           },
           (err, stdout, stderr) => {
+            clearTimeout(timer);
             if (child) inflight.delete(child);
             const out = String(stdout ?? '');
             const errText = String(stderr ?? '');
@@ -401,7 +491,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
               });
               return;
             }
-            if (e.killed) {
+            if (timedOut) {
               resolve({
                 code: null,
                 stdout: out,
@@ -435,6 +525,12 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
         return;
       }
       inflight.add(child);
+      const started = child;
+      timer = setTimeout(() => {
+        timedOut = true;
+        killTree(started, limit.killSignal);
+      }, limit.timeoutMs);
+      timer.unref?.();
     });
 
   const run = async (
@@ -704,13 +800,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
 
     close() {
       closed = true;
-      for (const child of inflight) {
-        try {
-          child.kill('SIGTERM');
-        } catch {
-          // gone
-        }
-      }
+      for (const child of inflight) killTree(child, 'SIGTERM', true);
       inflight.clear();
     },
 

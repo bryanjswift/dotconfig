@@ -216,8 +216,12 @@ can name the call that changed a line. This covers every tool except pi's
 read-only `read`, `grep`, `find` and `ls`, and only while the checkout's files
 are syncing. With it on, pi waits for one short `delta` command (tens of
 milliseconds) before each tool call that can write files, and for no longer
-than a second: after that the tool runs, and that call may go unattributed. If
-the command fails or times out three times in a row, the session stops
+than a second: after that the tool runs, and that call may go unattributed.
+When several tool calls that can write files run at once, Delta credits each
+of them with the others' edits too. If telling Delta that a call ended fails,
+pi tells it again whenever a run ends and when it reconnects, and until then
+edits are credited to that call too and `/delta status` says so. If the
+command fails or times out three times in a row, the session stops
 attributing edits and says so once. `"attributeEdits": false` in `delta.json`
 turns this off.
 

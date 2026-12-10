@@ -18,6 +18,13 @@
 // only a whole capture (start and stop) does, so a `stop` that always fails
 // counts too. A `delta` that can't be run, or has no `thread capture`, turns
 // capture off at once and quietly.
+//
+// A `stop` that fails or is killed may leave the capture open, and Delta
+// would then credit the call with later edits. It is kept and run again,
+// with the time the call really ended, whenever every capture is ended (at
+// the end of a run, a teardown or shutdown) and when the session connects
+// again (`retryOwed`), until it succeeds. The user is told once; until then
+// `/delta status` says so. Delta ends pi's captures when pi exits.
 
 import {
   type CliResult,
@@ -60,7 +67,12 @@ export type Attribution =
   | {state: 'not_mounted'}
   /** `delta` can't be run, or has no `thread capture`. */
   | {state: 'unsupported'}
-  | {state: 'turned_off'; reason: string};
+  | {state: 'turned_off'; reason: string}
+  /**
+   * Delta hasn't been told that a tool call ended, so edits made now may be
+   * credited to it.
+   */
+  | {state: 'stop_pending'; calls: number};
 
 export interface EditCaptureOptions {
   cli: Pick<DeltaCli, 'captureStart' | 'captureStop'>;
@@ -73,6 +85,8 @@ export interface EditCaptureOptions {
   target(): CaptureTarget | undefined;
   /** Capture gave up after errors. Called at most once. */
   onTurnedOff(message: string): void;
+  /** A `stop` failed and is kept to be run again. */
+  onStopOwed(message: string): void;
   now(): number;
 }
 
@@ -90,6 +104,12 @@ export class EditCapture {
   /** By tool call ID, until that call's `stop` has exited. */
   private readonly captures = new Map<string, Capture>();
   private readonly options: EditCaptureOptions;
+  /** By tool call ID: `stop`s that failed, with when their call ended. */
+  private readonly owed = new Map<
+    string,
+    {call: Capture['call']; endedAt: number}
+  >();
+  private retrying: Promise<void> | undefined;
   private failures = 0;
   private off: Attribution | undefined;
   private closed = false;
@@ -130,11 +150,42 @@ export class EditCapture {
   }
 
   /**
-   * Ends every capture, and resolves once no capture command is running. Takes
-   * at most the two timeouts.
+   * Ends every capture, runs the `stop`s that failed before again, and
+   * resolves once no capture command is running. Takes at most the start
+   * timeout and twice the stop timeout.
    */
   async endAll(): Promise<void> {
     await Promise.all([...this.captures.values()].map((c) => this.end(c)));
+    await this.retryOwed();
+  }
+
+  /**
+   * Runs each `stop` that failed again, with the time its call ended; one
+   * that succeeds is done with. Resolves, never rejects, within the stop
+   * timeout.
+   */
+  retryOwed(): Promise<void> {
+    if (this.owed.size === 0) return Promise.resolve();
+    this.retrying ??= Promise.all(
+      [...this.owed].map(async ([id, {call, endedAt}]) => {
+        const result = await this.run(() =>
+          this.options.cli.captureStop({
+            ...call,
+            endedAt,
+            timeoutMs: this.options.timing.captureStopTimeoutMs,
+          }),
+        );
+        if (result.ok || !owedAfter(result.error)) this.owed.delete(id);
+      }),
+    ).then(
+      () => {
+        this.retrying = undefined;
+      },
+      () => {
+        this.retrying = undefined;
+      },
+    );
+    return this.retrying;
   }
 
   /** `endAll`, and nothing is captured from now on. For shutdown. */
@@ -145,6 +196,8 @@ export class EditCapture {
 
   attribution(mounted: boolean): Attribution {
     if (!this.options.enabled) return {state: 'off_by_setting'};
+    if (this.owed.size > 0)
+      return {state: 'stop_pending', calls: this.owed.size};
     if (this.off) return this.off;
     return {state: mounted ? 'on' : 'not_mounted'};
   }
@@ -181,6 +234,16 @@ export class EditCapture {
         timeoutMs: this.options.timing.captureStopTimeoutMs,
       }),
     );
+    if (!result.ok && owedAfter(result.error)) {
+      this.owed.set(capture.call.toolCallId, {call: capture.call, endedAt});
+      try {
+        this.options.onStopOwed(
+          `Delta: Delta couldn't be told that a tool call ended (${result.error.message}), so edits made from now on may be credited to it in \`delta blame\`. pi tells it again when the session reconnects; Delta also ends the call's capture when pi exits.`,
+        );
+      } catch {
+        // nowhere to report it
+      }
+    }
     // After a killed start this only tidies up, and says nothing either way
     // about whether capture works.
     if (started !== 'yes') return;
@@ -218,4 +281,17 @@ export class EditCapture {
       // nowhere to report it
     }
   }
+}
+
+/**
+ * Whether a failed `stop` may have left its capture open and is worth
+ * running again: not when `delta` can't run it at all, nor when pi is
+ * exiting (Delta ends the captures then).
+ */
+function owedAfter(error: DeltaError): boolean {
+  return (
+    error.code !== 'not_installed' &&
+    error.code !== 'unknown_command' &&
+    error.code !== 'stopped'
+  );
 }

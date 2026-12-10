@@ -244,6 +244,9 @@ When requirements conflict, the earlier one wins.
 - **S10.5** Repeated failures turn attribution off for the rest of the session
   with one notice. `/delta status` says whether edits are being attributed.
 - **S10.6** No edit may be attributed to a tool call that had already ended.
+  When Delta can't be told that a call ended, it is told again, with the
+  time the call ended, until it can be. Until then the user has been told
+  once, and `/delta status` doesn't say attribution is on. (Limit: L15.15.)
 
 ## 11. Subagents
 
@@ -305,7 +308,9 @@ When requirements conflict, the earlier one wins.
 - **S13.3** No `delta` process started by a session outlives it. Processes
   left behind by a pi that was killed are cleaned up by the next pi that
   opens any session, those of the session it opens before it connects, and
-  only processes this extension started are ever stopped.
+  only processes this extension started are ever stopped. A command that is
+  stopped is stopped with whatever it started, so a `deltaBinary` may be a
+  wrapper script.
 - **S13.4** `/reload`, `/new`, `/resume` and `/fork` leave exactly one set of
   `delta` processes for the session that is then current.
 - **S13.5** No error in the extension may reach pi as an uncaught error.
@@ -378,6 +383,9 @@ say that they exist.
 - **L15.14** A subagent started while its parent session has no thread and
   can't get one (offline throughout) is sent only after the session has been
   closed and opened again.
+- **L15.15** While Delta can't be told that a tool call ended (S10.6), edits
+  made in the checkout are credited to that call, until Delta can be told or
+  pi exits.
 
 ## 16. Where the code doesn't yet meet this document
 
@@ -385,9 +393,6 @@ Kept current until empty. As of 2026-12-10:
 
 - **S8.5**: two cases remain in which unsharing reports success without
   confirmation from Delta.
-- **S10.6**: a failed "tool call ended" message to Delta isn't retried.
-- **S13.3**: a `deltaBinary` that is a wrapper script can leave its child
-  running after a timeout.
 - **S11** hasn't been reviewed. **S11.4** failed in the one run against
   Delta: a subagent's edit was attributed to no tool call. S11.7 is the fix
   and hasn't been run against Delta.
@@ -404,7 +409,8 @@ Against the real service, as of 2026-12-10:
   thread through pi (two runs). Edit attribution was checked with the `delta`
   tool directly, not yet through pi.
 - **Not yet checked:** streaming (S5.3), recording refused turns again (S6.5,
-  S6.6), edit attribution through pi (section 10, S11.4), several subagents at once
+  S6.6), edit attribution through pi (section 10, S11.4), a "tool call
+  ended" message told again (S10.6), several subagents at once
   and a subagent cut off by pi exiting (S11.5), continuing in a new thread (S6.7), signed-out and offline behaviour, and pi
   1.9.0.
 - **Can't be checked with one account:** what an invited person or another

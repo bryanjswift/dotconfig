@@ -640,6 +640,8 @@ export class DeltaSession {
       target: () => this.captureTarget(),
       onTurnedOff: (message) =>
         this.notifyOnce('capture-off', message, 'warning'),
+      onStopOwed: (message) =>
+        this.notifyOnce('capture-stop', message, 'warning'),
       now: this.nowFn,
     });
     this.modeReady = new Promise((resolve) => {
@@ -1524,6 +1526,7 @@ export class DeltaSession {
         this.prepareSending();
         this.startSender();
         this.setConn('connected');
+        void this.capture.retryOwed();
         if (mount) this.startMountInBackground();
         return true;
       }
