@@ -15,7 +15,11 @@ export type Mode = 'manual' | 'private' | 'organization';
 export interface DeltaConfig {
   /** On unless the file or PI_DELTA turns it off. */
   enabled: boolean;
-  /** The mode for a Git checkout with a remote and no `.delta/settings.json`. */
+  /**
+   * The mode for a Git checkout with a remote whose `.delta/settings.json`
+   * is absent or names no mode. `manual`, so that a repository syncs only
+   * once its settings file opts in.
+   */
   defaultMode: 'manual' | 'private';
   /** The `delta` executable. */
   deltaBinary: string;
@@ -48,7 +52,7 @@ export const CONTRACT_VERSION = 8;
 export function defaultConfig(agentDir: string): DeltaConfig {
   return {
     enabled: true,
-    defaultMode: 'private',
+    defaultMode: 'manual',
     deltaBinary: 'delta',
     source: 'pi',
     participateName: 'pi',

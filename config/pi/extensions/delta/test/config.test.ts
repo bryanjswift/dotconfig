@@ -18,7 +18,7 @@ describe('loadConfig', () => {
   it('is enabled by default', () => {
     const {config, warnings} = loadConfig({agentDir: tmp});
     assert.equal(config.enabled, true);
-    assert.equal(config.defaultMode, 'private');
+    assert.equal(config.defaultMode, 'manual');
     assert.equal(config.stateDir, path.join(tmp, 'delta'));
     assert.deepEqual(warnings, []);
   });
@@ -52,7 +52,7 @@ describe('loadConfig', () => {
       JSON.stringify({defaultMode: 'organization', remoteActivity: 'off'}),
     );
     const second = loadConfig({agentDir: dir});
-    assert.equal(second.config.defaultMode, 'private');
+    assert.equal(second.config.defaultMode, 'manual');
     assert.equal(second.config.remoteActivity, 'off');
     assert.equal(second.warnings.length, 1);
   });
@@ -84,9 +84,16 @@ describe('repository settings and mode', () => {
     assert.equal(resolveMode(config, true, bad).mode, 'manual');
   });
 
-  it('defaults to private in a checkout with a remote, else manual', () => {
-    assert.equal(resolveMode(config, true, {kind: 'absent'}).mode, 'private');
-    assert.equal(resolveMode(config, false, {kind: 'absent'}).mode, 'manual');
+  it('is manual unless the settings file or defaultMode opts in', () => {
+    assert.equal(resolveMode(config, true, {kind: 'absent'}).mode, 'manual');
+    assert.equal(resolveMode(config, true, {kind: 'valid'}).mode, 'manual');
+    assert.equal(
+      resolveMode(config, true, {kind: 'valid', mode: 'private'}).mode,
+      'private',
+    );
+    const optedIn = {...config, defaultMode: 'private' as const};
+    assert.equal(resolveMode(optedIn, true, {kind: 'absent'}).mode, 'private');
+    assert.equal(resolveMode(optedIn, false, {kind: 'absent'}).mode, 'manual');
   });
 });
 

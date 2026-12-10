@@ -29,6 +29,7 @@ const session = startDeltaSession({
   config: {
     ...defaultConfig(root),
     enabled: true,
+    defaultMode: 'private',
     deltaBinary: binary,
     stateDir,
     shutdownFlushMs: 10_000,

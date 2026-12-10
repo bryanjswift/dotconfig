@@ -23,9 +23,11 @@
 // - private: the session syncs, and only you can see it
 // - organization: the session syncs, and your organization can see it
 //
-// Without that file the mode is private in a Git checkout with a remote.
-// Outside one it is manual, whatever the file says, and so it is when the
-// file is invalid. The setting is for new sessions: a session that has a
+// Without that file, or when it names no mode, the mode is manual, so a
+// repository syncs only once its file opts in (`defaultMode` in `delta.json`
+// changes that for every checkout). Outside a Git checkout with a remote
+// it is manual, whatever either file says, and so it is when the file is
+// invalid. The setting is for new sessions: a session that has a
 // thread keeps syncing unless paused, however the thread came about (an
 // earlier setting, or `/delta share` in a manual repository), and status
 // and a one-time notice say so; `/delta pause` stops it. What is said while

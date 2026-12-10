@@ -195,8 +195,9 @@ is already syncing. On a computer where `delta` isn't installed it sends
 nothing and says nothing: the footer shows `Δ○`, and `/delta status` says
 that `delta` can't be run.
 
-While it's on, a session in a Git checkout with a remote is uploaded without
-being asked, privately by default. The upload holds the conversation
+It sends nothing on its own. A session is uploaded when its checkout's
+`.delta/settings.json` chooses a syncing [mode](#modes), or when you run
+`/delta share` in it. The upload holds the conversation
 (messages, thinking, tool calls with their inputs and outputs, images) and
 the checkout's files, including uncommitted and untracked ones, but not
 Git-ignored files.
@@ -224,9 +225,12 @@ extension reads that file and never writes it:
 { "threads": { "mode": "organization", "organization": "ORGANIZATION_ID" } }
 ```
 
-Both keys are optional. Without the file, the mode is `private` in a Git
-checkout with a remote. Anywhere else the mode is `manual`, whatever the file
-says. An invalid file also means `manual`, with a warning.
+Both keys are optional. Without the file, or when it names no mode, the mode
+is `manual`, so a repository syncs only once its file says `private` or
+`organization`. `defaultMode` in `~/.pi/agent/delta.json` changes that for
+every checkout on this computer. Outside a Git checkout with a remote the
+mode is `manual`, whatever either file says. An invalid file also means
+`manual`, with a warning.
 
 The setting applies to new sessions. A session that has a thread keeps
 syncing, unless it's paused, whatever its repository's setting says: one
@@ -293,7 +297,7 @@ from the thread. The pi session still has it.
 | Key                    | Default     | Meaning                                                                                    |
 | ---------------------- | ----------- | ------------------------------------------------------------------------------------------ |
 | `enabled`              | `true`      | `false` turns the extension off.                                                           |
-| `defaultMode`          | `"private"` | The mode for a checkout with a remote whose settings name none. `"manual"` or `"private"`. |
+| `defaultMode`          | `"manual"`  | The mode for a checkout with a remote whose settings name none. `"manual"` or `"private"`. |
 | `remoteActivity`       | `"context"` | `"off"` keeps other participants' activity out of the agent's context.                     |
 | `toolOutputLimit`      | `100000`    | Bytes of output sent per tool call.                                                        |
 | `participateName`      | `"pi"`      | The name collaborators see for this session.                                               |

@@ -306,6 +306,8 @@ export function testConfig(
   return {
     ...defaultConfig(fake.root),
     enabled: true,
+    // Most tests are about a session that syncs.
+    defaultMode: 'private',
     deltaBinary: fake.binary,
     stateDir: fake.stateDir,
     ...overrides,
