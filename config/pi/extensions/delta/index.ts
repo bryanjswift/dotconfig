@@ -35,7 +35,8 @@
 // paused stays on this computer, across restarts, until `/delta resume`.
 //
 // The footer shows `Δ` and one symbol: `●` connected, `◐` connected but the
-// checkout's files aren't syncing (a notice gives the reason once), `◌`
+// checkout's files aren't syncing (a notice gives the reason once), `◉`
+// connected with the thread visible to the organization, `◌`
 // connecting, `○` not connected, `‖` paused, `!` a problem. A number after
 // it counts the records waiting to be sent. The `footer` setting can spell
 // the state out in words instead.

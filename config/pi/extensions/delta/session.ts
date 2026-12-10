@@ -315,6 +315,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 type FooterState =
   | 'synced'
   | 'conversationOnly'
+  | 'syncedOrganization'
+  | 'conversationOnlyOrganization'
   | 'connecting'
   | 'manual'
   | 'idle'
@@ -333,6 +335,9 @@ export const FOOTER_MARK = 'Δ';
 const FOOTER_SYMBOL: Record<FooterState, string> = {
   synced: '●',
   conversationOnly: '◐',
+  // Who can see the thread matters more than which half of it is syncing.
+  syncedOrganization: '◉',
+  conversationOnlyOrganization: '◉',
   connecting: '◌',
   manual: '○',
   idle: '○',
@@ -350,6 +355,8 @@ const FOOTER_SYMBOL: Record<FooterState, string> = {
 const FOOTER_WORDS: Record<FooterState, string> = {
   synced: 'synced',
   conversationOnly: 'synced, no file sync',
+  syncedOrganization: 'synced (org)',
+  conversationOnlyOrganization: 'synced, no file sync (org)',
   connecting: 'connecting',
   manual: 'not shared',
   idle: 'on',
@@ -2227,7 +2234,14 @@ export class DeltaSession {
           state = 'connecting';
           break;
         case 'connected':
-          state = this.fileSyncOff() ? 'conversationOnly' : 'synced';
+          // `audience` is what the session last learned: it also turns to
+          // organization when a share is only under way, and misses a
+          // share made elsewhere until Delta is next asked.
+          if (this.store.state.audience === 'organization') {
+            state = this.fileSyncOff()
+              ? 'conversationOnlyOrganization'
+              : 'syncedOrganization';
+          } else state = this.fileSyncOff() ? 'conversationOnly' : 'synced';
           if (queued >= 10) waiting = queued;
           break;
         case 'offline':

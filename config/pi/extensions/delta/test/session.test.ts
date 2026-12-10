@@ -494,8 +494,8 @@ describe('modes, sharing and pausing', () => {
       // No checkout to mount is not news.
       assert.ok(!host.notes.some((n) => /file sync/.test(n.message)));
       // Shared by hand outside a repository: there is no repository setting
-      // to mention.
-      assert.equal(session.statusLine(), 'Δ●');
+      // to mention. The symbol says the organization can see it.
+      assert.equal(session.statusLine(), 'Δ◉');
       const invite = await session.share({
         kind: 'emails',
         emails: ['a@example.com'],
@@ -521,6 +521,7 @@ describe('modes, sharing and pausing', () => {
       const unshare = await session.unshare();
       assert.equal(unshare.ok, true);
       assert.equal(unshare.visibility, 'private');
+      assert.equal(session.statusLine(), 'Δ●');
       assert.equal(stateFile(fake).shared, true);
     });
   });

@@ -258,6 +258,7 @@ The footer shows `Δ` and one symbol, and `/delta status` has the detail:
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Δ●`   | Connected. The conversation and the checkout's files are syncing.                                                                                               |
 | `Δ◐`   | Connected, but only the conversation is syncing: the session is in a Git checkout with a remote that couldn't be mounted. A notice gives the reason once.       |
+| `Δ◉`   | Connected, and your organization can see the thread, as far as the session knows: a share made in the Delta app shows once `/delta status` has asked Delta.     |
 | `Δ◌`   | Connecting.                                                                                                                                                     |
 | `Δ○`   | Not connected: the mode is `manual`, nothing has been sent yet, Delta can't be reached, `delta` isn't installed, or another pi process is syncing this session. |
 | `Δ‖`   | Paused.                                                                                                                                                         |
@@ -267,7 +268,8 @@ A number after the symbol counts the records waiting to be sent. Connected,
 it appears from 10 up.
 
 With `"footer": "words"` in `~/.pi/agent/delta.json` the state is spelled out
-after the `Δ`: `Δ synced`, `Δ synced, no file sync`, `Δ connecting`,
+after the `Δ`: `Δ synced`, `Δ synced (org)`, `Δ synced, no file sync`,
+`Δ connecting`,
 `Δ not shared`, `Δ offline`, `Δ paused (3 queued)`, `Δ signed out` and so on.
 
 ### Commands
