@@ -14,7 +14,16 @@
 // turn over while this process ran it (then its late output stays out, as
 // Delta intends), it is kept in the journal and recorded again in a new
 // turn, in order and under new numbers, once everything handed before it has
-// its receipt and nobody else is running a turn (`reopenEndedTurns`).
+// its receipt and nobody else is running a turn (`reopenEndedTurns`). The
+// mark is written before the refusal is acknowledged; while it can't be,
+// nothing after it is acknowledged either. Delta answers a resent record
+// `duplicate` whether it stored or refused it, so agent output that was
+// handed without a receipt, in a turn Delta has since ended, is marked too
+// (`prepareSending`): recording it again is harmless where Delta has it. An
+// update to a tool call Delta already has is refused in any later turn; one
+// is dropped when a later record of its turn was recorded, which shows the
+// turn was still running (`resolveKnownCalls`). Whether nobody else is
+// running a turn is taken only from a watch started after the last refusal.
 //
 // A reply streams as partials: each thinking or text block is journalled
 // and sent again whole, under the message ID its final record keeps, at most
@@ -81,6 +90,7 @@ import {
   type DeltaRecord,
   deriveTitle,
   idleUpdate,
+  isAgentOutput,
   isIdleRecord,
   isMessageUpdate,
   isRunningRecord,
@@ -518,6 +528,36 @@ export class DeltaSession {
   private producerTurn: ProducerTurn | null = null;
   /** The current watch has reported that no turn is running in the thread. */
   private threadIdle = false;
+  /** The current watch, not a stale one, has reported the thread's turn. */
+  private threadSeen = false;
+  /**
+   * A watch whose view of the thread came before a refusal: its idle may
+   * predate whatever turn caused the refusal, so it releases no guard, and
+   * a new watch is started when a guard needs one (`refreshWatch`).
+   */
+  private staleWatch: ThreadWatch | undefined;
+  /** The stale watch being replaced, so it is replaced once. */
+  private replacingWatch: ThreadWatch | undefined;
+  /**
+   * Refused records whose `fenced` mark couldn't be written: nothing is
+   * acknowledged from the first of them on until it is (`retryMarks`).
+   */
+  private readonly unmarked = new Set<number>();
+  /** The highest sequence with a receipt from the current sender. */
+  private receivedThrough = 0;
+  private markRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  private markFailures = 0;
+  /**
+   * Refused updates to tool calls outside this process's own run, by
+   * sequence, with their turn: Delta also refuses an update to a call that
+   * another turn stored, so whether one was refused for good is decided
+   * once its turn's later records have receipts (`resolveKnownCalls`).
+   */
+  private readonly maybeKnown = new Map<number, number>();
+  /** Per turn, the highest sequence Delta recorded in it, this process. */
+  private readonly recordedIn = new Map<number, number>();
+  /** Stops the children an earlier, dead process left; connecting waits for it. */
+  private ownOrphansStopped: Promise<void> = Promise.resolve();
   /**
    * The assistant message streaming now: the message ID given to each of its
    * blocks by a partial (its final record keeps it), the text last sent per
@@ -678,6 +718,9 @@ export class DeltaSession {
       this.store.state.openTurn = undefined;
     }
     this.store.saveState();
+    // Before anything connects: a `thread append` left running could still
+    // deliver records, and a watch keeps the old turn running.
+    this.ownOrphansStopped = this.stopOwnOrphans();
     // A subagent's children are stopped by the backstop of `subagents.ts`.
     if (!this.child) process.on('exit', this.exitBackstop);
 
@@ -732,8 +775,8 @@ export class DeltaSession {
     if (this.journalBroken) this.refreshStatusLine();
     else this.setConn('idle');
     this.maybeConnect();
-    // Other sessions' leftovers are the parent's to stop (`cleanup`).
-    if (!this.closing) await this.stopOwnOrphans();
+    // Other sessions' leftovers are the parent's to stop (`cleanup`); its
+    // own were stopped from the constructor.
   }
 
   /** The one-time notice about the repository's setting. */
@@ -759,7 +802,7 @@ export class DeltaSession {
   /** Stops children left by dead pi processes, and deletes old journals. */
   private async cleanup(): Promise<void> {
     try {
-      await this.stopOwnOrphans();
+      await this.ownOrphansStopped;
       if (this.stopped) return;
       await cleanupOrphans(
         this.config.stateDir,
@@ -1382,6 +1425,8 @@ export class DeltaSession {
     }
     try {
       this.setConn('connecting');
+      await this.ownOrphansStopped;
+      if (this.stopped) return false;
       if (this.sender) await this.teardownNow(); // can't send: start afresh
       for (let attempt = 0; attempt < 3; attempt++) {
         if (!(await this.ensureThread())) return false;
@@ -1419,7 +1464,7 @@ export class DeltaSession {
           await this.newGenerationNow('its saved sequence state was lost');
           continue;
         }
-        this.prepareSending(serverNext);
+        this.prepareSending();
         this.startSender();
         this.setConn('connected');
         if (mount) this.startMountInBackground();
@@ -1845,6 +1890,12 @@ export class DeltaSession {
     }
     this.idleRetried.clear();
     this.settleFrom = undefined;
+    // Carried into the new generation unmarked, as records to send.
+    this.unmarked.clear();
+    clearTimeout(this.markRetryTimer);
+    this.markRetryTimer = undefined;
+    this.maybeKnown.clear();
+    this.recordedIn.clear();
     this.inbox.setDelivered(this.store.state.delivered);
     this.notifyOnce(
       `generation-${this.store.state.generation}`,
@@ -1887,33 +1938,32 @@ export class DeltaSession {
 
   /**
    * Before the sender starts. Records handed to an earlier `thread append`
-   * but not acknowledged are sent again unchanged, since Delta may have them;
-   * the ones Delta can't have yet (from `serverNext` on) whose turn has ended
-   * will certainly come back `fenced`, so they are marked for recording
-   * again first, which a crash can't undo. Nothing after them is handed
-   * until all of them have receipts; then whatever was refused is recorded
-   * again ahead of the rest (`reopenEndedTurns`). A user message is not
-   * marked: Delta has been seen to record one that names an ended turn.
+   * but not acknowledged are sent again unchanged, since Delta may have
+   * them. Those that are agent output (messages, thinking, tool calls and
+   * their results) of a turn Delta has ended are marked for recording again
+   * first, which a crash can't undo: Delta answers `duplicate` to a record
+   * it stored and to one it refused alike, so either may be the case, and
+   * recording one again is harmless where Delta has it (a message replaces
+   * itself; an update to a tool call it has is refused). Nothing after them
+   * is handed until all of them have receipts; then whatever was refused is
+   * recorded again ahead of the rest (`reopenEndedTurns`). A user message is
+   * not marked: Delta records one whatever turn it names. Turns that were
+   * never handed at all wait for the guard too (`guardBacklog`).
    */
-  private prepareSending(serverNext: number): void {
+  private prepareSending(): void {
     this.settleFrom = undefined;
     const state = this.store.state;
     if (state.sentThrough <= this.store.ackedThrough) {
       this.reopenEndedTurns();
+      this.guardBacklog();
       return;
     }
     try {
       for (const r of this.store.unacked()) {
         if (r.sequence > state.sentThrough) break;
         const t = r.turnSequence;
-        if (r.sequence < serverNext || t === undefined) continue;
-        if (
-          isRunningRecord(r) ||
-          r.update.sessionUpdate === 'user_message' ||
-          this.store.isPartial(r.sequence)
-        ) {
-          continue;
-        }
+        if (t === undefined || !isAgentOutput(r)) continue;
+        if (this.store.isPartial(r.sequence)) continue;
         if (this.turnEnded(t)) this.store.markFenced(r.sequence);
       }
     } catch (err) {
@@ -1921,6 +1971,36 @@ export class DeltaSession {
       return;
     }
     this.settleFrom = state.sentThrough + 1;
+    this.guardBacklog();
+  }
+
+  /**
+   * A turn whose `running` was never handed to Delta and isn't pi's run now
+   * (left by an earlier pi process, or journalled while offline) takes over
+   * whatever turn is running in the thread when it is sent, so it waits for
+   * the guard like a turn recorded again. pi's own run, which takes over
+   * anyway, releases it (`checkGuard`).
+   */
+  private guardBacklog(): void {
+    const state = this.store.state;
+    const from = Math.max(state.sentThrough, this.store.ackedThrough) + 1;
+    const open = state.openTurn;
+    const own = open && !open.superseded ? open.sequence : undefined;
+    const first = this.store
+      .unacked()
+      .find(
+        (r) =>
+          r.sequence >= from &&
+          r.sequence !== own &&
+          isRunningRecord(r) &&
+          !this.store.isHeld(r.sequence),
+      );
+    if (!first) return;
+    if (state.guardFrom === undefined || first.sequence < state.guardFrom) {
+      state.guardFrom = first.sequence;
+      this.save();
+    }
+    this.checkGuard();
   }
 
   /**
@@ -1944,6 +2024,33 @@ export class DeltaSession {
   }
 
   /**
+   * Decides, for each refused update to a tool call outside this process's
+   * own run, whether to record it again. Delta refuses an update to a call
+   * that another, ended turn stored even while the update's own turn runs,
+   * and writes nothing; it refuses every record of a turn that was taken
+   * over. A record of the same turn after the update that Delta recorded
+   * shows that the turn was still running, so the call is one Delta already
+   * has: its mark is taken off and it is dropped. Otherwise (the later
+   * records were refused too, at least the turn's `idle`) the turn was
+   * taken over, and the update is recorded again. Called once everything
+   * handed has its receipt.
+   */
+  private resolveKnownCalls(): void {
+    if (this.maybeKnown.size === 0) return;
+    const known: number[] = [];
+    for (const [sequence, turn] of this.maybeKnown) {
+      if ((this.recordedIn.get(turn) ?? 0) > sequence) known.push(sequence);
+    }
+    this.maybeKnown.clear();
+    try {
+      this.store.unmarkFenced(known);
+    } catch (err) {
+      // Still marked: recorded again, refused again, and decided again.
+      this.reportError('Delta journal write failed', err);
+    }
+  }
+
+  /**
    * Records Delta refused as `fenced` (kept in the journal, see
    * `markFenced`), and records never handed to `thread append` that belong
    * to a turn Delta has already ended (pi exited mid-turn, and Delta ended
@@ -1964,6 +2071,7 @@ export class DeltaSession {
    */
   private reopenEndedTurns(): void {
     if (this.openLive()) return;
+    this.resolveKnownCalls();
     const state = this.store.state;
     const from = Math.max(state.sentThrough, this.store.ackedThrough) + 1;
     const refused = this.store
@@ -2034,13 +2142,17 @@ export class DeltaSession {
         'info',
       );
     }
+    // Turns kept as they were, numbered anew, still start a turn.
+    this.guardBacklog();
     this.checkGuard();
   }
 
   /**
-   * Opens the wait set by `reopenEndedTurns` once nobody else's turn can be
-   * taken over: the watch reports no turn running, or pi's own run (which
-   * takes over anyway) comes after the records waiting.
+   * Opens the wait set by `reopenEndedTurns` or `guardBacklog` once nobody
+   * else's turn can be taken over: the watch reports no turn running, or
+   * pi's own run (which takes over anyway) comes after the records waiting.
+   * After a refusal only a watch started since counts: the one running then
+   * may not have reported the turn that caused it yet, and is replaced.
    */
   private checkGuard(): void {
     const state = this.store.state;
@@ -2048,7 +2160,13 @@ export class DeltaSession {
     if (from === undefined) return;
     const open = state.openTurn;
     const ownRun = !!open && !open.superseded && open.sequence >= from;
-    if (!this.threadIdle && !ownRun) return;
+    if (!ownRun) {
+      if (this.watch && this.watch === this.staleWatch) {
+        this.refreshWatch();
+        return;
+      }
+      if (!this.threadIdle) return;
+    }
     state.guardFrom = undefined;
     this.save();
     this.sender?.pump();
@@ -2056,13 +2174,18 @@ export class DeltaSession {
   }
 
   /**
-   * Records that waiting can get sent: not held, not partials, not waiting
-   * on the guard, and not refused records while a run is still live (they
-   * are recorded again only once it settles).
+   * Records that waiting can get sent: not held, not partials, and not
+   * refused records while a run is still live (they are recorded again only
+   * once it settles). Records waiting on the guard count only until a fresh
+   * watch has reported a turn running in the thread: until then the guard
+   * may well open.
    */
   private flushable(): number {
     const from = this.store.state.guardFrom;
-    const n = this.store.sendableBelow(from ?? Number.POSITIVE_INFINITY);
+    const blocked = from !== undefined && this.threadSeen && !this.threadIdle;
+    const n = this.store.sendableBelow(
+      blocked ? from : Number.POSITIVE_INFINITY,
+    );
     return this.openLive() ? n - this.store.fencedRecords().length : n;
   }
 
@@ -2086,6 +2209,7 @@ export class DeltaSession {
       );
       this.watch = watch;
       this.threadIdle = false;
+      this.threadSeen = false;
       this.inbox.reset();
       const started = watch.start(this.timing.watchReadyTimeoutMs);
       this.recordChildren(); // spawned: listed before it is ready
@@ -2141,7 +2265,10 @@ export class DeltaSession {
         this.inbox.remove(event.id);
         return;
       case 'turn':
-        this.threadIdle = event.state === 'idle';
+        if (watch !== this.staleWatch) {
+          this.threadIdle = event.state === 'idle';
+          this.threadSeen = true;
+        } else if (event.state !== 'idle') this.threadIdle = false;
         this.checkGuard();
         if (remote) this.inbox.turn(event.state);
         return;
@@ -2190,6 +2317,33 @@ export class DeltaSession {
       backoff(this.watchFailures, this.timing),
     );
     this.watchRestartTimer.unref?.();
+  }
+
+  /**
+   * Replaces a stale watch (see `staleWatch`) with a new one, whose view of
+   * the thread comes after the refusal. Once per stale watch.
+   */
+  private refreshWatch(): void {
+    const stale = this.watch;
+    if (!stale || this.replacingWatch === stale || this.stopped) return;
+    this.replacingWatch = stale;
+    void this.serial(
+      'Delta watch failed',
+      async () => {
+        if (this.stopped || this.conn !== 'connected') return;
+        if (this.watch !== stale) return;
+        this.watch = undefined;
+        clearTimeout(this.watchStableTimer);
+        await stale.stop(this.timing.killGraceMs);
+        this.recordChildren();
+        if (this.stopped || this.conn !== 'connected' || this.watch) return;
+        const r = await this.startWatch(this.timing.oneShotAttempts);
+        if (!r.ok && !this.stopped && this.conn === 'connected') {
+          this.scheduleWatchRestart();
+        }
+      },
+      undefined,
+    );
   }
 
   private startSender(): void {
@@ -2267,10 +2421,11 @@ export class DeltaSession {
             this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
             this.queueTeardown();
           }),
-        onPid: () => {},
+        onPid: () => this.guard(() => this.recordChildren()),
       },
     });
     this.sender = sender;
+    this.receivedThrough = this.store.ackedThrough;
     sender.start();
   }
 
@@ -2289,9 +2444,33 @@ export class DeltaSession {
     );
   }
 
+  /**
+   * A receipt. A refusal is acknowledged only once its mark is in the
+   * journal; while a mark can't be written, nothing from that record on is
+   * acknowledged, and the refusal is kept in memory, since a resend would
+   * come back `duplicate`.
+   */
   private onReceipt(receipt: Receipt): void {
-    this.onFenced(receipt);
-    this.store.ack(receipt.sequence);
+    const sequence = receipt.sequence;
+    if (!this.unmarked.has(sequence)) this.onFenced(receipt);
+    const turn = receipt.turnSequence;
+    if (receipt.disposition === 'recorded' && turn !== null) {
+      this.recordedIn.set(
+        turn,
+        Math.max(this.recordedIn.get(turn) ?? 0, sequence),
+      );
+    }
+    this.receivedThrough = Math.max(this.receivedThrough, sequence);
+    this.retryMarks();
+    this.acknowledge();
+  }
+
+  /** Acknowledges what has receipts, up to the first refusal not yet marked. */
+  private acknowledge(): void {
+    const first = Math.min(...this.unmarked);
+    const through = Math.min(this.receivedThrough, first - 1);
+    if (through <= this.store.ackedThrough) return;
+    this.store.ack(through);
     if (this.store.shouldCompact()) {
       try {
         this.store.compact();
@@ -2311,12 +2490,47 @@ export class DeltaSession {
     this.maybeDrained();
   }
 
+  /** Writes the marks that failed before, in order; keeps trying until they are written. */
+  private retryMarks(): void {
+    if (this.unmarked.size === 0) return;
+    for (const sequence of [...this.unmarked].sort((a, b) => a - b)) {
+      try {
+        this.store.markFenced(sequence);
+      } catch {
+        this.scheduleMarkRetry();
+        return;
+      }
+      this.unmarked.delete(sequence);
+    }
+    this.markFailures = 0;
+    clearTimeout(this.markRetryTimer);
+    this.markRetryTimer = undefined;
+  }
+
+  private scheduleMarkRetry(): void {
+    if (this.markRetryTimer || this.stopped) return;
+    this.markFailures++;
+    this.markRetryTimer = setTimeout(
+      () => {
+        this.markRetryTimer = undefined;
+        this.guard(() => {
+          this.retryMarks();
+          this.acknowledge();
+        });
+      },
+      backoff(this.markFailures, this.timing),
+    );
+    this.markRetryTimer.unref?.();
+  }
+
   /**
    * A record Delta refused as `fenced` wrote nothing. If someone took its
    * turn over while this process ran it, that is the end of it (late output
    * of a taken-over turn stays out, as Delta intends). Otherwise it is
    * marked, before it is acknowledged, to be recorded again in a new turn;
    * a record marked earlier comes back `duplicate`, and is kept the same.
+   * The watch's view of the thread is no longer trusted to release the
+   * guard: it may not have reported the turn that caused the refusal yet.
    */
   private onFenced(receipt: Receipt): void {
     const sequence = receipt.sequence;
@@ -2340,16 +2554,37 @@ export class DeltaSession {
       }
       return;
     }
+    this.threadIdle = false;
+    this.threadSeen = false;
+    this.staleWatch = this.watch;
     try {
       this.store.markFenced(sequence);
     } catch (err) {
-      this.journalFailed(err);
-      return;
+      this.unmarked.add(sequence);
+      this.notifyOnce(
+        'fence-mark',
+        `Delta: Cannot write the Delta journal (${err instanceof Error ? err.message : String(err)}). What Delta refused is kept and the journal is tried again; if pi exits first, resuming the session sends it again.`,
+        'error',
+      );
     }
-    // Nothing more is handed until what was handed has its receipts, so the
-    // refused records are recorded again ahead of it.
-    if (this.settleFrom === undefined && !this.openLive()) {
-      this.settleFrom = this.store.state.sentThrough + 1;
+    // Possibly an update to a call Delta already has (`resolveKnownCalls`).
+    // pi's own run never updates a call another turn stored, so there it
+    // was a takeover, handled above.
+    let until = this.store.state.sentThrough + 1;
+    if (
+      record.update.sessionUpdate === 'tool_call_update' &&
+      turn !== this.currentTurn()
+    ) {
+      this.maybeKnown.set(sequence, turn);
+      for (const r of this.store.unacked()) {
+        if (r.turnSequence === turn) until = Math.max(until, r.sequence + 1);
+      }
+    }
+    // Nothing more is handed until what was handed (and the rest of that
+    // turn) has its receipts, so the refused records are recorded again
+    // ahead of what follows.
+    if (!this.openLive()) {
+      this.settleFrom = Math.max(this.settleFrom ?? 0, until);
     }
   }
 
@@ -2512,6 +2747,11 @@ export class DeltaSession {
     const watch = this.watch;
     if (watch?.pid) {
       children.push({pid: watch.pid, kind: 'watch', target: watch.threadId});
+    }
+    const appendPid = this.sender?.pid;
+    const threadId = this.store.state.threadId;
+    if (appendPid && threadId) {
+      children.push({pid: appendPid, kind: 'append', target: threadId});
     }
     const mounted = this.mount?.childInfo;
     if (mounted) {
@@ -3121,6 +3361,10 @@ export class DeltaSession {
 
   private shutdownGivesUp(): boolean {
     if (this.journalBroken) return true;
+    // A refusal whose mark can't be written holds back every acknowledgement
+    // after it; resuming the session sends it again.
+    this.retryMarks();
+    if (this.unmarked.size > 0) return true;
     const child = this.child;
     if (child && !this.store.state.threadId) {
       // Waiting for the parent's thread helps only while the parent waits.
@@ -3173,6 +3417,8 @@ export class DeltaSession {
 
   private markStopped(): void {
     this.stopped = true;
+    clearTimeout(this.markRetryTimer);
+    this.markRetryTimer = undefined;
     this.halt.abort();
   }
 

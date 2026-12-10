@@ -49,8 +49,11 @@ import {type DeltaRecord, messageIdNumber} from './records.ts';
 
 export interface ChildRecord {
   pid: number;
-  kind: 'watch' | 'mount';
-  /** The thread ID (watch) or worktree reference (mount) in its arguments. */
+  kind: 'watch' | 'mount' | 'append';
+  /**
+   * The thread ID (watch, append) or worktree reference (mount) in its
+   * arguments.
+   */
   target: string;
 }
 
@@ -891,6 +894,12 @@ export class SessionStore {
    * continues numbering after them. For records never handed to Delta. The
    * acknowledged fenced records in `recorded` are dropped in the same
    * rewrite: `records` holds them again. `records` holds no partials.
+   *
+   * The journal and the state file can't be replaced together, so a crash
+   * between the two must leave a pair that loads without a hole: the state
+   * is saved first with the lower of the old and new next numbers, which
+   * matches either journal (`load` takes the journal's highest number into
+   * account), and again with the new one once the journal is replaced.
    */
   rewriteTail(
     from: number,
@@ -912,8 +921,15 @@ export class SessionStore {
       if (!this.pending.has(seq)) fenced.delete(seq);
     }
     const partials = new Set([...this.partials].filter((seq) => seq < from));
-    if (!this.frozen) {
-      writeFileAtomic(this.journalFile, journalText(lines, fenced, partials));
+    const next = from + records.length;
+    const before = this.nextSeq;
+    this.nextSeq = Math.min(before, next);
+    try {
+      this.saveState();
+      this.replaceJournal(journalText(lines, fenced, partials));
+    } catch (err) {
+      this.nextSeq = before;
+      throw err;
     }
     this.fenced.clear();
     for (const [seq, line] of fenced) this.fenced.set(seq, line);
@@ -925,8 +941,27 @@ export class SessionStore {
       this.pending.set(seq, line);
       if ((JSON.parse(line) as DeltaRecord).held === true) this.held.add(seq);
     }
-    this.nextSeq = from + records.length;
+    this.nextSeq = next;
     this.saveState();
+  }
+
+  /**
+   * Takes the `fenced` mark off records that turned out not to need
+   * recording again (Delta already had them), in one atomic rewrite of the
+   * journal. Throws when the write fails; the marks then stay.
+   */
+  unmarkFenced(sequences: readonly number[]): void {
+    const drop = sequences.filter((seq) => this.fenced.has(seq));
+    if (drop.length === 0) return;
+    const fenced = new Map(this.fenced);
+    for (const seq of drop) fenced.delete(seq);
+    this.replaceJournal(journalText(this.pending, fenced, this.partials));
+    for (const seq of drop) this.fenced.delete(seq);
+  }
+
+  /** Replaces the journal file atomically; nothing once frozen. */
+  replaceJournal(text: string): void {
+    if (!this.frozen) writeFileAtomic(this.journalFile, text);
   }
 
   get ackedThrough(): number {
@@ -1119,9 +1154,9 @@ export const realProcessOps: ProcessOps = {
 /**
  * Whether `command` (a `ps` command line) is the `delta` child recorded in
  * `child`. PIDs are reused, so only an exact match may be stopped: the
- * executable is the configured binary, the arguments hold `thread watch` (or
- * `worktree mount`) as adjacent words, and they hold the thread ID (or
- * worktree reference) the child was started with.
+ * executable is the configured binary, the arguments hold `thread watch`
+ * (or `thread append`, or `worktree mount`) as adjacent words, and they
+ * hold the thread ID (or worktree reference) the child was started with.
  */
 export function isDeltaChild(
   command: string,
@@ -1142,7 +1177,11 @@ export function isDeltaChild(
   if (path.basename(exe) !== path.basename(binary)) return false;
   const args = rest.trim().split(/\s+/);
   const [first, second] =
-    child.kind === 'watch' ? ['thread', 'watch'] : ['worktree', 'mount'];
+    child.kind === 'watch'
+      ? ['thread', 'watch']
+      : child.kind === 'append'
+        ? ['thread', 'append']
+        : ['worktree', 'mount'];
   const adjacent = args.some((a, i) => a === first && args[i + 1] === second);
   return adjacent && args.includes(child.target);
 }

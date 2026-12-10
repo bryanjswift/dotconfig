@@ -259,6 +259,57 @@ describe('a reply in flight when pi exited (part 1)', () => {
     });
   }
 
+  it('shows a tool call without its result when Delta ended the turn between them', async () => {
+    // Delta refuses an update to a tool call that an ended turn stored, in
+    // any later turn (L15.1): the result can't be recorded, and trying stops.
+    await withFake(async (fake, sessions) => {
+      await cutShort(fake);
+      fake.script({receiptDelayMs: 30});
+      const b = newSession(fake, {
+        checkout: REPO_CHECKOUT(fake.root),
+        pid: 3_999_952,
+      });
+      // biome-ignore lint/suspicious/noExplicitAny: reaching into the controller to simulate a crash
+      const s = b.session as any;
+      const store = s.store;
+      const ack = store.ack.bind(store);
+      let crashed = false;
+      store.ack = (...args: unknown[]) => {
+        const result = ack(...args);
+        if (!crashed && written(fake).includes('call-1:pending')) {
+          crashed = true;
+          store.freeze();
+          s.journalBroken = true;
+          s.markStopped();
+          void s.sender?.stop(0);
+          void s.watch?.stop(0);
+          fake.killLiveChildren();
+        }
+        return result;
+      };
+      await waitFor(() => crashed, 'the crash after the call was stored');
+      await sleep(100);
+      const turn = fake.producer('session-1')?.turn?.sequence as number;
+      fake.supersede('session-1', turn);
+      fake.script({});
+      const {session} = privateSession(fake, sessions);
+      await drained(session, 'drained after the crash');
+      await sleep(300);
+      assert.equal(session.status().queued, 0);
+      const shown = fake.shown().map((i) => `${i.id}:${i.status ?? i.text}`);
+      assert.deepEqual(
+        shown,
+        ['pi-m90:a question', 'pi-m91:the reply', 'call-1:pending'],
+        JSON.stringify(records(fake)),
+      );
+      const journal = readFileSync(
+        path.join(fake.stateDir, 'session-1.journal.jsonl'),
+        'utf8',
+      );
+      assert.ok(!journal.includes('"fenced"'), journal);
+    });
+  });
+
   it('records the user message once, in the turn it was said in', async () => {
     // Delta records a user message whatever turn it names (contract 3.2).
     await withFake(async (fake, sessions) => {

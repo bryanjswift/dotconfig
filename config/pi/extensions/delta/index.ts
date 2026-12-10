@@ -76,7 +76,8 @@
 // acknowledged, so the end of a short session isn't lost, and prints one line
 // to stderr about any it couldn't send. It leaves no timer or child behind,
 // so `pi -p` exits as soon as it returns. What Delta refuses of a turn it
-// ended while pi was gone is recorded again as a new turn. `config.ts`
+// ended while pi was gone, or may have refused without pi hearing back, is
+// recorded again as a new turn. `config.ts`
 // documents the settings, and `session.ts` the behaviour. Nothing in this
 // folder imports from the rest of `extensions/`, so it can be lifted into
 // its own package.

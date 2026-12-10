@@ -577,6 +577,17 @@ export function isIdleRecord(record: DeltaRecord): boolean {
   );
 }
 
+/**
+ * Whether a record is the agent's output (a message, thinking, or an update
+ * to a tool call): what Delta refuses in a turn it has ended.
+ */
+export function isAgentOutput(record: DeltaRecord): boolean {
+  const u = record.update.sessionUpdate;
+  return (
+    u === 'agent_message' || u === 'agent_thought' || u === 'tool_call_update'
+  );
+}
+
 export function isRunningRecord(record: DeltaRecord): boolean {
   return (
     record.update.sessionUpdate === 'state_update' &&

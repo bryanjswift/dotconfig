@@ -143,15 +143,22 @@ When requirements conflict, the earlier one wins.
   resumed. Two crashes in a row must not either. (Limits: L15.1, L15.2.)
 - **S6.4** When pi exits, it waits up to `shutdownFlushMs` for Delta to
   acknowledge what is queued, and not at all when waiting can't help
-  (offline, signed out, paused, or not syncing). Anything still unsent is
+  (offline, signed out, paused, not syncing, or a refusal can't be noted in
+  the journal). Anything still unsent is
   reported in one line on stderr and sent when the session is resumed.
 - **S6.5** If Delta ended a turn while pi was gone and therefore refuses the
   rest of it, the rest is recorded again as a new turn, with the same messages
-  and tool calls. The user is told once.
-- **S6.6** Recording old content again must not interrupt a turn that somebody
-  else is running in the thread. It waits until no turn is running, or until
-  the user starts a new run in pi, which takes the thread over anyway.
-  (Limit: L15.3.)
+  and tool calls. The user is told once. This includes agent output that was
+  handed to Delta before pi exited and whose answer pi never read: Delta
+  answers a record sent twice the same way whether it stored or refused it,
+  so such output is recorded again, and whatever Delta already had stays as
+  it was (a message replaces itself; an update to a tool call it has is
+  refused and dropped). (Limit: L15.1.)
+- **S6.6** Recording old content again, and sending a turn that an earlier pi
+  process left unsent, must not interrupt a turn that somebody else is
+  running in the thread. It waits until no turn is running, or until the
+  user starts a new run in pi, which takes the thread over anyway. After a
+  refusal, only a view of the thread taken after it counts. (Limit: L15.3.)
 - **S6.7** If the session's local state and Delta disagree in a way that can't
   be repaired in place, the session continues in a new thread and the user is
   told. Nothing unsent is dropped.
@@ -297,8 +304,8 @@ When requirements conflict, the earlier one wins.
   extension. A syncing one adds no more than the wait in S6.4.
 - **S13.3** No `delta` process started by a session outlives it. Processes
   left behind by a pi that was killed are cleaned up by the next pi that
-  opens any session, and only processes this extension started are ever
-  stopped.
+  opens any session, those of the session it opens before it connects, and
+  only processes this extension started are ever stopped.
 - **S13.4** `/reload`, `/new`, `/resume` and `/fork` leave exactly one set of
   `delta` processes for the session that is then current.
 - **S13.5** No error in the extension may reach pi as an uncaught error.
@@ -327,10 +334,13 @@ These are deliberate, not defects.
 These follow from how Delta or pi work. The extension can't remove them, only
 say that they exist.
 
-- **L15.1** Delta answers a resent record with "duplicate" whether it
-  originally stored or refused it. If pi is killed after Delta refuses a
-  record and before pi has read that answer, the record can be missing from
-  the thread after the resume. The pi session still has it.
+- **L15.1** Delta refuses an update to a tool call once a turn that has ended
+  stored the call, in every later turn. If a turn ends between a tool call's
+  start reaching Delta and its result doing so (pi killed in between, or a
+  teammate taking the turn over while it was being recorded again), the
+  thread shows the call without its result. The pi session still has it.
+  Recording again what Delta may already have (S6.5) can add a turn that
+  shows nothing new.
 - **L15.2** A streamed update that was sent just before a crash stays in the
   thread although pi never stored that message.
 - **L15.3** Delta has no way to start a turn only if none is running. A
@@ -373,10 +383,6 @@ say that they exist.
 
 Kept current until empty. As of 2026-12-10:
 
-- **S6.3, S6.6**: found in review, being fixed. A refusal can be lost when the
-  journal write that notes it fails; a second crash at one point in recovery
-  moves the session to a new thread without need; and recovery can act on an
-  outdated view of whether a teammate's turn is running.
 - **S5.3**: a streamed block that the finished message leaves empty stays
   visible in the thread.
 - **S8.5**: two cases remain in which unsharing reports success without

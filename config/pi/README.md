@@ -344,13 +344,20 @@ deleted after `journalRetentionDays` (30 by default) without changes.
 
 When pi exits, it waits up to `shutdownFlushMs` for Delta to acknowledge
 what's queued, and stops waiting early when waiting can't help (signed out,
-offline, paused, or sending not allowed); then pi exits at once. Records
+offline, paused, sending not allowed, or a refusal from Delta that can't be
+noted in the journal); then pi exits at once. Records
 still unsent are reported in one line on stderr and sent when the session is
 resumed. If pi exited partway through a turn and Delta has ended that turn
 since, Delta refuses the rest of it, so the rest is recorded again as a new
-turn, with the same messages and tool calls. Starting a turn takes over
-whichever turn is running in the thread, so that new turn waits until nobody
-else is running one, or until pi starts a run of its own. What reaches Delta
+turn, with the same messages and tool calls. That includes what pi handed to
+Delta without hearing back: Delta answers a record sent twice the same way
+whether it stored or refused it, so pi records it again, and what Delta
+already has stays as it was. A tool call whose start Delta stored in a turn
+that ended before its result arrived shows without its result, because
+Delta refuses the result in every later turn. Starting a turn takes over
+whichever turn is running in the thread, so that new turn, and any turn an
+earlier pi left unsent, waits until nobody else is running one, or until pi
+starts a run of its own. What reaches Delta
 after someone else took over a turn while pi was running it isn't recorded,
 as Delta intends, and a notice says so; the pi session still has it.
 
