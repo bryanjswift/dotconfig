@@ -64,7 +64,7 @@ function must(cmd, args, options = {}) {
   return result.stdout.trim();
 }
 
-const ROOT = must('git', ['rev-parse', '--show-toplevel'], {cwd: HERE});
+const ROOT = must('git', ['rev-parse', '--show-toplevel']);
 const git = (...args) => must('git', args, {cwd: ROOT});
 const gitIn = (dir, ...args) => must('git', args, {cwd: dir});
 const tail = (text, lines = 25) =>
@@ -276,6 +276,48 @@ function labelCounts(counts) {
 // ---------------------------------------------------------------------------
 // The check
 
+// The tests depend on timing, so two runs of the gate at once can fail each
+// other. This waits until no other run, in any checkout of the repository,
+// holds the turn, and returns what to remove when this run is over.
+function takeTurn(cacheDir) {
+  const lock = path.join(cacheDir, 'turn');
+  const owner = path.join(lock, 'pid');
+  let said = false;
+  for (let waited = 0; ; waited += 5) {
+    try {
+      fs.mkdirSync(lock);
+      fs.writeFileSync(owner, String(process.pid));
+      return lock;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    const pid = Number(
+      fs.existsSync(owner) ? fs.readFileSync(owner, 'utf8') : 0,
+    );
+    let alive = pid > 0;
+    try {
+      if (alive) process.kill(pid, 0);
+    } catch (error) {
+      alive = error.code === 'EPERM';
+    }
+    if (!alive && waited > 0) {
+      fs.rmSync(lock, {recursive: true, force: true});
+      continue;
+    }
+    if (waited >= 90 * 60) {
+      throw new GateError(
+        `Another run of the gate (process ${pid}) has held the turn for 90 minutes.`,
+      );
+    }
+    if (!said)
+      console.log(
+        `note: waiting for another run of the gate (process ${pid}) to finish.\n`,
+      );
+    said = true;
+    spawnSync('sleep', ['5']);
+  }
+}
+
 function check(options) {
   if (!options.issue) throw new GateError('Give the issue: --issue <number>.');
   if (!options.pr === !options.ref) {
@@ -343,15 +385,8 @@ function check(options) {
     `head  ${head}  (${options.pr ? `#${options.pr}` : options.ref})\n`,
   );
 
-  // The gate that runs is the one on the base branch.
-  const gateDiffers =
-    sh('git', ['diff', '--quiet', base, '--', GATE], {cwd: ROOT}).status !==
-      0 || git('status', '--porcelain', '--', GATE) !== '';
-  if (gateDiffers && !options.localGate) {
-    throw new GateError(
-      `The gate in this checkout differs from origin/${BASE_BRANCH}'s. Only that copy decides.`,
-    );
-  }
+  // Without --allow-local-gate, what runs here is the base branch's gate.
+  const gateDiffers = options.localGate === true && localGateDiffers(base);
   const contractPath = path.join(HERE, 'contracts', `${options.issue}.json`);
   if (!fs.existsSync(contractPath)) {
     throw new GateError(
@@ -363,6 +398,12 @@ function check(options) {
   const require_ = contract.require ?? {};
   const evidence = contract.evidence ?? {};
 
+  const cacheDir = path.join(
+    git('rev-parse', '--path-format=absolute', '--git-common-dir'),
+    'delta-gate',
+  );
+  fs.mkdirSync(cacheDir, {recursive: true});
+  const lock = takeTurn(cacheDir);
   const scratch = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), 'delta-gate-')),
   );
@@ -537,11 +578,6 @@ function check(options) {
         .filter((line) => !line.includes(`\t${GATE}/`))
         .join('\n'),
     ).slice(0, 20);
-    const cacheDir = path.join(
-      git('rev-parse', '--path-format=absolute', '--git-common-dir'),
-      'delta-gate',
-    );
-    fs.mkdirSync(cacheDir, {recursive: true});
     const baselineFile = path.join(cacheDir, `baseline-${sourceKey}.json`);
     let baseDir = null;
     const needBase = () => {
@@ -680,11 +716,17 @@ function check(options) {
       ).slice(0, 16);
       if (acks[file] !== digest) {
         unread.push(
-          `${file}: record "${digest}" under "ack" once its diff has been read and accepted.`,
+          `${file}: the integrator records "${digest}" under "ack" after reading its diff.`,
         );
       }
     }
-    add(
+    const await_ = (name, waiting, notes = []) => {
+      checks.push({name, state: waiting.length ? 'pending' : 'pass'});
+      console.log(`${waiting.length ? 'wait' : 'ok  '}  ${name}`);
+      for (const each of waiting) console.log(`        ${each}`);
+      for (const each of notes) console.log(`        note: ${each}`);
+    };
+    await_(
       'Every change to an existing test file has been read and accepted',
       unread,
       importsOnly,
@@ -791,30 +833,32 @@ function check(options) {
       review.head.length >= 7 &&
       head.startsWith(review.head) &&
       reason(review.by);
-    checks.push({
-      name: 'An independent review of this exact commit is recorded',
-      state: reviewed ? 'pass' : 'pending',
-    });
-    console.log(
+    await_(
+      'An independent review of this exact commit is recorded',
       reviewed
-        ? `ok    An independent review of this exact commit is recorded\n        note: by ${review.by}`
-        : `wait  An independent review of this exact commit is recorded\n        The contract's "review" must name ${head.slice(0, 12)} and who reviewed it.`,
+        ? []
+        : [
+            `The integrator records who reviewed ${head.slice(0, 12)} under "review".`,
+          ],
+      reviewed ? [`by ${review.by}`] : [],
     );
 
     // -- Verdict ---------------------------------------------------------------
     const failing = checks.filter((each) => each.state === 'fail');
     failed = failing.length > 0;
+    const waiting = checks.filter((each) => each.state === 'pending');
+    const done = !failed && waiting.length === 0;
     const verdict = failed
       ? 'fail'
-      : reviewed
+      : done
         ? 'pass'
-        : 'pass-awaiting-review';
+        : 'pass-awaiting-integrator';
     console.log(
       failed
         ? `\nNOT SAFE TO MERGE: ${failing.length} of ${checks.length} checks failed.`
-        : reviewed
+        : done
           ? '\nSAFE TO MERGE: every check passed.'
-          : '\nEvery automatic check passed. It may not be merged until the review is recorded.',
+          : `\nEvery automatic check passed. It may not be merged until the integrator has recorded the ${waiting.length === 1 ? 'one thing' : `${waiting.length} things`} marked "wait".`,
     );
     if (options.localGate && gateDiffers) {
       console.log(
@@ -850,16 +894,17 @@ function check(options) {
           'POST',
           `repos/{owner}/{repo}/statuses/${head}`,
           '-f',
-          `state=${failed ? 'failure' : reviewed ? 'success' : 'pending'}`,
+          `state=${failed ? 'failure' : done ? 'success' : 'pending'}`,
           '-f',
           'context=delta-gate',
           '-f',
-          `description=${failed ? `${failing.length} of ${checks.length} checks failed` : reviewed ? `All ${checks.length} checks passed` : 'Automatic checks passed; review not recorded yet'}`,
+          `description=${failed ? `${failing.length} of ${checks.length} checks failed` : done ? `All ${checks.length} checks passed` : 'Automatic checks passed; the integrator has still to record its review'}`,
         ],
         {cwd: ROOT},
       );
     }
   } finally {
+    fs.rmSync(lock, {recursive: true, force: true});
     for (const pid of sh('pgrep', ['-f', path.basename(scratch)])
       .stdout.trim()
       .split('\n')
@@ -942,9 +987,58 @@ function land(options) {
   return 0;
 }
 
+// Whether the gate being run is anything but the one on `base`.
+function localGateDiffers(base) {
+  return (
+    fs.realpathSync(HERE) !== fs.realpathSync(path.join(ROOT, GATE)) ||
+    sh('git', ['diff', '--quiet', base, '--', GATE], {cwd: ROOT}).status !==
+      0 ||
+    git('status', '--porcelain', '--', GATE) !== ''
+  );
+}
+
+// The gate that judges is the one on the base branch. When the copy that was
+// started differs from it, this runs the base branch's copy in its place and
+// returns its exit code.
+function runBaseCopy(options) {
+  if (process.env.DELTA_GATE_COPY || options.localGate) return undefined;
+  git(
+    'fetch',
+    '-q',
+    'origin',
+    `+refs/heads/${BASE_BRANCH}:refs/remotes/origin/${BASE_BRANCH}`,
+  );
+  const base = git('rev-parse', `origin/${BASE_BRANCH}`);
+  if (!localGateDiffers(base)) return undefined;
+  const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'delta-gate-copy-'));
+  try {
+    const archive = execFileSync('git', ['archive', base, '--', GATE], {
+      cwd: ROOT,
+      maxBuffer: BUFFER,
+    });
+    execFileSync('tar', ['-x', '-C', copy], {input: archive});
+    console.log(
+      `note: running the gate from origin/${BASE_BRANCH}; the copy in this checkout differs from it.\n`,
+    );
+    const result = spawnSync(
+      process.execPath,
+      [path.join(copy, GATE, 'gate.mjs'), ...process.argv.slice(2)],
+      {stdio: 'inherit', env: {...process.env, DELTA_GATE_COPY: '1'}},
+    );
+    return result.status ?? 2;
+  } finally {
+    fs.rmSync(copy, {recursive: true, force: true});
+  }
+}
+
 try {
   const options = parseArgs(process.argv.slice(2));
-  if (options.command === 'check') process.exitCode = check(options);
+  const delegated =
+    options.command === 'check' || options.command === 'land'
+      ? runBaseCopy(options)
+      : undefined;
+  if (delegated !== undefined) process.exitCode = delegated;
+  else if (options.command === 'check') process.exitCode = check(options);
   else if (options.command === 'land') process.exitCode = land(options);
   else
     throw new GateError(
