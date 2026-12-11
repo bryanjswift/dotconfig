@@ -509,6 +509,12 @@ Kept current until empty. As of 2026-12-11:
   about every half minute: the tries don't spread out to one a minute, and
   the footer shows the session as syncing for an instant each time. Seen
   only with a stand-in that fails that one command.
+- **S11.1, S12.2** Subagents are recorded only if something else has made
+  the subagents package set up the list of extensions it gives a subagent
+  before the session starts. In this repository's pi setup the subagent
+  telemetry extension does that as it loads. Without it no subagent is
+  recorded, and `/delta status` says the subagents package isn't loaded
+  when it is.
 
 ## 17. What has been checked against Delta itself
 
