@@ -25,6 +25,7 @@ tool's own `--help` output are fine to use.
 | `session.ts`            | The controller for one session: connecting, the thread, sending, sharing, pausing, status. |
 | `reply.ts`              | Recording the model's reply: streaming it while it is written, then the finished message.  |
 | `footer.ts`             | The footer's text, from a plain description of the session's state.                        |
+| `share.ts`              | `/delta share` and `/delta unshare` once the thread exists, and what they report.          |
 | `store.ts`              | A session's state file, journal and lock, and housekeeping across sessions.                |
 | `sender.ts`             | The `delta thread append` process and its receipts.                                        |
 | `watch.ts`, `inbox.ts`  | Watching the thread, and turning other people's activity into context.                     |

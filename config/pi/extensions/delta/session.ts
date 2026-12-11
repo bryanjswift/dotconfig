@@ -114,6 +114,7 @@ import {
 } from './records.ts';
 import {ReplyStream} from './reply.ts';
 import {backoff, type Receipt, Sender} from './sender.ts';
+import {type ShareHost, shareThread, unshareThread} from './share.ts';
 import {
   type ChildRecord,
   type ChildThreadState,
@@ -600,6 +601,8 @@ export class DeltaSession {
   private ownOrphansStopped: Promise<void> = Promise.resolve();
   /** The reply streaming now, and the finished message (`reply.ts`). */
   private readonly reply: ReplyStream;
+  /** What `/delta share` and `/delta unshare` use (`share.ts`). */
+  private readonly sharing: ShareHost;
   private readonly announced = new Set<string>();
   private sessionName: string | undefined;
   private readonly notified = new Set<string>();
@@ -689,6 +692,20 @@ export class DeltaSession {
         this.announced.add(toolCallId);
       },
     });
+    this.sharing = {
+      state: () => this.store.state,
+      save: () => this.save(),
+      refreshStatusLine: () => this.refreshStatusLine(),
+      call: (fn) => this.call(fn),
+      cli: this.cli,
+      externalId: () => this.externalId(),
+      applyThreadStatus: (status) => this.applyThreadStatus(status),
+      refreshStatus: () => this.refreshStatus(),
+      now: () => this.nowFn(),
+      timing: this.timing,
+      stopped: () => this.stopped,
+      signal: this.halt.signal,
+    };
 
     for (const w of options.warnings ?? [])
       this.notifyOnce(w, `Delta: ${w}`, 'warning');
@@ -3252,209 +3269,12 @@ export class DeltaSession {
           : 'Could not create the Delta thread.',
       };
     }
-    let result: CliResult<Record<string, unknown>> | undefined;
-    if (target.kind === 'organization') {
-      // From here on it may be visible to the organization.
-      this.store.state.audience = 'organization';
-      this.save();
-      this.refreshStatusLine();
-      result = await this.call(() => this.cli.threadShare(threadId));
-    } else if (target.kind === 'emails') {
-      result = await this.call(() =>
-        this.cli.threadInvite(threadId, target.emails),
-      );
-    } else {
-      const made = await this.makePrivate(threadId, '/delta share private');
-      if (!made.ok) {
-        return {
-          ok: false,
-          message: made.message,
-          url: this.store.state.url,
-          visibility: this.store.state.visibility,
-          details: made.details,
-        };
-      }
-    }
-    if (result && !result.ok) {
-      await this.refreshStatus();
-      const what =
-        target.kind === 'organization'
-          ? 'share the thread with your organization'
-          : 'send the invitation';
-      const again = result.error.retryable
-        ? ` Run /delta share again when Delta can be reached.`
-        : '';
-      return {
-        ok: false,
-        message: `Delta could not ${what} (${result.error.message}).${again} /delta status says who can see the thread.`,
-        details: result.error,
-      };
-    }
-    // The link exists only once the first upload has finished.
-    await this.waitForLink();
-    const visibility = this.store.state.visibility;
-    if (target.kind === 'private' && visibility === 'organization') {
-      return {
-        ok: false,
-        message:
-          'Delta still reports the thread as visible to your organization. Try /delta unshare.',
-        url: this.store.state.url,
-        visibility,
-      };
-    }
-    const invited =
-      target.kind === 'emails'
-        ? describeInvite(target.emails, result?.ok ? result.value : undefined)
-        : undefined;
-    const message =
-      target.kind === 'organization'
-        ? 'Shared with your organization.'
-        : (invited?.message ?? 'Syncing privately.');
-    return {
-      ok: invited?.ok ?? true,
-      message,
-      url:
-        this.store.state.url ?? pickUrl(result?.ok ? result.value : undefined),
-      visibility,
-      details: result?.ok ? result.value : undefined,
-    };
-  }
-
-  /** Refreshes status until the thread has a link, for up to `shareLinkWaitMs`. */
-  private async waitForLink(): Promise<void> {
-    const deadline = this.nowFn() + this.timing.shareLinkWaitMs;
-    for (;;) {
-      await this.refreshStatus();
-      const left = deadline - this.nowFn();
-      if (this.store.state.url || this.stopped || left <= 0) return;
-      await sleep(Math.min(250, left), this.halt.signal);
-    }
+    return shareThread(this.sharing, target, threadId);
   }
 
   async unshare(): Promise<ActionResult> {
     if (this.inert) return this.inactiveResult();
-    this.store.state.visibilityChoice = 'private';
-    this.save();
-    const threadId = this.store.state.threadId;
-    if (!threadId)
-      return {ok: false, message: 'This session has no Delta thread.'};
-    // Reported as `makePrivate` found it, with no read after.
-    const made = await this.makePrivate(threadId, '/delta unshare');
-    if (!made.ok) {
-      return {ok: false, message: made.message, details: made.details};
-    }
-    return {
-      ok: true,
-      message:
-        'The thread is private again. Invited people keep access, and syncing continues.',
-      url: this.store.state.url,
-      visibility: this.store.state.visibility,
-      details: made.details,
-    };
-  }
-
-  /**
-   * Makes the thread private, deciding only by what Delta says now, never by
-   * what this session remembers: the thread can have been shared from the
-   * Delta app or another session. It is private when `thread status` says so;
-   * when this session created it private and Delta shows it has no Cloud
-   * record yet (local only, or its upload still queued), so nobody can have
-   * shared it; or once `thread unshare` succeeded and a status read after it
-   * doesn't say `organization`. Otherwise it is unshared once Delta reports
-   * it uploaded (Delta refuses `unshare` before its Cloud record exists),
-   * waiting up to `uploadWaitMs` for that. A status that doesn't give the
-   * visibility of an uploaded thread proves nothing. Success is never
-   * reported unless it is known.
-   */
-  private async makePrivate(
-    threadId: string,
-    retry: string,
-  ): Promise<
-    | {ok: true; details?: unknown}
-    | {ok: false; message: string; details?: unknown}
-  > {
-    const state = this.store.state;
-    const created = state.createdVisibility === 'private';
-    const read = () =>
-      this.call(() => this.cli.threadStatus(threadId, this.externalId()));
-    const isPrivate = (details?: unknown) => {
-      state.audience = 'private';
-      this.save();
-      this.refreshStatusLine();
-      return {ok: true as const, details};
-    };
-    // Every failure says so: whatever this session remembers, the thread
-    // can have been shared from the Delta app or another session.
-    const unconfirmed = (why: string, details?: unknown, again = true) => ({
-      ok: false as const,
-      message: `${why}, so the thread may still be visible to your organization.${again ? ` Run ${retry} again in a minute.` : ''}`,
-      details,
-    });
-    const shuttingDown = () =>
-      unconfirmed(
-        'pi is shutting down before Delta confirmed the thread private',
-        undefined,
-        false,
-      );
-    const deadline = this.nowFn() + this.timing.uploadWaitMs;
-    for (let first = true; ; first = false) {
-      const status = await read();
-      if (this.stopped) return shuttingDown();
-      if (status.ok) {
-        this.applyThreadStatus(status.value);
-        const v = status.value;
-        if (v.visibility === 'private') return isPrivate();
-        const noCloudRecord =
-          v.visibility !== 'organization' &&
-          (v.access?.state === 'local_only' || v.upload?.state === 'queued');
-        if (created && noCloudRecord) return isPrivate();
-        if (v.upload?.state === 'uploaded') break;
-      } else if (first) {
-        return unconfirmed(
-          `Delta could not be asked whether this thread is private (${status.error.message})`,
-          status.error,
-        );
-      }
-      const left = deadline - this.nowFn();
-      if (left <= 0) {
-        return unconfirmed(
-          "This thread could not be confirmed private, because Delta hasn't finished uploading it",
-        );
-      }
-      await sleep(Math.min(250, left), this.halt.signal);
-    }
-    const result = await this.call(() => this.cli.threadUnshare(threadId));
-    if (this.stopped) return shuttingDown();
-    if (!result.ok) {
-      const noRecord =
-        result.error.code === 'not_shared' ||
-        /no Cloud record/i.test(result.error.message);
-      // Created private, and Delta says it has no Cloud record: private.
-      if (noRecord && created) return isPrivate();
-      return unconfirmed(
-        `Delta did not make the thread private (${result.error.message})`,
-        result.error,
-        result.error.retryable,
-      );
-    }
-    // Confirm: the visibility seen before the unshare is stale now.
-    state.visibility = undefined;
-    const confirmed = await read();
-    if (this.stopped) return shuttingDown();
-    if (!confirmed.ok) {
-      return unconfirmed(
-        `Delta accepted the unshare, but could not be asked to confirm that the thread is private (${confirmed.error.message})`,
-        confirmed.error,
-      );
-    }
-    this.applyThreadStatus(confirmed.value);
-    if (confirmed.value.visibility === 'organization') {
-      return {
-        ok: false,
-        message: `Delta still reports the thread as visible to your organization. Run ${retry} again.`,
-      };
-    }
-    return isPrivate(result.value);
+    return unshareThread(this.sharing);
   }
 
   /** Asks Delta for the thread's URL, visibility and upload state. */
@@ -3759,58 +3579,4 @@ export class DeltaSession {
       this.reportError('Delta extension error', err);
     }
   }
-}
-
-/**
- * What `thread invite` did, address by address. The command exits 0 and
- * prints `"operation":"invited"` even when it invited nobody; only its
- * `results` say who was invited, in no particular order.
- */
-export function describeInvite(
-  emails: readonly string[],
-  value: Record<string, unknown> | undefined,
-): {ok: boolean; message: string} {
-  const results = Array.isArray(value?.results) ? value.results : undefined;
-  if (!results) {
-    return {
-      ok: true,
-      message: `Asked Delta to invite ${emails.join(', ')}. It didn't say who was invited, so check in Delta.`,
-    };
-  }
-  const invited: string[] = [];
-  const failed: string[] = [];
-  const seen = new Set<string>();
-  for (const entry of results) {
-    if (typeof entry !== 'object' || entry === null) continue;
-    const r = entry as Record<string, unknown>;
-    const email = typeof r.email === 'string' ? r.email : undefined;
-    if (!email) continue;
-    seen.add(email);
-    if (r.status === 'invited') invited.push(email);
-    else if (r.reason === 'already_invited') {
-      failed.push(`${email} (already invited)`);
-    } else {
-      const why =
-        typeof r.message === 'string'
-          ? r.message
-          : typeof r.reason === 'string'
-            ? r.reason
-            : 'no reason given';
-      failed.push(`${email} (${why})`);
-    }
-  }
-  for (const email of emails) {
-    if (!seen.has(email)) failed.push(`${email} (Delta reported nothing)`);
-  }
-  const parts: string[] = [];
-  if (invited.length > 0) parts.push(`Invited ${invited.join(', ')}.`);
-  if (failed.length > 0) parts.push(`Not invited: ${failed.join('; ')}.`);
-  if (parts.length === 0) parts.push('Delta invited nobody.');
-  return {ok: invited.length > 0, message: parts.join(' ')};
-}
-
-function pickUrl(
-  value: Record<string, unknown> | undefined,
-): string | undefined {
-  return typeof value?.url === 'string' ? value.url : undefined;
 }
