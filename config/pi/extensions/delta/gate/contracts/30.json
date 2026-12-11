@@ -10,5 +10,14 @@
       "which subagents are recorded > does nothing without the subagents package’s registry (S11.6)": "It required that no recorder start and no registry be made where the subagents package hasn't made one yet. That is the cause of the defect this issue removes, so the fix has to break it. Its replacement in the same place checks the opposite: the registry is made, and the status says no subagents package was found.",
       "formatStatus > counts subagent threads, or says why there are none (S12.2)": "One of its assertions pins the status text that blames the subagents package for not being loaded. After the fix that text is shown only where recording didn't start for another reason, so it is still the false statement the defect names and has to change. The test stays; only that assertion's expected text may change."
     }
+  },
+  "ack": {
+    "config/pi/extensions/delta/test/slash.test.ts": "da755efd7effec92",
+    "config/pi/extensions/delta/test/subagent-recording.test.ts": "ab9b4ee88aa7a3fe"
+  },
+  "review": {
+    "head": "3646d0b5f2d67b97f080a057f89cc45b16932a35",
+    "by": "Gemini 4 Neon at high thought level, reading the code without running it; the author was Claude Sonnet 5.5. An earlier review by the same model rejected the first commit.",
+    "summary": "The first commit made the registry only when pi listed the subagents package's commands, and was rejected: recording still hung on a guess, and reading the commands could throw out of the recorder's start. The integrator then set the design: recording always starts and makes the registry if there is none, and the guess may only word the status. The review of this head traced the path from the entry file through the recorder against the package's own code and found that whichever side makes the registry first the other reuses it, that the guess can't throw and is read only for the status while no subagent has been seen, that a process with no subagents package gets one registry entry and one exit listener and loses both at shutdown, and that every case of the status is right. It found no behaviour of sections 11 to 13 lost. The two changed test files are accepted: one test is reversed because it required the defect, and one expected text changes because the old text blamed the package where recording hadn't started for another reason; both are waived by name above. Accepted as they are, and listed on issue 33: the status gives no reason when the recorder's start throws, which was so before; a value under the registry's symbol that isn't a map is no longer ignored and makes that start throw; and some small gaps in the new tests. The first commit's message describes its own, replaced, design; the pull request description states the final one."
   }
 }
