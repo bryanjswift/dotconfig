@@ -4,5 +4,10 @@
   "require": {
     "failsOnBase": true,
     "defectGone": ["S11.1, S12.2"]
+  },
+  "waive": {
+    "tests": {
+      "which subagents are recorded > does nothing without the subagents package’s registry (S11.6)": "It required that no recorder start and no registry be made where the subagents package hasn't made one yet. That is the cause of the defect this issue removes, so the fix has to break it. Its replacement in the same place checks the opposite: the registry is made, and the status says no subagents package was found."
+    }
   }
 }
