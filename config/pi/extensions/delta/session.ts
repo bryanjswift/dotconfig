@@ -2811,6 +2811,7 @@ export class DeltaSession {
     this.settleFrom = undefined;
     this.runWhileSettling = false;
     this.threadIdle = false;
+    this.threadSeen = false;
     this.watchLost = false;
     clearTimeout(this.watchRestartTimer);
     this.watchRestartTimer = undefined;

@@ -522,4 +522,52 @@ describe('exit without the thread’s state reported yet', () => {
       assert.equal(host.stderr.length, 1);
       assert.match(host.stderr[0] ?? '', WAITING_LINE);
     }));
+
+  it('waits for the report of a watch not yet started again after a pause (S6.4, S6.6)', () =>
+    withFake(async (fake, sessions) => {
+      // The watch reports the teammate's turn running; a pause then stops
+      // it. Resuming connects again, held at its first command, so the new
+      // watch isn't started when pi exits. The short wait is 4 s and the
+      // whole limit 30 s: a wait that never starts, as when the stopped
+      // watch's report still counts, can't be taken for one.
+      await cutShort(fake, false);
+      const thread = fake.threadOf('session-1') as string;
+      fake.teammateTurn(thread, 'running');
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {
+          ...FAST_TIMING,
+          shutdownFlushMs: 30_000,
+          shutdownStateWaitMs: 4000,
+        },
+      });
+      await waitFor(
+        () => session.status().waitingForTurn && inside(session).threadSeen,
+        'the teammate’s turn reported',
+      );
+      assert.equal(session.pause().ok, true);
+      await waitFor(
+        () => session.status().connection === 'paused',
+        'paused, the watch stopped',
+      );
+      fake.script({delays: {'thread contract': 120_000}});
+      session.resume();
+      await waitFor(
+        () => session.status().connection === 'connecting',
+        'connecting again',
+      );
+      const started = Date.now();
+      await whileExiting(fake, session, async (exit) => {
+        await waitFor(
+          () => waitingAtExit(session),
+          'exit waiting for the new watch’s report',
+        );
+        await exit;
+      });
+      const took = Date.now() - started;
+      assert.ok(took < 15_000, `exit took ${took} ms`);
+      assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
+      assert.ok(journalLines(fake).length > 0, 'records kept');
+      assert.equal(host.stderr.length, 1);
+      assert.match(host.stderr[0] ?? '', WAITING_LINE);
+    }));
 });
