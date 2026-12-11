@@ -4,5 +4,10 @@
   "require": {
     "failsOnBase": true,
     "covers": ["S9.1", "S9.3"]
+  },
+  "waive": {
+    "tests": {
+      "/delta pause run again in the same moment as /delta resume > restarts no failed mount while paused, and mounts again once resumed (S9.1)": "The test sets itself up by killing the mount while a pause is sending. This change stops the mount when the pause takes effect, so there is no mount to kill then, and the branch's copy of the test can't run against the new code. The test stays, under the same title, with a setup that queues the mount's restart before the pause; the integrator reads the new body."
+    }
   }
 }
