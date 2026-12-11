@@ -5,5 +5,10 @@
     "maxLines": {
       "session.ts": 3400
     }
+  },
+  "review": {
+    "head": "69f9d708ab4dda7cebd1f087a964d4e4d49c10d6",
+    "by": "Gemini 4 Hydrogen and Gemini 4 Neon, each at high thought level and each reading the code without running it; the author was Claude Opus 5.5.",
+    "summary": "The change is meant to alter no behaviour, and no test file changes, so the two reviews looked for any difference from the code before it. One followed the order and timing of what happens: it found that both kinds of controller are built in the same sequence as before, that the listeners and timers are added and removed with the same function objects, and that the handler for a tool call still answers without waiting. It named three differences nothing can observe: recording a subagent's thread and starting a subagent's controller each wait one step fewer inside the program, and a subagent's shutdown no longer asks to remove an exit listener that it never added. The other went through every place the old class told a subagent's controller from a session's, one at a time, and found each kept with the same conditions, order, values and handling of errors; it found nothing left behind in the session class, nothing done twice, every export and every private name the tests reach kept, and the commit messages and the pull request description true of the code. Accepted as it is: the subagent's role is handed the whole of the options a subagent starts with, which include its parent's controller, though it reads only the name, the sharing choice and the notice that it has finished. The reviews could not run anything; the gate's own runs of the checks and tests stand for that."
   }
 }
