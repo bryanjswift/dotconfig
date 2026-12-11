@@ -123,6 +123,14 @@ export interface Switches {
   firstReceiptDelayMs?: number;
 
   /**
+   * `thread append` stores nothing and prints no receipt while this is set,
+   * and goes on once a script without it replaces this one.
+   *
+   * Observed: not recorded. It lets a test choose when Delta answers.
+   */
+  receiptsHeld?: boolean;
+
+  /**
    * `thread append` stores what it reads but prints no receipt.
    *
    * Observed: not recorded. It stands for receipts lost on the way.
@@ -135,6 +143,17 @@ export interface Switches {
    * Observed: not recorded.
    */
   watchReadyDelayMs?: number;
+
+  /**
+   * `thread watch` prints `ready` and the thread's items, but not its first
+   * `turn` event (whether a turn is running), while this is set; it prints
+   * it, with the state the thread had when the watch started, once a script
+   * without it replaces this one.
+   *
+   * Observed: not recorded. How long Delta takes to report the thread's
+   * state hasn't been measured (`SPEC.md` section 17).
+   */
+  watchTurnHeld?: boolean;
 
   /**
    * `thread watch` exits right after `ready`.
@@ -389,8 +408,10 @@ const NAMES: Names<Switches> = {
   gapAt: true,
   receiptDelayMs: true,
   firstReceiptDelayMs: true,
+  receiptsHeld: true,
   silentReceipts: true,
   watchReadyDelayMs: true,
+  watchTurnHeld: true,
   watchExitAfterReady: true,
   watchIgnoreTerm: true,
   noVisibility: true,

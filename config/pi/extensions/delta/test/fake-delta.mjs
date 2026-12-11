@@ -139,6 +139,25 @@ function norm(state) {
   return state;
 }
 
+/**
+ * Waits while the switch `name` is set. A script that can't be read as JSON
+ * is one the test is writing just then: it changes nothing, where `script()`
+ * would read it as no switches at all and let go too soon.
+ */
+async function whileHeld(name, each = () => {}) {
+  for (;;) {
+    let switches;
+    try {
+      switches = JSON.parse(readFileSync(scriptFile, 'utf8'));
+    } catch (err) {
+      if (err?.code === 'ENOENT') return;
+    }
+    if (switches && !switches[name]) return;
+    await sleep(25);
+    each();
+  }
+}
+
 function script() {
   let switches;
   try {
@@ -1153,6 +1172,7 @@ async function append() {
       });
     }
     if (delay) await sleep(delay);
+    await whileHeld('receiptsHeld');
     const result = appendOne(line, source, externalId, threadId);
     if (result.error) fail(result.error);
     if (!script().silentReceipts) out(result.receipt);
@@ -1199,6 +1219,9 @@ async function watch() {
   if (script().watchExitAfterReady) process.exit(0);
   for (const item of start.items) out({type: 'item', item});
   out({type: 'live'});
+  await whileHeld('watchTurnHeld', () => {
+    if (script().offline) fail(disconnected);
+  });
   out({
     type: 'turn',
     state: start.running ? 'running' : 'idle',

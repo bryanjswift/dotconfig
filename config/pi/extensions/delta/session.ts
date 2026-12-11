@@ -50,7 +50,10 @@
 // unacknowledged (checked afresh each time round, since a replaced record or
 // a new generation can add records), within `shutdownFlushMs`, giving up at
 // once when waiting can't help (signed out, an error, offline, paused, or
-// never shared). Only then does it stop the sender, then the watch and
+// never shared). Records waiting for nobody else to be running a turn count
+// only until the watch reports one running, or, while the thread's state
+// hasn't been reported, until `shutdownStateWaitMs` after the wait began
+// (`flushable`). Only then does it stop the sender, then the watch and
 // mount. Whatever is left is reported on stderr and sent when the session is
 // resumed.
 //
@@ -261,6 +264,12 @@ export interface Timing {
   quietMs: number;
   /** From the `shutdownFlushMs` setting unless given here. */
   shutdownFlushMs: number;
+  /**
+   * How long exit waits, within `shutdownFlushMs`, for the watch's first
+   * report of the thread's state, for records waiting for nobody else to be
+   * running a turn. Counted once, from when exit starts waiting.
+   */
+  shutdownStateWaitMs: number;
   pauseDrainMs: number;
   /**
    * How long a session waits, after an error that needs the user, before
@@ -302,6 +311,7 @@ export const DEFAULT_TIMING: Timing = {
   mountReadyTimeoutMs: 60_000,
   quietMs: 1500,
   shutdownFlushMs: 15_000,
+  shutdownStateWaitMs: 2000,
   pauseDrainMs: 5000,
   reconnectDelayMs: 30_000,
   reconnectMaxMs: 60_000,
@@ -525,6 +535,8 @@ export class DeltaSession {
   private threadIdle = false;
   /** The current watch, not a stale one, has reported the thread's turn. */
   private threadSeen = false;
+  /** Set by exit: when an unreported thread state starts to count as running. */
+  private stateWaitEnds: number | undefined;
   /**
    * A watch whose view of the thread came before a refusal: its idle may
    * predate whatever turn caused the refusal, so it releases no guard, and
@@ -2106,11 +2118,18 @@ export class DeltaSession {
    * refused records while a run is still live (they are recorded again only
    * once it settles). Records waiting on the guard count only until a fresh
    * watch has reported a turn running in the thread: until then the guard
-   * may well open.
+   * may well open. At exit they also stop counting once `stateWaitEnds` has
+   * passed without that watch reporting the thread's state at all.
    */
   private flushable(): number {
     const from = this.store.state.guardFrom;
-    const blocked = from !== undefined && this.threadSeen && !this.threadIdle;
+    const unreported =
+      !this.threadSeen &&
+      this.stateWaitEnds !== undefined &&
+      this.nowFn() >= this.stateWaitEnds;
+    const blocked =
+      from !== undefined &&
+      ((this.threadSeen && !this.threadIdle) || unreported);
     const n = this.store.sendableBelow(
       blocked ? from : Number.POSITIVE_INFINITY,
     );
@@ -3171,9 +3190,12 @@ export class DeltaSession {
    * Waits, until `deadline`, until nothing sendable (everything but held
    * records) is unacknowledged, connecting first if a connection is due.
    * Checked afresh each time round: a replaced `idle` or a new generation
-   * adds records. Returns early when waiting can't help.
+   * adds records. Returns early when waiting can't help. Records waiting for
+   * nobody else to be running a turn are waited for only until
+   * `shutdownStateWaitMs` from now while the thread's state is unreported.
    */
   private async flushForShutdown(deadline: number): Promise<void> {
+    this.stateWaitEnds = this.nowFn() + this.timing.shutdownStateWaitMs;
     const left = () => deadline - this.nowFn();
     if (left() > 0) await raceTimeout(this.modeReady, left(), undefined);
     for (;;) {

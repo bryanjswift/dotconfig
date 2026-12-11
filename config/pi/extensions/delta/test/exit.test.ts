@@ -6,20 +6,29 @@
 
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {appendFileSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, it} from 'node:test';
 import type {DeltaSession} from '../session.ts';
 import {
+  assertComplete,
+  connected,
+  cutShort,
   FAST_TIMING,
   FakeDelta,
+  inside,
   isIdle,
   journalLines,
+  newSession,
   privateSession,
+  REPO_CHECKOUT,
   simpleRun,
   sleep,
+  teammate,
   text,
   waitFor,
   withFake,
+  written,
 } from './helpers.ts';
 import {
   entryOf,
@@ -266,5 +275,210 @@ describe('the shutdown flush', () => {
         parent.stderr.join('\n'),
         /of this session's subagents (was|were) not sent/,
       );
+    }));
+});
+
+/**
+ * A session that resumes the turn an earlier pi left cut short (`cutShort`),
+ * connected with its rest waiting for nobody else to be running a turn and
+ * the watch's report of the thread's state held back by the stand-in.
+ */
+async function heldWithoutReport(
+  fake: FakeDelta,
+  sessions: DeltaSession[],
+  timing: {shutdownFlushMs: number; shutdownStateWaitMs: number},
+) {
+  const {session, host} = privateSession(fake, sessions, {
+    timing: {...FAST_TIMING, ...timing},
+  });
+  await waitFor(
+    () => session.status().waitingForTurn,
+    'the rest waiting for nobody else to be running a turn',
+  );
+  assert.equal(inside(session).threadSeen, false, 'state reported already');
+  return {session, host};
+}
+
+/** Starts `shutdown()`; `ended()` says whether it has returned. */
+function startShutdown(session: DeltaSession, sessions: DeltaSession[]) {
+  let ended = false;
+  const done = session.shutdown().then(() => {
+    ended = true;
+  });
+  sessions.length = 0;
+  return {done, ended: () => ended};
+}
+
+const WAITING_LINE =
+  /not sent\. Resuming the session sends them, once nobody else is running a turn in the thread/;
+
+describe('exit without the thread’s state reported yet', () => {
+  // The short wait for the report is set at 15 s and the whole limit at
+  // 30 s, so a report that ends the wait ends it far from either.
+  const lateReport = {shutdownFlushMs: 30_000, shutdownStateWaitMs: 15_000};
+
+  it('stops waiting for held records once a late report says a turn is running (S6.4, S6.6)', () =>
+    withFake(async (fake, sessions) => {
+      await cutShort(fake, false);
+      const thread = fake.threadOf('session-1') as string;
+      fake.teammateTurn(thread, 'running');
+      fake.script({watchTurnHeld: true});
+      const {session, host} = await heldWithoutReport(
+        fake,
+        sessions,
+        lateReport,
+      );
+      const exit = startShutdown(session, sessions);
+      await waitFor(
+        () => inside(session).stateWaitEnds !== undefined,
+        'exit waiting',
+      );
+      assert.equal(exit.ended(), false, 'did not wait for the report');
+      fake.script({});
+      const released = Date.now();
+      await exit.done;
+      const took = Date.now() - released;
+      assert.ok(took < 7500, `exit took ${took} ms after the report`);
+      assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
+      assert.ok(!written(fake).includes('pi-m91'));
+      assert.ok(journalLines(fake).length > 0, 'records kept');
+      assert.equal(host.stderr.length, 1);
+      assert.match(host.stderr[0] ?? '', WAITING_LINE);
+    }));
+
+  it('sends held records before exiting when a late report says nobody is running a turn (S6.4, S6.6)', () =>
+    withFake(async (fake, sessions) => {
+      await cutShort(fake, false);
+      fake.script({watchTurnHeld: true});
+      const {session, host} = await heldWithoutReport(
+        fake,
+        sessions,
+        lateReport,
+      );
+      const exit = startShutdown(session, sessions);
+      await waitFor(
+        () => inside(session).stateWaitEnds !== undefined,
+        'exit waiting',
+      );
+      assert.equal(exit.ended(), false, 'did not wait for the report');
+      fake.script({});
+      await exit.done;
+      assertComplete(fake);
+      assert.deepEqual(journalLines(fake), []);
+      assert.deepEqual(host.stderr, []);
+    }));
+
+  it('stops waiting for held records when no report comes within the short wait (S6.4, S6.6)', () =>
+    withFake(async (fake, sessions) => {
+      // The short wait is 1 s; waiting for the held records instead lasts
+      // the whole 20 s limit, so a bound of half of that tells them apart
+      // with 9 s to spare.
+      await cutShort(fake, false);
+      const thread = fake.threadOf('session-1') as string;
+      fake.teammateTurn(thread, 'running');
+      fake.script({watchTurnHeld: true});
+      const {session, host} = await heldWithoutReport(fake, sessions, {
+        shutdownFlushMs: 20_000,
+        shutdownStateWaitMs: 1000,
+      });
+      const started = Date.now();
+      await session.shutdown();
+      sessions.length = 0;
+      const took = Date.now() - started;
+      assert.ok(took >= 1000, `exit took ${took} ms: no wait for the report`);
+      assert.ok(took < 10_000, `exit took ${took} ms`);
+      assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
+      assert.ok(!written(fake).includes('pi-m91'));
+      assert.ok(journalLines(fake).length > 0, 'records kept');
+      assert.equal(host.stderr.length, 1);
+      assert.match(host.stderr[0] ?? '', WAITING_LINE);
+    }));
+
+  it('still waits for records that aren’t held after the short wait has passed (S6.4)', () =>
+    withFake(async (fake, sessions) => {
+      const a = newSession(fake, {
+        checkout: REPO_CHECKOUT(fake.root),
+        pid: 3_999_970,
+      });
+      await connected(a.session);
+      await a.session.shutdown();
+      // The earlier pi left unsent a title and, after it, a whole turn it
+      // journalled while offline. Only the turn waits for nobody else to be
+      // running one.
+      const statePath = path.join(fake.stateDir, 'session-1.json');
+      const state = JSON.parse(readFileSync(statePath, 'utf8'));
+      const n = state.nextSequence as number;
+      const lines = [
+        {
+          sequence: n,
+          update: {sessionUpdate: 'session_info_update', title: 'Left title'},
+        },
+        {
+          sequence: n + 1,
+          turnSequence: n + 1,
+          update: {sessionUpdate: 'state_update', state: 'running'},
+        },
+        {
+          sequence: n + 2,
+          turnSequence: n + 1,
+          update: {
+            sessionUpdate: 'user_message',
+            messageId: 'pi-m70',
+            content: [{type: 'text', text: 'said offline'}],
+          },
+        },
+        {
+          sequence: n + 3,
+          turnSequence: n + 1,
+          update: {
+            sessionUpdate: 'state_update',
+            state: 'idle',
+            stopReason: 'end_turn',
+          },
+        },
+      ];
+      appendFileSync(
+        path.join(fake.stateDir, 'session-1.journal.jsonl'),
+        lines
+          .map((l) => `${JSON.stringify({schemaVersion: 1, ...l})}\n`)
+          .join(''),
+      );
+      state.nextSequence = n + 4;
+      writeFileSync(statePath, JSON.stringify(state));
+      // Delta answers for the title only when the test lets it.
+      fake.script({watchTurnHeld: true, receiptsHeld: true});
+      const {session, host} = await heldWithoutReport(fake, sessions, {
+        shutdownFlushMs: 20_000,
+        shutdownStateWaitMs: 1000,
+      });
+      const s = inside(session);
+      assert.equal(s.store.state.guardFrom, n + 1);
+      await waitFor(
+        () => s.store.state.sentThrough >= n,
+        'the title handed to Delta',
+      );
+      assert.ok(s.store.ackedThrough < n, 'the title acknowledged already');
+      const started = Date.now();
+      const exit = startShutdown(session, sessions);
+      // Half a second past the short wait, as this process's clock has it.
+      await waitFor(
+        () =>
+          s.stateWaitEnds !== undefined && Date.now() >= s.stateWaitEnds + 500,
+        'the short wait over',
+      );
+      assert.equal(exit.ended(), false, 'stopped waiting for the title');
+      fake.script({watchTurnHeld: true});
+      await exit.done;
+      const took = Date.now() - started;
+      assert.ok(took < 10_000, `exit took ${took} ms`);
+      const titles = (fake.producer('session-1')?.records ?? []).filter(
+        (r) =>
+          r.disposition === 'recorded' &&
+          r.update.sessionUpdate === 'session_info_update',
+      );
+      assert.equal(titles.length, 1, JSON.stringify(titles));
+      assert.equal(journalLines(fake).length, 3, 'the turn kept');
+      assert.equal(host.stderr.length, 1);
+      assert.match(host.stderr[0] ?? '', WAITING_LINE);
     }));
 });
