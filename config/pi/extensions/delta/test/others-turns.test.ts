@@ -61,7 +61,7 @@ describe('a reply in flight when pi exited', () => {
       assert.equal(teammate?.turn?.status, 'running', 'not taken over');
       assert.ok(!written(fake).includes('pi-m91'));
       assert.ok(session.status().queued > 0);
-      // pi exiting meanwhile says the rest waits for that turn.
+      // Once the teammate's turn has ended, the rest is recorded.
       fake.teammateTurn(thread, 'idle');
       await allSent(session);
       assertComplete(fake);

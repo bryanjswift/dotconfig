@@ -342,7 +342,7 @@ describe('renumberRecords', () => {
     assert.equal(
       (out.records[2]?.update as {messageId?: string} | undefined)?.messageId,
       'pi-m5',
-      'message IDs are never changed (V4)',
+      'message IDs are never changed',
     );
   });
 
