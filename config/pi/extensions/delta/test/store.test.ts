@@ -14,16 +14,14 @@ import os from 'node:os';
 import path from 'node:path';
 import {after, describe, it} from 'node:test';
 import {pathToFileURL} from 'node:url';
+import {acquireLockFile, type LockOps, pidAlive} from '../lock.ts';
 import type {DeltaRecord} from '../records.ts';
 import {realProcessOps} from '../session.ts';
 import {
-  acquireLockFile,
   type ChildRecord,
   cleanupOrphans,
   isDeltaChild,
-  type LockOps,
   type ProcessOps,
-  pidAlive,
   removeStaleJournals,
   SessionStore,
   stopOrphans,
@@ -446,7 +444,7 @@ describe('session lock', () => {
     const file = path.join(dir, 's.lock');
     writeFileSync(file, JSON.stringify({pid: 999_999}));
     const storeUrl = pathToFileURL(
-      path.join(import.meta.dirname, '..', 'store.ts'),
+      path.join(import.meta.dirname, '..', 'lock.ts'),
     ).href;
     const at = Date.now() + 600;
     const code = `
@@ -506,7 +504,7 @@ describe('session lock', () => {
     const dir = mkdtempSync(path.join(tmp, 'exec-'));
     const file = path.join(dir, 's.lock');
     const storeUrl = pathToFileURL(
-      path.join(import.meta.dirname, '..', 'store.ts'),
+      path.join(import.meta.dirname, '..', 'lock.ts'),
     ).href;
     const sessionUrl = pathToFileURL(
       path.join(import.meta.dirname, '..', 'session.ts'),
