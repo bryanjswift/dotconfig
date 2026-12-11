@@ -561,10 +561,11 @@ export class DeltaSession {
    */
   private settleFrom: number | undefined;
   /**
-   * A run of its own started while `settleFrom` was set. It follows
-   * whatever those receipts lead to recording again and takes over anyway,
-   * so the wait that follows them ends (`checkGuard`), also once the run
-   * has settled. Cleared with `settleFrom`.
+   * A run of its own that will be sent (`sendableRun`) started while
+   * `settleFrom` was set. It follows whatever those receipts lead to
+   * recording again and takes over anyway, so the wait that follows them
+   * ends (`checkGuard`), also once the run has settled. A run held by a
+   * pause doesn't count. Cleared with `settleFrom`.
    */
   private runWhileSettling = false;
   /** This producer's turn as Delta last reported it (watch `ready`, `producer.turn`). */
@@ -940,7 +941,9 @@ export class DeltaSession {
       this.store.state.openTurn = {sequence, superseded: false};
       this.announced.clear();
       this.save();
-      if (this.settleFrom !== undefined) this.runWhileSettling = true;
+      if (this.settleFrom !== undefined && this.sendableRun() !== undefined) {
+        this.runWhileSettling = true;
+      }
       // A run of its own takes over whatever turn is running anyway, so
       // what waits to be recorded again goes ahead of it now.
       this.checkGuard();
@@ -2355,22 +2358,28 @@ export class DeltaSession {
     this.refreshStatusLine();
   }
 
+  /** pi's run now, if it will be sent: open, not taken over, not held. */
+  private sendableRun(): number | undefined {
+    const open = this.store.state.openTurn;
+    if (!open || open.superseded || this.store.isHeld(open.sequence)) return;
+    return open.sequence;
+  }
+
   /**
    * Opens the wait set by `reopenEndedTurns` or `guardBacklog` once nobody
    * else's turn can be taken over: the watch reports no turn running, or
    * pi's own run (which takes over anyway) comes after the records waiting,
-   * or started while they waited for receipts (`runWhileSettling`).
-   * After a refusal only a watch started since counts: the one running then
-   * may not have reported the turn that caused it yet, and is replaced.
+   * or started while they waited for receipts (`runWhileSettling`). A run
+   * held by a pause is never sent, so it takes nothing over. After a
+   * refusal only a watch started since counts: the one running then may
+   * not have reported the turn that caused it yet, and is replaced.
    */
   private checkGuard(): void {
     const state = this.store.state;
     const from = state.guardFrom;
     if (from === undefined) return;
-    const open = state.openTurn;
-    const ownRun =
-      (!!open && !open.superseded && open.sequence >= from) ||
-      this.runWhileSettling;
+    const run = this.sendableRun();
+    const ownRun = (run !== undefined && run >= from) || this.runWhileSettling;
     if (!ownRun) {
       if (this.watch && this.watch === this.staleWatch) {
         this.refreshWatch();
