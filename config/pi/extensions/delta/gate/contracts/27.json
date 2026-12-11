@@ -1,0 +1,7 @@
+{
+  "issue": 27,
+  "title": "Tests for three subagent differences that nothing checks yet",
+  "require": {
+    "covers": ["L15.11"]
+  }
+}
