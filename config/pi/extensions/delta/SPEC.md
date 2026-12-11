@@ -344,7 +344,9 @@ When requirements conflict, the earlier one wins.
   connected; paused; and a problem that needs the user (signed out, an
   unsuitable `delta` version, an error that can't pass by itself). While
   Delta can't be reached it shows not connected, from the first command or
-  connection that fails and while it tries to reconnect.
+  connection that fails and while it tries to reconnect. It is redrawn as
+  soon as what it shows changes, including who can see the thread after
+  `/delta share`, `/delta unshare` or anything that asks Delta.
 - **S12.2** `/delta status` gives, in words: the mode and why, whether the
   session is syncing, the thread's link and audience, the state of file sync
   and edit attribution, subagent threads, the number of records waiting, and
@@ -468,9 +470,6 @@ say that they exist.
 Kept current until empty. As of 2026-12-10, all found in the run against
 Delta described in section 17:
 
-- **S12.1** The footer isn't redrawn when `/delta share` or `/delta unshare`
-  changes who can see the thread. It shows the earlier audience until the
-  session's state next changes.
 - **S8.5** Two of the messages for an unshare that couldn't be confirmed
   (Delta couldn't be asked beforehand, or couldn't be asked afterwards)
   don't say that the thread may still be visible to the organization.

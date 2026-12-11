@@ -1912,6 +1912,7 @@ export class DeltaSession {
         state.audience = visibility;
       }
       this.save();
+      this.refreshStatusLine();
       this.notifyChildren();
 
       const status = await this.call(() =>
@@ -2133,6 +2134,7 @@ export class DeltaSession {
     this.upload = status.upload?.state ?? this.upload;
     this.access = status.access?.state ?? this.access;
     this.scheduleSave();
+    this.refreshStatusLine();
   }
 
   /** Stops everything, then moves the backlog to a new generation. */
@@ -2196,6 +2198,7 @@ export class DeltaSession {
       `Delta: this session continues in a new thread, because ${reason}.`,
       'warning',
     );
+    this.refreshStatusLine();
   }
 
   /** Turns someone else took over while this process ran them. */
@@ -2459,6 +2462,7 @@ export class DeltaSession {
     // Turns kept as they were, numbered anew, still start a turn.
     this.guardBacklog();
     this.checkGuard();
+    this.refreshStatusLine();
   }
 
   /**
@@ -3193,6 +3197,7 @@ export class DeltaSession {
       };
     }
     this.recordChildren();
+    this.refreshStatusLine();
   }
 
   // -------------------------------------------------------------------------
@@ -3358,6 +3363,7 @@ export class DeltaSession {
     this.sender?.pump();
     // Queued after any pause still tearing down, so it reconnects after it.
     void this.connect();
+    this.refreshStatusLine();
     return {
       ok: true,
       message: wasPaused
@@ -3407,6 +3413,7 @@ export class DeltaSession {
       // From here on it may be visible to the organization.
       this.store.state.audience = 'organization';
       this.save();
+      this.refreshStatusLine();
       result = await this.call(() => this.cli.threadShare(threadId));
     } else if (target.kind === 'emails') {
       result = await this.call(() =>
@@ -3518,6 +3525,7 @@ export class DeltaSession {
     const isPrivate = (details?: unknown) => {
       state.audience = 'private';
       this.save();
+      this.refreshStatusLine();
       return {ok: true as const, details};
     };
     const deadline = this.nowFn() + this.timing.uploadWaitMs;

@@ -207,11 +207,15 @@ export class Sender {
   private onExit(child: LineChild, exit: ChildExit): void {
     if (this.child !== child) return;
     this.child = undefined;
-    this.hooks.onPid(undefined);
-    if (this.stopping) return;
+    if (this.stopping) {
+      this.hooks.onPid(undefined);
+      return;
+    }
     try {
       this.afterExit(exit);
     } finally {
+      // After `afterExit`, so `unreachable` already says how it ended.
+      this.hooks.onPid(undefined);
       if (!this.canSend && !this.stopping) this.hooks.onHalted();
     }
   }
