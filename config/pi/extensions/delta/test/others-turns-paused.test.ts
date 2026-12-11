@@ -2,7 +2,6 @@
 // the pause is still sending what came before it, counts as it would have
 // unheld: what waits for a turn somebody else is running (SPEC.md section
 // 6.6) goes ahead of it, and nothing is released while paused (section 9.1).
-// Also what ends that sending of what came before the pause.
 
 import assert from 'node:assert/strict';
 import {appendFileSync, readFileSync, writeFileSync} from 'node:fs';
@@ -12,7 +11,6 @@ import type {DeltaSession} from '../session.ts';
 import {
   allSent,
   answer,
-  assertComplete,
   connected,
   cutShort,
   dispositions,
@@ -34,74 +32,24 @@ import {
   written,
 } from './helpers.ts';
 import {
+  drainingForReceipts,
+  drainingWhileWaiting,
   endRun,
+  LONG_DRAIN,
+  queueRun,
   receiptsIn,
-  restThenRun,
+  restThenRunTakingOver,
+  runHeld,
   startRun,
   waitsForTeammate,
 } from './others-turns-helpers.ts';
 import type {Switches} from './switches.ts';
-
-// A pause whose drain is still sending what came before it, held open for as
-// long as the test needs: its limit is set far beyond any wait here, and
-// what keeps it from ending is a hold on the stand-in, released at the end.
-const LONG_DRAIN = {timing: {...FAST_TIMING, pauseDrainMs: 120_000}};
 
 // A pause that gives up sending at once while Delta's receipts are held, and
 // then waits for the `thread append` it stops for as long as the test needs.
 const SLOW_STOP = {
   timing: {...FAST_TIMING, pauseDrainMs: 1, killGraceMs: 120_000},
 };
-
-/**
- * A reply cut short while a teammate's turn runs, resumed with the watch's
- * report of the thread's state held back. Once the receipts are in and the
- * rest waits for the teammate's turn, a pause takes effect. Its drain stays
- * open while the report is held: unreported, the rest still counts as
- * records it may yet send.
- */
-async function drainingWhileWaiting(fake: FakeDelta, sessions: DeltaSession[]) {
-  await cutShort(fake);
-  const thread = fake.threadOf('session-1') as string;
-  fake.teammateTurn(thread, 'running');
-  fake.script({watchTurnHeld: true});
-  const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
-  const s = inside(session);
-  await waitFor(
-    () => session.status().waitingForTurn && s.settleFrom === undefined,
-    'the receipts in, and the rest waiting for the teammate’s turn',
-  );
-  assert.equal(session.pause().ok, true);
-  await waitFor(() => s.pauseDraining, 'the pause draining');
-  return {session, host, thread};
-}
-
-/**
- * A reply cut short while a teammate's turn runs, resumed with Delta's
- * receipts held back (`hold`), so that the session waits for the receipts
- * of what the earlier pi handed over. A pause takes effect, and its drain
- * stays open while the receipts are held.
- */
-async function drainingForReceipts(
-  fake: FakeDelta,
-  sessions: DeltaSession[],
-  hold: Switches = {receiptsHeld: true},
-) {
-  await cutShort(fake);
-  const thread = fake.threadOf('session-1') as string;
-  fake.teammateTurn(thread, 'running');
-  fake.script(hold);
-  const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
-  const s = inside(session);
-  await waitFor(
-    () =>
-      session.status().connection === 'connected' && s.settleFrom !== undefined,
-    'connected, waiting for receipts',
-  );
-  assert.equal(session.pause().ok, true);
-  await waitFor(() => s.pauseDraining, 'the pause draining');
-  return {session, host, thread};
-}
 
 /**
  * Stops the running `thread append`, and waits for the session to start
@@ -403,32 +351,10 @@ async function newRunLetsRestGo(
   assert.equal(keys.length, EXPECTED.length + 2 * runs);
 }
 
-/** Waits until everything the session has queued so far has run. */
-async function queueRun(session: DeltaSession): Promise<void> {
-  const s = inside(session);
-  for (;;) {
-    const chain = s.opChain;
-    await chain;
-    if (chain === s.opChain) return;
-  }
-}
-
-/** The run open now is held by the pause. */
-function runHeld(session: DeltaSession): void {
-  const s = inside(session);
-  assert.ok(s.store.isHeld(s.store.state.openTurn.sequence), 'the run held');
-}
-
 /** The run open now is held by the pause, and the rest still waits. */
 function heldAndWaiting(session: DeltaSession): void {
   runHeld(session);
   assert.notEqual(inside(session).store.state.guardFrom, undefined, 'released');
-}
-
-/** The rest, then pi's run; the teammate's turn taken over, not ended. */
-function restThenRunTakingOver(fake: FakeDelta, thread: string): void {
-  restThenRun(fake);
-  assert.equal(teammate(fake, thread)?.status, 'superseded');
 }
 
 describe('a run made while paused, resumed while the pause still sends', () => {
@@ -905,28 +831,6 @@ describe('a run made while paused, resumed once the pause has stopped sending', 
     }));
 });
 
-describe('/delta resume while the pause still sends', () => {
-  it('ends the pause’s sending, so a watch lost meanwhile starts again and the rest goes once the teammate’s turn ends (S6.6, S9.1)', () =>
-    withFake(async (fake, sessions) => {
-      try {
-        const {session, thread} = await drainingWhileWaiting(fake, sessions);
-        const s = inside(session);
-        // Starting the watch again waits behind the pause's sending.
-        process.kill(s.watch.pid as number, 'SIGKILL');
-        await waitFor(() => s.watch === undefined, 'the watch gone');
-        fake.script({});
-        assert.equal(session.resume().ok, true);
-        waitsForTeammate(fake, thread);
-        fake.teammateTurn(thread, 'idle');
-        await allSent(session);
-        assertComplete(fake);
-        assert.equal(teammate(fake, thread)?.status, 'finished');
-      } finally {
-        fake.script({});
-      }
-    }));
-});
-
 describe('a refusal from the append a pause is stopping', () => {
   it('notes nothing about a run made while paused (S6.5, S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
@@ -957,57 +861,6 @@ describe('a refusal from the append a pause is stopping', () => {
         await receiptsIn(session);
         assert.ok(session.status().waitingForTurn, 'released');
         assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
-      } finally {
-        fake.script({});
-      }
-    }));
-});
-
-describe('/delta pause run again in the same moment as /delta resume', () => {
-  it('sends what resume released on the same connection before stopping (S6.6, S9.1)', () =>
-    withFake(async (fake, sessions) => {
-      try {
-        const {session, host, thread} = await drainingForReceipts(
-          fake,
-          sessions,
-        );
-        startRun(session, host);
-        runHeld(session);
-        endRun(session, host);
-        // A connection made again would start another watch.
-        const watches = fake.state().pids.watch.length;
-        assert.equal(session.resume().ok, true);
-        assert.equal(session.pause().ok, true);
-        fake.script({});
-        await waitFor(() => session.status().connection === 'paused', 'paused');
-        assert.equal(fake.state().pids.watch.length, watches, 'reconnected');
-        restThenRunTakingOver(fake, thread);
-      } finally {
-        fake.script({});
-      }
-    }));
-
-  it('stops nothing while the pause waits for a run going to finish (S9.1, S9.3)', () =>
-    withFake(async (fake, sessions) => {
-      try {
-        const {session, host, thread} = await drainingWhileWaiting(
-          fake,
-          sessions,
-        );
-        const s = inside(session);
-        // Stopped and connected again, it would start another watch.
-        const watches = fake.state().pids.watch.length;
-        assert.equal(session.resume().ok, true);
-        startRun(session, host);
-        assert.match(session.pause().message, /when the current turn/);
-        await queueRun(session);
-        assert.notEqual(s.sender, undefined, 'stopped during the run');
-        assert.equal(fake.state().pids.watch.length, watches, 'reconnected');
-        assert.equal(session.status().connection, 'connected');
-        endRun(session, host);
-        fake.script({});
-        await waitFor(() => session.status().connection === 'paused', 'paused');
-        restThenRunTakingOver(fake, thread);
       } finally {
         fake.script({});
       }
