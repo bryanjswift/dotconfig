@@ -291,6 +291,16 @@ async function newRunLetsRestGo(
   assert.equal(keys.length, EXPECTED.length + 2 * runs);
 }
 
+/** Waits until everything the session has queued so far has run. */
+async function queueRun(session: DeltaSession): Promise<void> {
+  const s = inside(session);
+  for (;;) {
+    const chain = s.opChain;
+    await chain;
+    if (chain === s.opChain) return;
+  }
+}
+
 /** The run open now is held by the pause. */
 function runHeld(session: DeltaSession): void {
   const s = inside(session);
@@ -633,6 +643,9 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         // Still saved as waiting, so status and exit say so until reconnected.
         assert.notEqual(s.store.state.guardFrom, undefined, 'released');
         fake.script({});
+        // A connection the held run asked for while the pause still sent
+        // goes first, then resume's teardown and its own connection.
+        await queueRun(session);
         await waitFor(() => session.status().waitingForTurn, 'waiting again');
         waitsForTeammate(fake, thread);
         await newRunLetsRestGo(fake, session, host, 2);
