@@ -175,7 +175,7 @@ function describeSyncing(s: StatusSnapshot): string {
     case 'manual':
       return 'no (run /delta share to start)';
     case 'offline':
-      return 'no (offline; will try again)';
+      return "no (not connected to Delta: it can't be reached. pi keeps trying, and what is queued is sent when it reconnects)";
     case 'paused':
       return 'no (paused)';
     case 'signed_out':
@@ -271,7 +271,9 @@ export function formatStatus(s: StatusSnapshot): string {
     `Paused: ${s.pausePending ? 'after the current turn' : s.paused ? 'yes' : 'no'}`,
   ];
   if (s.error) {
-    lines.push(`Error: ${s.error.message}`);
+    // Being offline passes by itself: what failed, not an error to fix.
+    const label = s.connection === 'offline' ? 'Last failure' : 'Error';
+    lines.push(`${label}: ${s.error.message}`);
     if (s.error.fix) lines.push(`Fix: ${s.error.fix}`);
   }
   return lines.join('\n');

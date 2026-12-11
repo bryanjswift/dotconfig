@@ -35,6 +35,8 @@
 //                                 after its first append, share or invite;
 //                                 until then `unshare` is refused as Delta
 //                                 refuses it, with `not_shared`
+//   mountFailTimes: n             the next n worktree mounts print a
+//                                 retryable `disconnected` error, exit 2
 //   mountDelayMs: n               worktree mount waits n ms before binding
 //   mountHang: true               worktree mount never gets ready and
 //                                 ignores SIGTERM
@@ -754,6 +756,16 @@ async function main() {
     const [reference, directory] = argv;
     const sc = script();
     if (sc.mountError) fail(sc.mountError, 2, true);
+    if (sc.mountFailTimes) {
+      const fails = withLock((s) => {
+        norm(s);
+        const used = s.consumed.mountFailTimes ?? 0;
+        if (used >= sc.mountFailTimes) return false;
+        s.consumed.mountFailTimes = used + 1;
+        return true;
+      });
+      if (fails) fail(disconnected, 2, true);
+    }
     withLock((s) => {
       norm(s).pids.mount.push(process.pid);
     });

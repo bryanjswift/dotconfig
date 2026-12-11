@@ -459,6 +459,7 @@ export const FAST_TIMING = {
   shutdownFlushMs: 2000,
   pauseDrainMs: 2000,
   reconnectDelayMs: 200,
+  reconnectMaxMs: 400,
   oneShotAttempts: 3,
   saveDelayMs: 20,
   stableMs: 30_000,

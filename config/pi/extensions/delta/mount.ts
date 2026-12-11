@@ -82,6 +82,12 @@ function worktreeId(reference: string): string {
 export class MountManager {
   state: MountState = 'off';
   reason: string | undefined;
+  /**
+   * Failed with errors that can pass by themselves (retryable ones, or the
+   * mount exiting), once its own retries were used up: a later start may
+   * work.
+   */
+  mayPass = false;
   /** The worktree this start attached to the thread, once it has. */
   attached: string | undefined;
   private child: LineChild | undefined;
@@ -116,9 +122,10 @@ export class MountManager {
       : undefined;
   }
 
-  private set(state: MountState, reason?: string): void {
+  private set(state: MountState, reason?: string, mayPass = false): void {
     this.state = state;
     this.reason = reason;
+    this.mayPass = state === 'failed' && mayPass;
     this.options.onChange();
   }
 
@@ -257,7 +264,7 @@ export class MountManager {
       this.retry();
       return;
     }
-    this.set('failed', describe(error));
+    this.set('failed', describe(error), error.retryable);
   }
 
   private retry(): void {
@@ -348,6 +355,7 @@ export class MountManager {
           this.set(
             'failed',
             error ? describe(error) : 'delta worktree mount keeps exiting',
+            true,
           );
           return;
         }

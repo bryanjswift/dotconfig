@@ -57,8 +57,8 @@ function exitLag(kind: string, fake: FakeDelta): Promise<number> {
 }
 
 describe('pi can exit right after shutdown (L1/V3)', () => {
-  for (const kind of ['synced', 'manual', 'paused']) {
-    it(`a ${kind} session leaves no timer behind`, async () => {
+  for (const kind of ['synced', 'manual', 'paused', 'offline']) {
+    it(`${kind === 'offline' ? 'an' : 'a'} ${kind} session leaves no timer behind`, async () => {
       const fake = new FakeDelta();
       try {
         const lag = await exitLag(kind, fake);

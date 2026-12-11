@@ -517,23 +517,22 @@ describe('lifecycle (R15, R17, R18)', () => {
     });
   });
 
-  it('a watch that exits right after ready does not restart forever (R18)', async () => {
+  it('a watch that exits right after ready is not restarted in a busy loop (R18, R5-2)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({watchExitAfterReady: true});
       const {session, host} = privateSession(fake, sessions);
       simpleRun(session, host, 'a', 'b');
-      await waitFor(
-        () => session.status().connection === 'error',
-        'error',
-        15_000,
-      );
+      // Its restarts within the connection, then reconnects whose wait has
+      // grown to its cap (`reconnectMaxMs`).
+      await sleep(3000);
       const watches = fake.state().pids.watch.length;
+      await sleep(1000);
+      const more = fake.state().pids.watch.length - watches;
       assert.ok(
-        watches <= FAST_TIMING.maxConsecutiveFailures + 2,
-        `${watches} watches`,
+        more <= Math.ceil(1000 / FAST_TIMING.reconnectMaxMs) + 1,
+        `${more} watches in 1 s`,
       );
-      await sleep(500);
-      assert.equal(fake.state().pids.watch.length, watches);
+      assert.equal(session.status().connection, 'offline');
     });
   });
 });

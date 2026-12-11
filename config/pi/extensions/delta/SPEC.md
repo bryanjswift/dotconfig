@@ -130,7 +130,10 @@ When requirements conflict, the earlier one wins.
   uncommitted and untracked files, but not Git-ignored ones. A teammate's edit
   in the thread changes the files in the working tree.
 - **S5.6** When the checkout can't be synced, the conversation still is, and
-  the footer and one notice say that files aren't.
+  the footer and one notice say that files aren't. Where the cause can pass
+  by itself (S6.2), syncing the checkout is tried again as reconnecting is,
+  and the notice says so; while the session is shown as not connected it
+  gives no notice of its own.
 - **S5.7** Nothing else is sent: not pi's settings, credentials or
   environment, and not files outside the checkout.
 
@@ -140,7 +143,14 @@ When requirements conflict, the earlier one wins.
   sent, in every mode, also while paused or offline. Journals are plain text
   under `~/.pi/agent/delta/`.
 - **S6.2** Being offline, signed out, or without the Delta app must not lose
-  records. They are sent, in order, when the connection returns.
+  records. They are sent, in order, when the connection returns. A failure
+  that can pass by itself (Delta can't be reached, `thread watch` or
+  `thread append` exiting, an error Delta marks as retryable) never ends in
+  a state that needs the user: the session keeps trying to reconnect for as
+  long as it runs, waiting longer after each try up to one minute, also
+  when nothing is queued, and sends what is queued once it succeeds. Only a
+  failure that can't pass by itself (signed out, an unsuitable `delta`
+  version, a refusal Delta marks as not retryable) needs the user.
 - **S6.3** A pi process that is killed at any moment must not cause a record
   to be lost from the thread or to appear in it twice once the session is
   resumed. Two crashes in a row must not either. (Limits: L15.1, L15.2.)
@@ -241,7 +251,8 @@ When requirements conflict, the earlier one wins.
 - **S9.3** A pause requested while the agent is working takes effect when the
   run finishes, so the thread doesn't end in the middle of a turn. The command
   says so.
-- **S9.4** `/delta resume` also retries after an error.
+- **S9.4** `/delta resume` also retries after an error, and tries to
+  reconnect at once while Delta can't be reached.
 
 ## 10. Attributing file edits
 
@@ -331,12 +342,17 @@ When requirements conflict, the earlier one wins.
   symbol or in words (`footer`). It distinguishes: syncing; syncing without
   files; syncing with the thread visible to the organization; connecting; not
   connected; paused; and a problem that needs the user (signed out, an
-  unsuitable `delta` version, an error).
+  unsuitable `delta` version, an error that can't pass by itself). While
+  Delta can't be reached it shows not connected, from the first command or
+  connection that fails and while it tries to reconnect.
 - **S12.2** `/delta status` gives, in words: the mode and why, whether the
   session is syncing, the thread's link and audience, the state of file sync
   and edit attribution, subagent threads, the number of records waiting, and
-  any error with what to do about it.
-- **S12.3** A notice is shown once per cause, not once per occurrence.
+  any error with what to do about it. While Delta can't be reached it says
+  that the session isn't connected, and that what is queued is sent when it
+  reconnects.
+- **S12.3** A notice is shown once per cause, not once per occurrence. Delta
+  being out of reach brings at most one notice per outage.
 - **S12.4** Every error message names what failed and, where there is one, the
   action that fixes it.
 
@@ -452,10 +468,6 @@ say that they exist.
 Kept current until empty. As of 2026-12-10, all found in the run against
 Delta described in section 17:
 
-- **S6.2, S12.1** After about thirty seconds without Delta the session stops
-  trying to reconnect and shows an error. Nothing more is sent until
-  `/delta resume`, although nothing is lost. For the first twenty to thirty
-  seconds without Delta the footer still shows the session as syncing.
 - **S12.1** The footer isn't redrawn when `/delta share` or `/delta unshare`
   changes who can see the thread. It shows the earlier audience until the
   session's state next changes.

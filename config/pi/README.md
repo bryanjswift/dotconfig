@@ -278,6 +278,13 @@ The footer shows `Δ` and one symbol, and `/delta status` has the detail:
 A number after the symbol counts the records waiting to be sent. Connected,
 it appears from 10 up.
 
+When Delta can't be reached, the footer shows `Δ○` from the first command
+that fails, and pi keeps trying to reconnect for as long as the session
+runs, waiting longer each time, up to a minute. It sends what is queued once
+it's back; nothing is needed from you, and `/delta resume` tries at once.
+Only a problem that can't pass by itself, such as being signed out, shows
+`Δ!`.
+
 With `"footer": "words"` in `~/.pi/agent/delta.json` the state is spelled out
 after the `Δ`: `Δ synced`, `Δ synced (org)`, `Δ synced, no file sync`,
 `Δ connecting`,
@@ -294,7 +301,7 @@ after the `Δ`: `Δ synced`, `Δ synced (org)`, `Δ synced, no file sync`,
 | `/delta share a@example.com b@example.com` | Invites those people, after confirming, and says which addresses Delta invited and which it refused.                                                                                                                      |
 | `/delta unshare`                           | Makes the thread private again, as `/delta share private` does. Invited people keep access, and syncing continues.                                                                                                        |
 | `/delta pause`                             | Stops sending and file sync. What is said while paused stays on this computer, also across restarts, until `/delta resume`.                                                                                               |
-| `/delta resume`                            | Starts again and sends what was held back. Also retries after an error.                                                                                                                                                   |
+| `/delta resume`                            | Starts again and sends what was held back. Also retries after an error, and reconnects at once while Delta can't be reached.                                                                                              |
 
 Without a UI, as in `pi -p`, `/delta share` needs `org`, `private` or
 addresses, and doesn't ask for confirmation.

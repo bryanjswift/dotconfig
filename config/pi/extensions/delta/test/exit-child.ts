@@ -4,8 +4,11 @@
 // print mode does, so the process ends only when nothing keeps Node alive.
 //
 // Arguments: <case> <fake binary> <state dir> <checkout root>, where <case>
-// is `synced`, `manual` or `paused`.
+// is `synced`, `manual`, `paused` or `offline` (synced, then Delta can't be
+// reached and a turn is queued while the session tries to reconnect).
 
+import {writeFileSync} from 'node:fs';
+import path from 'node:path';
 import {defaultConfig} from '../config.ts';
 import {startDeltaSession} from '../session.ts';
 
@@ -75,7 +78,7 @@ session.onMessageEnd({
 host.idle = true;
 session.onAgentSettled({aborted: false});
 
-if (kind === 'synced' || kind === 'paused') {
+if (kind === 'synced' || kind === 'paused' || kind === 'offline') {
   await until(
     () =>
       session.status().queued === 0 &&
@@ -87,6 +90,16 @@ if (kind === 'synced' || kind === 'paused') {
 if (kind === 'paused') {
   session.pause();
   await until(() => session.status().connection === 'paused', 'paused');
+}
+if (kind === 'offline') {
+  // The fake keeps its script next to its `bin` directory (helpers.ts).
+  const script = path.join(path.dirname(path.dirname(binary)), 'fake');
+  writeFileSync(path.join(script, 'script.json'), '{"offline":true}');
+  await until(() => session.status().connection === 'offline', 'offline');
+  session.onAgentStart();
+  session.onMessageEnd({role: 'user', content: 'a prompt while offline'});
+  session.onAgentSettled({aborted: false});
+  await new Promise((r) => setTimeout(r, 500));
 }
 await session.shutdown();
 process.stdout.write('shutdown-done\n');

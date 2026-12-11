@@ -37,6 +37,13 @@
 // or turns into the other kind is removed then, by a record with its ID and
 // no content; so is a message that streamed and never ended.
 //
+// A failure that can pass by itself (Delta out of reach, a child exiting, a
+// retryable error) never needs the user: once the retries within a
+// connection are used up, the session goes offline, stops everything, and
+// tries to connect again after a wait that grows up to `reconnectMaxMs`,
+// for as long as it runs (`goOffline`). From the first such failure the
+// footer and /delta status say that it isn't connected (`shownConn`).
+//
 // Connecting, tearing down, pausing, resuming and switching to a new
 // generation all run one at a time through a single queue (`serial`), so a
 // resume issued while a pause is still tearing down runs after it. Once a
@@ -269,7 +276,16 @@ export interface Timing {
   /** From the `shutdownFlushMs` setting unless given here. */
   shutdownFlushMs: number;
   pauseDrainMs: number;
+  /**
+   * How long a session waits, after an error that needs the user, before
+   * a new record tries to connect again.
+   */
   reconnectDelayMs: number;
+  /**
+   * The longest wait between tries to reconnect while Delta can't be
+   * reached; the wait grows from `retryBaseMs` up to this.
+   */
+  reconnectMaxMs: number;
   oneShotAttempts: number;
   saveDelayMs: number;
   /** A watch or mount up this long counts as stable: its failures reset. */
@@ -302,6 +318,7 @@ export const DEFAULT_TIMING: Timing = {
   shutdownFlushMs: 15_000,
   pauseDrainMs: 5000,
   reconnectDelayMs: 30_000,
+  reconnectMaxMs: 60_000,
   oneShotAttempts: 3,
   saveDelayMs: 500,
   stableMs: 30_000,
@@ -554,8 +571,23 @@ export class DeltaSession {
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private watchRestartTimer: ReturnType<typeof setTimeout> | undefined;
   private watchStableTimer: ReturnType<typeof setTimeout> | undefined;
+  private mountRestartTimer: ReturnType<typeof setTimeout> | undefined;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private watchFailures = 0;
+  /** Tries to reconnect since the connection was last stable. */
+  private reconnectFailures = 0;
+  /** Mounts started again since one was last ready. */
+  private mountRestarts = 0;
+  /**
+   * The watch exited by itself and none has been ready since: Delta may be
+   * out of reach, though the session is still connected.
+   */
+  private watchLost = false;
+  /**
+   * Delta couldn't be reached and hasn't been since: a try to reconnect is
+   * shown as not connected, not as connecting.
+   */
+  private outage = false;
   private repairTried = false;
   /** What the current watch's `ready` said about this producer. */
   private readyProducer: ProducerInfo | undefined;
@@ -1405,6 +1437,7 @@ export class DeltaSession {
       const info = this.store.state.child;
       return (
         this.conn === 'connected' &&
+        !this.linkDown() &&
         !!info?.shared &&
         info.worktree !== undefined &&
         this.child.parent.filesSyncing()
@@ -1412,6 +1445,7 @@ export class DeltaSession {
     }
     return (
       this.conn === 'connected' &&
+      !this.linkDown() &&
       this.mount?.state === 'mounted' &&
       !this.holding()
     );
@@ -1728,15 +1762,21 @@ export class DeltaSession {
     }
     if (error.retryable) {
       this.setConn('offline', {message: `${step}: ${error.message}`});
-      this.scheduleReconnect(this.timing.reconnectDelayMs);
+      this.scheduleReconnect(this.reconnectDelay());
       return;
     }
     this.setConn('error', {message: `${step}: ${error.message}`});
     this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
   }
 
+  /**
+   * Tries to connect again after `delayMs`, and not before: records
+   * journalled meanwhile don't bring it forward (`maybeConnect`). Unref'd,
+   * so it never keeps pi from exiting, and cleared at shutdown.
+   */
   private scheduleReconnect(delayMs: number): void {
-    if (this.closing) return;
+    if (this.closing || this.stopped) return;
+    this.nextConnectAt = this.nowFn() + delayMs;
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined;
@@ -1746,6 +1786,49 @@ export class DeltaSession {
       });
     }, delayMs);
     this.reconnectTimer.unref?.();
+  }
+
+  /**
+   * The wait before the next try to reconnect: it grows with each try,
+   * up to `reconnectMaxMs`, until a connection has stayed up for
+   * `stableMs` (`armWatchStable`) or the user runs /delta resume.
+   */
+  private reconnectDelay(): number {
+    this.reconnectFailures++;
+    return backoff(this.reconnectFailures, {
+      ...this.timing,
+      retryMaxMs: this.timing.reconnectMaxMs,
+    });
+  }
+
+  /**
+   * Delta can't be reached, in a way that can pass by itself: stop
+   * everything, say so (the footer and /delta status, no notice), and try
+   * to connect again later, for as long as the session runs. What is
+   * queued is sent once that works.
+   */
+  private goOffline(message: string): void {
+    if (this.stopped) return;
+    this.setConn('offline', {message});
+    this.queueTeardown();
+    this.scheduleReconnect(this.reconnectDelay());
+  }
+
+  /**
+   * Connected, but the watch or the sender has just lost Delta and not yet
+   * heard from it again: shown as not connected.
+   */
+  private linkDown(): boolean {
+    return (
+      this.conn === 'connected' &&
+      (this.watchLost || this.sender?.unreachable === true)
+    );
+  }
+
+  /** What the footer and /delta status show as the connection. */
+  private shownConn(): ConnectionState {
+    if (this.conn === 'connecting' && this.outage) return 'offline';
+    return this.linkDown() ? 'offline' : this.conn;
   }
 
   /** The visibility for a thread this session creates. */
@@ -2435,7 +2518,8 @@ export class DeltaSession {
         this.externalId(),
         {
           onEvent: (event) => this.guard(() => this.onWatchEvent(watch, event)),
-          onExit: () => this.guard(() => this.onWatchExit(watch)),
+          onExit: (info) =>
+            this.guard(() => this.onWatchExit(watch, info.error)),
         },
       );
       this.watch = watch;
@@ -2466,7 +2550,9 @@ export class DeltaSession {
   private armWatchStable(watch: ThreadWatch): void {
     clearTimeout(this.watchStableTimer);
     this.watchStableTimer = setTimeout(() => {
-      if (this.watch === watch) this.watchFailures = 0;
+      if (this.watch !== watch) return;
+      this.watchFailures = 0;
+      this.reconnectFailures = 0;
     }, this.timing.stableMs);
     this.watchStableTimer.unref?.();
   }
@@ -2477,6 +2563,10 @@ export class DeltaSession {
     switch (event.type) {
       case 'ready': {
         this.readyProducer = event.producer ?? undefined;
+        if (this.watchLost) {
+          this.watchLost = false;
+          this.refreshStatusLine();
+        }
         const turn = event.producer?.turn;
         this.producerTurn = turn ?? null;
         if (turn && turn.status === 'superseded') this.takeover(turn.sequence);
@@ -2508,7 +2598,7 @@ export class DeltaSession {
     }
   }
 
-  private onWatchExit(watch: ThreadWatch): void {
+  private onWatchExit(watch: ThreadWatch, error?: DeltaError): void {
     if (watch !== this.watch) return;
     this.watch = undefined;
     // What it said about the thread is no longer kept up to date.
@@ -2517,19 +2607,32 @@ export class DeltaSession {
     clearTimeout(this.watchStableTimer);
     this.recordChildren();
     if (this.stopped || this.conn !== 'connected') return;
-    this.scheduleWatchRestart();
+    this.watchLost = true;
+    this.refreshStatusLine();
+    this.scheduleWatchRestart(error);
   }
 
-  private scheduleWatchRestart(): void {
+  /**
+   * Starts the watch again, after a growing wait. A refusal Delta marks as
+   * not retryable needs the user; otherwise, once the tries are used up,
+   * the session goes offline and keeps trying to reconnect (`goOffline`).
+   */
+  private scheduleWatchRestart(error?: DeltaError): void {
     if (this.stopped) return;
     this.watchFailures++;
-    if (this.watchFailures > this.timing.maxConsecutiveFailures) {
+    if (error && !error.retryable) {
       this.setConn('error', {
-        message: 'delta thread watch keeps exiting',
+        message: `delta thread watch: ${error.message}`,
         fix: '/delta resume tries again',
       });
       this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
       this.queueTeardown();
+      return;
+    }
+    if (this.watchFailures > this.timing.maxConsecutiveFailures) {
+      this.goOffline(
+        `delta thread watch keeps exiting${error ? ` (${error.message})` : ''}`,
+      );
       return;
     }
     clearTimeout(this.watchRestartTimer);
@@ -2542,7 +2645,7 @@ export class DeltaSession {
             if (this.stopped || this.conn !== 'connected' || this.watch) return;
             const r = await this.startWatch(1);
             if (!r.ok && !this.stopped && this.conn === 'connected') {
-              this.scheduleWatchRestart();
+              this.scheduleWatchRestart(r.error);
             }
           },
           undefined,
@@ -2573,7 +2676,9 @@ export class DeltaSession {
         if (this.stopped || this.conn !== 'connected' || this.watch) return;
         const r = await this.startWatch(this.timing.oneShotAttempts);
         if (!r.ok && !this.stopped && this.conn === 'connected') {
-          this.scheduleWatchRestart();
+          this.watchLost = true;
+          this.refreshStatusLine();
+          this.scheduleWatchRestart(r.error);
         }
       },
       undefined,
@@ -2616,7 +2721,11 @@ export class DeltaSession {
       },
       timing: this.timing,
       hooks: {
-        onReceipt: (receipt) => this.guard(() => this.onReceipt(receipt)),
+        onReceipt: (receipt) =>
+          this.guard(() => {
+            this.onReceipt(receipt);
+            this.refreshStatusLine(); // Delta answered: reachable again
+          }),
         onRejected: (sequence, error) => {
           try {
             return this.onRejected(sender, sequence, error);
@@ -2652,6 +2761,10 @@ export class DeltaSession {
         onFatal: (error) =>
           this.guard(() => {
             if (this.sender !== sender) return;
+            if (error.retryable) {
+              this.goOffline(`delta thread append: ${error.message}`);
+              return;
+            }
             this.setConn('error', {
               message: `Sending to Delta failed: ${error.message}`,
               fix: 'Check that `delta` works, then /delta resume',
@@ -2659,7 +2772,11 @@ export class DeltaSession {
             this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
             this.queueTeardown();
           }),
-        onPid: () => this.guard(() => this.recordChildren()),
+        onPid: () =>
+          this.guard(() => {
+            this.recordChildren();
+            this.refreshStatusLine();
+          }),
       },
     });
     this.sender = sender;
@@ -2947,7 +3064,13 @@ export class DeltaSession {
         this.guard(() => {
           if (this.mount !== mount) return;
           this.lastMount = {state: mount.state, reason: mount.reason};
-          this.announceFileSync(mount.state, mount.reason);
+          if (mount.state === 'mounted') this.mountRestarts = 0;
+          const passing = mount.state === 'failed' && mount.mayPass;
+          if (passing) this.scheduleMountRestart(mount);
+          // While Delta is shown as out of reach, that says it already.
+          if (this.shownConn() !== 'offline') {
+            this.announceFileSync(mount.state, mount.reason, passing);
+          }
           this.refreshStatusLine();
         }),
       onPid: () => this.guard(() => this.recordChildren()),
@@ -2960,6 +3083,40 @@ export class DeltaSession {
     await mount.start(threadId);
   }
 
+  /**
+   * Starts a mount that failed in a way that can pass by itself again,
+   * after the same growing wait as a reconnect, for as long as the session
+   * stays connected.
+   */
+  private scheduleMountRestart(mount: MountManager): void {
+    if (this.stopped || this.closing) return;
+    this.mountRestarts++;
+    const delay = backoff(this.mountRestarts, {
+      ...this.timing,
+      retryMaxMs: this.timing.reconnectMaxMs,
+    });
+    clearTimeout(this.mountRestartTimer);
+    // Cleared by `teardownNow` and at shutdown.
+    this.mountRestartTimer = setTimeout(() => {
+      this.mountRestartTimer = undefined;
+      void this.serial(
+        'Delta mount failed',
+        async () => {
+          if (this.stopped || this.closing || this.mount !== mount) return;
+          if (mount.state !== 'failed' || this.conn !== 'connected') return;
+          this.mount = undefined;
+          await mount.stop();
+          this.recordChildren();
+          if (this.stopped || this.closing || this.mount) return;
+          if (this.conn !== 'connected') return;
+          this.startMountInBackground();
+        },
+        undefined,
+      );
+    }, delay);
+    this.mountRestartTimer.unref?.();
+  }
+
   /** Whether file sync is off in a checkout that could have had it. */
   private fileSyncOff(): boolean {
     const state = this.mount?.state ?? this.lastMount.state;
@@ -2969,12 +3126,16 @@ export class DeltaSession {
     );
   }
 
-  private announceFileSync(state: MountState, reason: string | undefined) {
+  private announceFileSync(
+    state: MountState,
+    reason: string | undefined,
+    passing = false,
+  ) {
     if (!this.checkout?.hasRemote) return;
     if (state !== 'failed' && state !== 'unavailable') return;
     this.notifyOnce(
       'file-sync',
-      `Delta: file sync is off (${reason ?? 'the mount failed'}). The conversation still syncs.`,
+      `Delta: file sync is off (${reason ?? 'the mount failed'})${passing ? '; pi keeps trying to start it' : ''}. The conversation still syncs.`,
       'warning',
     );
   }
@@ -3011,8 +3172,11 @@ export class DeltaSession {
     this.mount = undefined;
     this.settleFrom = undefined;
     this.threadIdle = false;
+    this.watchLost = false;
     clearTimeout(this.watchRestartTimer);
     this.watchRestartTimer = undefined;
+    clearTimeout(this.mountRestartTimer);
+    this.mountRestartTimer = undefined;
     clearTimeout(this.watchStableTimer);
     // Ended while the mount is still up, so the edits already made land.
     const captures = this.capture.endAll();
@@ -3176,10 +3340,15 @@ export class DeltaSession {
     this.compatChecked = false;
     this.repairTried = false;
     this.watchFailures = 0;
-    // A sender that can't send is replaced, whatever the connection says.
-    if (this.sender && !this.sender.canSend) this.queueTeardown();
+    this.reconnectFailures = 0;
+    clearTimeout(this.reconnectTimer);
+    // A sender that can't send, or a connection that has lost Delta, is
+    // replaced at once, whatever the connection says.
+    const broken =
+      (this.sender !== undefined && !this.sender.canSend) || this.linkDown();
+    if (broken) this.queueTeardown();
     if (
-      !(this.conn === 'connected' && this.sender?.canSend) &&
+      (broken || !(this.conn === 'connected' && this.sender?.canSend)) &&
       this.conn !== 'connecting'
     ) {
       this.error = undefined;
@@ -3428,7 +3597,7 @@ export class DeltaSession {
       mode: this.mode?.mode,
       modeReason: this.mode?.reason,
       continuing: !this.inert && this.continuing(),
-      connection: this.conn,
+      connection: this.shownConn(),
       error: this.error,
       threadId: state.threadId,
       externalId: this.externalId(),
@@ -3474,7 +3643,7 @@ export class DeltaSession {
       state = this.pausePending ? 'pausing' : 'paused';
       if (!this.pausePending) waiting = queued;
     } else {
-      switch (this.conn) {
+      switch (this.shownConn()) {
         case 'manual':
           state = 'manual';
           break;
@@ -3664,14 +3833,20 @@ export class DeltaSession {
     this.stopped = true;
     clearTimeout(this.markRetryTimer);
     this.markRetryTimer = undefined;
+    clearTimeout(this.mountRestartTimer);
+    this.mountRestartTimer = undefined;
     this.halt.abort();
     // Nothing is set up any more: no tool call waits for it.
     this.releaseConnWaiters();
   }
 
   private setConn(conn: ConnectionState, error?: StatusError): void {
+    const retrying = conn === 'connecting' && this.outage;
     this.conn = conn;
-    this.error = error;
+    // A try to reconnect keeps saying why Delta couldn't be reached.
+    if (!retrying) this.error = error;
+    if (conn === 'offline') this.outage = true;
+    else if (conn !== 'connecting') this.outage = false;
     if (conn === 'not_installed') this.deltaMissing = true;
     else if (conn === 'connected') this.deltaMissing = false;
     this.wakeWaiters();

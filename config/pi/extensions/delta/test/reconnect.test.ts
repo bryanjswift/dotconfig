@@ -1,5 +1,7 @@
 // Losing Delta and getting it back: what was handed to a `thread append` that
-// then failed is sent again without taking over a teammate's turn (S6.6).
+// then failed is sent again without taking over a teammate's turn (S6.6), and
+// a session that can't reach Delta keeps trying, shows that it isn't
+// connected, and sends what is queued once it is (S6.2, S12.1, S12.2).
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 import type {DeltaSession} from '../session.ts';
@@ -8,6 +10,7 @@ import {
   FAST_TIMING,
   type FakeDelta,
   privateSession,
+  type RecordingHost,
   simpleRun,
   sleep,
   waitFor,
@@ -190,5 +193,125 @@ describe('what a failed append was handed waits for a teammate (R5-1)', () => {
       assert.deepEqual(dispositions(fake, 'second answer'), ['recorded']);
       assert.equal(runnings(fake), 2);
       assert.equal(fake.producer('session-1')?.turn?.status, 'finished');
+    }));
+});
+
+/** The footer as last set. */
+function footer(host: RecordingHost): string | undefined {
+  return host.statuses.at(-1);
+}
+
+describe('a failure that can pass by itself never needs the user (R5-2)', () => {
+  it('keeps reconnecting after its retries are used up, and sends what is queued', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions);
+      await connected(session);
+      fake.script({offline: true});
+      simpleRun(session, host, 'a question', 'offline answer');
+      // Longer than every retry within the connection takes.
+      await sleep(1500);
+      assert.equal(session.status().connection, 'offline');
+      assert.match(footer(host) ?? '', /^Δ○\d+$/);
+      const status = formatStatus(session.status());
+      assert.match(status, /Syncing: no \(not connected to Delta/);
+      assert.match(status, /sent when it reconnects/);
+      assert.ok(
+        !host.statuses.some((s) => s?.startsWith('Δ!')),
+        JSON.stringify(host.statuses),
+      );
+      assert.deepEqual(host.notes, []);
+
+      fake.script({});
+      await drained(session, 'sent without /delta resume');
+      assert.deepEqual(dispositions(fake, 'offline answer'), ['recorded']);
+      assert.equal(footer(host), 'Δ●');
+      assert.deepEqual(host.notes, []);
+    }));
+
+  it('reconnects an idle session with nothing queued', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions);
+      await connected(session);
+      fake.script({offline: true});
+      await sleep(1500);
+      assert.equal(session.status().connection, 'offline');
+      const watches = fake.state().pids.watch.length;
+      fake.script({});
+      await waitFor(
+        () =>
+          session.status().connection === 'connected' &&
+          fake.state().pids.watch.length > watches &&
+          inside(session).watch?.alive === true,
+        'watching the thread again',
+      );
+      assert.equal(footer(host), 'Δ●');
+      assert.deepEqual(host.notes, []);
+    }));
+
+  it('shows that it is not connected from the first failure', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {...FAST_TIMING, retryBaseMs: 2000, retryMaxMs: 2000},
+      });
+      await connected(session);
+      assert.equal(footer(host), 'Δ●');
+      fake.script({offline: true});
+      // Before any retry: the first watch and append have just failed.
+      await waitFor(() => footer(host) === 'Δ○', 'the footer not connected');
+      assert.equal(session.status().connection, 'offline');
+      assert.doesNotMatch(formatStatus(session.status()), /Syncing: yes/);
+    }));
+
+  it('retries a watch that exits at once at the capped delay', () =>
+    withFake(async (fake, sessions) => {
+      fake.script({watchExitAfterReady: true});
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {...FAST_TIMING, reconnectMaxMs: 300},
+      });
+      simpleRun(session, host, 'a', 'b');
+      await sleep(2500);
+      const before = fake.state().pids.watch.length;
+      await sleep(1500);
+      const during = fake.state().pids.watch.length - before;
+      // About one watch per 300 ms once the delay has reached its cap.
+      assert.ok(during >= 2 && during <= 7, `${during} watches in 1.5 s`);
+      assert.notEqual(session.status().connection, 'error');
+      assert.ok(!host.statuses.some((s) => s?.startsWith('Δ!')));
+    }));
+
+  it('starts file sync again after the mount gave up on errors that pass', () =>
+    withFake(async (fake, sessions) => {
+      // More failures than the mount's own retries.
+      fake.script({mountFailTimes: FAST_TIMING.maxConsecutiveFailures + 4});
+      const {session, host} = privateSession(fake, sessions);
+      simpleRun(session, host, 'a question', 'an answer');
+      await waitFor(
+        () => session.status().mount.state === 'failed',
+        'the mount gave up',
+      );
+      await waitFor(
+        () => session.status().mount.state === 'mounted',
+        'the mount started again',
+      );
+      assert.equal(footer(host), 'Δ●');
+      const notes = host.notes.filter((n) => /file sync/.test(n.message));
+      assert.equal(notes.length, 1, JSON.stringify(host.notes));
+      assert.match(notes[0]?.message ?? '', /pi keeps trying/);
+    }));
+
+  it('tries again at once on /delta resume', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {...FAST_TIMING, reconnectMaxMs: 60_000, retryMaxMs: 60_000},
+      });
+      await connected(session);
+      fake.script({offline: true});
+      simpleRun(session, host, 'a question', 'offline answer');
+      await sleep(2500);
+      fake.script({});
+      const asked = Date.now();
+      session.resume();
+      await drained(session);
+      assert.ok(Date.now() - asked < 2000, `${Date.now() - asked} ms`);
     }));
 });

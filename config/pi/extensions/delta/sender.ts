@@ -38,8 +38,12 @@ export interface SenderHooks {
   /** A non-retryable rejection of `sequence`. Return whether to restart. */
   onRejected(sequence: number, error: DeltaError): 'restart' | 'stop';
   onSequenceGap(error: DeltaError): void;
-  /** Gave up: too many consecutive failures, or `delta` cannot run. */
+  /**
+   * Gave up: too many consecutive failures (retryable when each was), or
+   * `delta` cannot run.
+   */
   onFatal(error: DeltaError): void;
+  /** A child started or ended (and with it, maybe, `unreachable`). */
   onPid(pid: number | undefined): void;
   /**
    * The sender has stopped by itself: no child and no restart scheduled,
@@ -91,6 +95,11 @@ export class Sender {
   private lastWritten = 0;
   private lastError: DeltaError | undefined;
   private failures = 0;
+  /**
+   * A child exited by itself without a rejection, and Delta hasn't answered
+   * since: it may be out of reach.
+   */
+  private down = false;
   /** Cleared by `stop`. */
   private restartTimer: ReturnType<typeof setTimeout> | undefined;
   private stopping = false;
@@ -132,6 +141,15 @@ export class Sender {
     return this.failures;
   }
 
+  /**
+   * Its last child exited by itself (Delta out of reach, or the process
+   * ended), and no child has been answered since, nor started with nothing
+   * to send.
+   */
+  get unreachable(): boolean {
+    return this.down;
+  }
+
   start(): void {
     if (this.stopping || this.child) return;
     this.lastError = undefined;
@@ -144,6 +162,8 @@ export class Sender {
     this.lastWritten = this.source.ackedThrough();
     this.source.starting?.();
     this.pump();
+    // Nothing waits for an answer: there is nothing to judge it by.
+    if (this.lastWritten <= this.source.ackedThrough()) this.down = false;
   }
 
   /** Writes every journalled record not yet written to this child. */
@@ -180,6 +200,7 @@ export class Sender {
     const receipt = parseReceipt(value);
     if (!receipt) return;
     this.failures = 0;
+    this.down = false;
     this.hooks.onReceipt(receipt);
   }
 
@@ -218,12 +239,14 @@ export class Sender {
       return;
     }
     this.failures++;
+    this.down = true;
     if (this.failures > this.timing.maxConsecutiveFailures) {
+      // Retryable: an append that keeps exiting by itself may work later.
       this.hooks.onFatal(
         error ?? {
           code: 'append_exited',
           message: `delta thread append keeps exiting (last: ${exit.code ?? exit.signal})`,
-          retryable: false,
+          retryable: true,
         },
       );
       return;
