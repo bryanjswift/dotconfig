@@ -2518,13 +2518,18 @@ export class DeltaSession {
       this.scheduleSave();
     }
     this.finishSettle();
+    this.wakeWaiters();
+    this.refreshStatusLine();
+    this.role.maybeDone();
+  }
+
+  /** Ends each wait (`waitUntil`) whose condition now holds. */
+  private wakeWaiters(): void {
     this.ackWaiters = this.ackWaiters.filter((w) => {
       if (!w.done()) return true;
       w.resolve(true);
       return false;
     });
-    this.refreshStatusLine();
-    this.role.maybeDone();
   }
 
   /** Writes the marks that failed before, in order; keeps trying until they are written. */
@@ -2987,8 +2992,9 @@ export class DeltaSession {
           await this.connectNow({mount: false});
         }
         if (this.sender && this.store.state.paused && !this.stopped) {
+          // `/delta resume` ends it, so what is queued behind it runs then.
           await this.waitUntil(
-            () => this.flushable() === 0,
+            () => this.flushable() === 0 || !this.store.state.paused,
             this.timing.pauseDrainMs,
           );
         }
@@ -3052,6 +3058,7 @@ export class DeltaSession {
     }
     // Records that were held, if the sender is still up.
     this.sender?.pump();
+    this.wakeWaiters(); // a pause still sending stops waiting
     // Queued after any pause still tearing down, so it reconnects after it.
     void this.connect();
     this.refreshStatusLine();
@@ -3284,7 +3291,10 @@ export class DeltaSession {
     return false;
   }
 
-  /** Resolves true once `done()` holds after a receipt, false at the timeout. */
+  /**
+   * Resolves true once `done()` holds after a receipt or `/delta resume`,
+   * false at the timeout.
+   */
   private waitUntil(done: () => boolean, timeoutMs: number): Promise<boolean> {
     if (done()) return Promise.resolve(true);
     return new Promise((resolve) => {

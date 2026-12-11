@@ -2,6 +2,7 @@
 // the pause is still sending what came before it, counts as it would have
 // unheld: what waits for a turn somebody else is running (SPEC.md section
 // 6.6) goes ahead of it, and nothing is released while paused (section 9.1).
+// Also what ends that sending of what came before the pause.
 
 import assert from 'node:assert/strict';
 import {appendFileSync, readFileSync, writeFileSync} from 'node:fs';
@@ -11,6 +12,7 @@ import type {DeltaSession} from '../session.ts';
 import {
   allSent,
   answer,
+  assertComplete,
   connected,
   cutShort,
   dispositions,
@@ -639,6 +641,28 @@ describe('a run made while paused, resumed once the pause has stopped sending', 
         assert.ok(at('answered offline') >= 0, 'the rest recorded');
         assert.ok(at('answered offline') < at('next answer'));
         assert.ok(at('next answer') < at('later answer'));
+      } finally {
+        fake.script({});
+      }
+    }));
+});
+
+describe('/delta resume while the pause still sends', () => {
+  it('ends the pause’s sending, so a watch lost meanwhile starts again and the rest goes once the teammate’s turn ends (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, thread} = await drainingWhileWaiting(fake, sessions);
+        const s = inside(session);
+        // Starting the watch again waits behind the pause's sending.
+        process.kill(s.watch.pid as number, 'SIGKILL');
+        await waitFor(() => s.watch === undefined, 'the watch gone');
+        fake.script({});
+        assert.equal(session.resume().ok, true);
+        waitsForTeammate(fake, thread);
+        fake.teammateTurn(thread, 'idle');
+        await allSent(session);
+        assertComplete(fake);
+        assert.equal(teammate(fake, thread)?.status, 'finished');
       } finally {
         fake.script({});
       }
