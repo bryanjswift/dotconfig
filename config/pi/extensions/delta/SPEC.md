@@ -493,6 +493,11 @@ Kept current until empty. As of 2026-12-10:
   about every half minute: the tries don't spread out to one a minute, and
   the footer shows the session as syncing for an instant each time. Seen
   only with a stand-in that fails that one command.
+- **S12.2, S6.7** If the session continues in a new thread while `/delta
+  unshare` or `/delta share` is waiting on Delta, what Delta then answers
+  about the old thread is applied to the new one: the command and `/delta
+  status` can give the old thread's link. Seen only with a stand-in that
+  holds the answer back.
 
 ## 17. What has been checked against Delta itself
 
