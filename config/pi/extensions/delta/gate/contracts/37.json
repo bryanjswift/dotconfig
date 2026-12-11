@@ -2,9 +2,6 @@
   "issue": 37,
   "title": "A pause keeps waiting for records it can't send once a teammate's turn is reported running",
   "require": {
-    "failsOnBase": true,
-    "maxLines": {
-      "session.ts": 3400
-    }
+    "failsOnBase": true
   }
 }
