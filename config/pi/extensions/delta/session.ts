@@ -3090,6 +3090,7 @@ export class DeltaSession {
     this.repairTried = false;
     this.watchFailures = 0;
     this.reconnectFailures = 0;
+    this.mountRestarts = 0;
     clearTimeout(this.reconnectTimer);
     // A sender that can't send, or a connection that has lost Delta, is
     // replaced at once, whatever the connection says.
