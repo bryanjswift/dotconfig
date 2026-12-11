@@ -502,7 +502,7 @@ say that they exist.
 
 ## 16. Where the code doesn't yet meet this document
 
-Kept current until empty. As of 2026-12-10:
+Kept current until empty. As of 2026-12-11:
 
 - **S6.2, S12.1** When only `thread append` keeps failing while everything
   else about Delta works, the session reconnects, fails and starts over
@@ -561,6 +561,9 @@ Against the real service, through pi, as of 2026-12-10:
   failing (see section 16); and the warning that a thread may still be
   visible when an unshare fails before, at or after `thread unshare` (S8.5).
   Real network loss, a stopped Delta app and a real sign-out weren't tried.
+- **Checked only with a stand-in that holds `delta`'s answer back:** a
+  sharing command that finds the session has continued in a new thread
+  (S8.9). Against Delta the two would have to coincide by chance.
 - **Not yet checked:** the footer after an idle session's `thread append`
   is running again, the message of a share that fails, and `/delta status`
   not naming a teammate's turn while offline (all three fixed after the
