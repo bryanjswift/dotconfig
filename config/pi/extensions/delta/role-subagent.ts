@@ -8,14 +8,29 @@ import type {ModeResolution} from './config.ts';
 import {raceTimeout} from './processes.ts';
 import type {Role} from './role.ts';
 import type {
-  ChildOptions,
   ConnectionState,
+  DeltaSession,
   StatusError,
   Timing,
   ToolCallEvent,
 } from './session.ts';
 import type {ChildThreadState, SessionStore} from './store.ts';
 import type {SubagentLink} from './subagent-link.ts';
+
+/**
+ * Makes the controller a subagent's: its conversation is a child thread of
+ * `parent`'s thread. It never mounts, shows nothing, delivers nothing and
+ * can't be paused or shared; see `subagents.ts`.
+ */
+export interface ChildOptions {
+  parent: DeltaSession;
+  /** The child thread's name, from the subagent's first prompt. */
+  name: string;
+  /** Works in the parent's checkout, so it shares the parent's worktree. */
+  shared: boolean;
+  /** Its run has settled and Delta has everything: it can be shut down. */
+  onDrained(): void;
+}
 
 /** What a subagent's role needs of its controller: each is read when asked. */
 export interface SubagentRoleHost {

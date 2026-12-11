@@ -54,6 +54,11 @@
 // mount. Whatever is left is reported on stderr and sent when the session is
 // resumed.
 //
+// A recorded subagent's controller (`subagents.ts`) is this class too. What
+// differs between it and a session's is asked of the controller's role
+// (`role.ts`), chosen once in the constructor; a session's side of its
+// subagents is its link (`subagent-link.ts`).
+//
 // The event methods (`onAgentStart`, `onMessageEnd`, ...) are synchronous and
 // never wait on `delta`; everything that talks to Delta runs in the
 // background, and every callback is guarded so nothing escapes into pi. The
@@ -118,7 +123,7 @@ import {
 import {ReplyStream} from './reply.ts';
 import type {Role} from './role.ts';
 import {SessionRole} from './role-session.ts';
-import {SubagentRole} from './role-subagent.ts';
+import {type ChildOptions, SubagentRole} from './role-subagent.ts';
 import {backoff, type Receipt, Sender} from './sender.ts';
 import {type ShareHost, shareThread, unshareThread} from './share.ts';
 import {type ChildRecord, SessionStore} from './store.ts';
@@ -184,20 +189,7 @@ export type SubagentStatus =
       waiting: number;
     };
 
-/**
- * Makes the controller a subagent's: its conversation is a child thread of
- * `parent`'s thread. It never mounts, shows nothing, delivers nothing and
- * can't be paused or shared; see `subagents.ts`.
- */
-export interface ChildOptions {
-  parent: DeltaSession;
-  /** The child thread's name, from the subagent's first prompt. */
-  name: string;
-  /** Works in the parent's checkout, so it shares the parent's worktree. */
-  shared: boolean;
-  /** Its run has settled and Delta has everything: it can be shut down. */
-  onDrained(): void;
-}
+export type {ChildOptions};
 
 export interface StatusSnapshot {
   enabled: true;
@@ -342,7 +334,7 @@ export interface SessionOptions {
   now?: () => number;
   /** Where shutdown reports records it couldn't send. Never stdout. */
   stderr?: (line: string) => void;
-  /** Set for a subagent's controller. */
+  /** Set for a subagent's controller (`role-subagent.ts`). */
   child?: ChildOptions;
   /**
    * Where the subagents package keeps its subagents' session files

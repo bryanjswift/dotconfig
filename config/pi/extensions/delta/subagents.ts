@@ -34,11 +34,11 @@
 // A recorded subagent gets a controller of its own: a `DeltaSession` with
 // `child` set, under the subagent's pi session ID, with the same records,
 // journal, sender, producer watch, turn protocol, crash recovery and edit
-// capture as this session (see `ChildOptions` in `session.ts` for what
-// differs). Its thread is created under this session's thread, waiting for
-// that one to exist, and its audience follows this one's: nothing here
-// shares or unshares it. Once its run has settled and Delta has everything,
-// the controller shuts down, which stops its watch and `thread append`; a
+// capture as this session (see `role-subagent.ts` for what differs). Its
+// thread is created under this session's thread, waiting for that one to
+// exist, and its audience follows this one's: nothing here shares or
+// unshares it. Once its run has settled and Delta has everything, the
+// controller shuts down, which stops its watch and `thread append`; a
 // later prompt to the same subagent starts it again, also one that comes
 // while it is shutting down (events wait for that). A child thread stays
 // under the thread it was created under when this session moves to a new
