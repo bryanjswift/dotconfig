@@ -2404,7 +2404,7 @@ export class DeltaSession {
       hooks: {
         onReceipt: (receipt) =>
           this.guard(() => {
-            this.onReceipt(receipt);
+            this.onReceipt(receipt, sender);
             this.refreshStatusLine(); // Delta answered: reachable again
           }),
         onRejected: (sequence, error) => {
@@ -2486,10 +2486,10 @@ export class DeltaSession {
    * acknowledged, and the refusal is kept in memory, since a resend would
    * come back `duplicate`.
    */
-  private onReceipt(receipt: Receipt): void {
+  private onReceipt(receipt: Receipt, sender: Sender): void {
     const sequence = receipt.sequence;
     if (receipt.disposition === 'fenced') this.refusedSeen.add(sequence);
-    if (!this.unmarked.has(sequence)) this.onFenced(receipt);
+    if (!this.unmarked.has(sequence)) this.onFenced(receipt, sender);
     const turn = receipt.turnSequence;
     if (receipt.disposition === 'recorded' && turn !== null) {
       this.recordedIn.set(
@@ -2573,8 +2573,10 @@ export class DeltaSession {
    * a record marked earlier comes back `duplicate`, and is kept the same.
    * The watch's view of the thread is no longer trusted to release the
    * guard: it may not have reported the turn that caused the refusal yet.
+   * A refusal from a sender being stopped is still marked, but begins no
+   * wait for receipts: sending starts afresh (`teardownNow`).
    */
-  private onFenced(receipt: Receipt): void {
+  private onFenced(receipt: Receipt, sender: Sender): void {
     const sequence = receipt.sequence;
     if (this.store.isFenced(sequence)) return;
     if (receipt.disposition !== 'fenced') return;
@@ -2625,7 +2627,7 @@ export class DeltaSession {
     // Nothing more is handed until what was handed (and the rest of that
     // turn) has its receipts, so the refused records are recorded again
     // ahead of what follows.
-    if (!this.openLive()) {
+    if (!this.openLive() && this.sender === sender) {
       this.settleFrom = Math.max(this.settleFrom ?? 0, until);
       // An unheld run open now already counts (`runWhileSettling`): it would
       // have been handed unless that, or a wait it ends, kept it back.

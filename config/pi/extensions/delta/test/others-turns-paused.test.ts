@@ -46,6 +46,12 @@ import type {Switches} from './switches.ts';
 // what keeps it from ending is a hold on the stand-in, released at the end.
 const LONG_DRAIN = {timing: {...FAST_TIMING, pauseDrainMs: 120_000}};
 
+// A pause that gives up sending at once while Delta's receipts are held, and
+// then waits for the `thread append` it stops for as long as the test needs.
+const SLOW_STOP = {
+  timing: {...FAST_TIMING, pauseDrainMs: 1, killGraceMs: 120_000},
+};
+
 /**
  * A reply cut short while a teammate's turn runs, resumed with the watch's
  * report of the thread's state held back. Once the receipts are in and the
@@ -224,7 +230,21 @@ async function titleDrainWhileWaiting(
  * drains for them. `answered` is how many receipts the append has printed.
  */
 async function drainingFirstRun(fake: FakeDelta, sessions: DeltaSession[]) {
-  const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+  const paused = await firstRunPaused(fake, sessions, LONG_DRAIN);
+  await waitFor(
+    () => inside(paused.session).pauseDraining,
+    'the pause draining',
+  );
+  return paused;
+}
+
+/** `drainingFirstRun` up to the run's end, with the timing in `options`. */
+async function firstRunPaused(
+  fake: FakeDelta,
+  sessions: DeltaSession[],
+  options: typeof LONG_DRAIN,
+) {
+  const {session, host} = privateSession(fake, sessions, options);
   await connected(session);
   const thread = session.status().threadId as string;
   const s = inside(session);
@@ -244,7 +264,6 @@ async function drainingFirstRun(fake: FakeDelta, sessions: DeltaSession[]) {
   session.onMessageEnd(answer('first answer'));
   host.idle = true;
   session.onAgentSettled({aborted: false});
-  await waitFor(() => s.pauseDraining, 'the pause draining');
   return {session, host, thread, answered};
 }
 
@@ -663,6 +682,46 @@ describe('/delta resume while the pause still sends', () => {
         await allSent(session);
         assertComplete(fake);
         assert.equal(teammate(fake, thread)?.status, 'finished');
+      } finally {
+        fake.script({});
+      }
+    }));
+});
+
+describe('a refusal from the append a pause is stopping', () => {
+  it('notes nothing about a run made while paused (S6.5, S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread, answered} = await firstRunPaused(
+          fake,
+          sessions,
+          SLOW_STOP,
+        );
+        const s = inside(session);
+        const append = s.sender.pid as number;
+        // A teammate takes over pi's first turn, which Delta still runs.
+        fake.teammateTurn(thread, 'running');
+        await waitFor(() => s.sender === undefined, 'the append stopping');
+        startRun(session, host);
+        runHeld(session);
+        // The reply comes back refused, and the `idle` after it is held
+        // until the append is killed.
+        fake.script({receiptsHeldAfter: answered + 1});
+        await waitFor(
+          () => s.store.fencedRecords().length > 0,
+          'the reply refused',
+        );
+        assert.deepEqual(dispositions(fake, 'first answer'), ['fenced']);
+        process.kill(append, 'SIGKILL');
+        await waitFor(() => session.status().connection === 'paused', 'paused');
+        assert.equal(s.settleFrom, undefined, 'waiting for receipts');
+        assert.equal(s.heldWhileSettling, false, 'the run noted');
+        endRun(session, host);
+        assert.equal(session.resume().ok, true);
+        fake.script({});
+        await receiptsIn(session);
+        assert.ok(session.status().waitingForTurn, 'released');
+        assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
       } finally {
         fake.script({});
       }
