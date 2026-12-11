@@ -1,6 +1,7 @@
 // What ends a pause's sending of what came before it: `/delta resume` does,
-// and a `/delta pause` run again in the same moment sends what the resume
-// released before it stops (SPEC.md section 9.1).
+// and a `/delta pause` run again in the same moment does its own work. It
+// sends what the resume released before it stops (SPEC.md section 9.1), and
+// stops nothing while it waits for a run to finish (section 9.3).
 
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
@@ -83,12 +84,15 @@ describe('/delta pause run again in the same moment as /delta resume', () => {
         const s = inside(session);
         // Stopped and connected again, it would start another watch.
         const watches = fake.state().pids.watch.length;
+        const {sender, watch} = s;
         assert.equal(session.resume().ok, true);
         startRun(session, host);
         assert.match(session.pause().message, /when the current turn/);
         await queueRun(session);
         assert.notEqual(s.sender, undefined, 'stopped during the run');
         assert.equal(fake.state().pids.watch.length, watches, 'reconnected');
+        assert.equal(s.sender, sender, 'the sender replaced');
+        assert.equal(s.watch, watch, 'the watch replaced');
         assert.equal(session.status().connection, 'connected');
         endRun(session, host);
         fake.script({});
