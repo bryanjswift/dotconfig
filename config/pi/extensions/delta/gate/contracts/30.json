@@ -1,0 +1,8 @@
+{
+  "issue": 30,
+  "title": "Subagents aren't recorded unless something else has created the subagents package's registry first",
+  "require": {
+    "failsOnBase": true,
+    "defectGone": ["S11.1, S12.2"]
+  }
+}
