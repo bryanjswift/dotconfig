@@ -28,14 +28,7 @@
 // (`guardBacklog`): a backlog, and also a turn handed to a `thread append`
 // that failed before answering, whenever a sender starts.
 //
-// A reply streams as partials: each thinking or text block is journalled
-// and sent again whole, under the message ID its final record keeps, at most
-// every `streamIntervalMs` (wider as it grows). A partial is made only when
-// it can go out at once, and is never queued, never waited for at exit and
-// never recorded again: its message's final record carries what it did.
-// A block that streamed and that the finished message drops, leaves empty
-// or turns into the other kind is removed then, by a record with its ID and
-// no content; so is a message that streamed and never ended.
+// A reply streams as partials while the model writes it (`reply.ts`).
 //
 // A failure that can pass by itself (Delta out of reach, a child exiting, a
 // retryable error) never needs the user: once the retries within a
@@ -102,28 +95,24 @@ import {
 import {MountManager, type MountState} from './mount.ts';
 import {
   type AcpUpdate,
-  assistantBlocks,
   type DeltaRecord,
   deriveTitle,
   idleUpdate,
   isAgentOutput,
   isIdleRecord,
-  isMessageUpdate,
   isRunningRecord,
   messageText,
   type PiMessage,
   type PiToolResult,
   renumberRecords,
   runningUpdate,
-  STREAM_MAX_CHARS,
-  streamedBlocks,
-  streamInterval,
   titleUpdate,
   toolEndUpdate,
   toolStartUpdate,
   userMessageUpdate,
   withMessageId,
 } from './records.ts';
+import {ReplyStream} from './reply.ts';
 import {backoff, type Receipt, Sender} from './sender.ts';
 import {
   type ChildRecord,
@@ -449,9 +438,6 @@ const GIVE_UP_STATES = new Set<ConnectionState>([
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** What a streamed block is shown as. */
-type StreamKind = 'agent_message' | 'agent_thought';
-
 // ---------------------------------------------------------------------------
 
 export class DeltaSession {
@@ -612,23 +598,8 @@ export class DeltaSession {
   private readonly refusedSeen = new Set<number>();
   /** Stops the children an earlier, dead process left; connecting waits for it. */
   private ownOrphansStopped: Promise<void> = Promise.resolve();
-  /**
-   * The assistant message streaming now: the message ID given to each of its
-   * blocks by a partial (its final record keeps it when it is of the same
-   * kind), the kind and text last sent per block, when partials were last
-   * considered and last sent, and whether it grew too long to stream.
-   */
-  private stream:
-    | {
-        ids: Map<number, string>;
-        kinds: Map<number, StreamKind>;
-        retired: Map<string, StreamKind>;
-        sent: Map<number, string>;
-        checkedAt: number;
-        sentAt: number;
-        off: boolean;
-      }
-    | undefined;
+  /** The reply streaming now, and the finished message (`reply.ts`). */
+  private readonly reply: ReplyStream;
   private readonly announced = new Set<string>();
   private sessionName: string | undefined;
   private readonly notified = new Set<string>();
@@ -704,6 +675,19 @@ export class DeltaSession {
       onChange: () => this.scheduleSave(),
       quietMs: this.timing.quietMs,
       now: this.nowFn,
+    });
+    this.reply = new ReplyStream({
+      config: this.config,
+      cwd: this.cwd,
+      now: () => this.nowFn(),
+      guard: (fn) => this.guard(fn),
+      partialsAllowed: () => this.partialsAllowed(),
+      currentTurn: () => this.currentTurn(),
+      takeMessageId: () => this.store.takeMessageId(),
+      journal: (update, turn, options) => this.journal(update, turn, options),
+      announce: (toolCallId) => {
+        this.announced.add(toolCallId);
+      },
     });
 
     for (const w of options.warnings ?? [])
@@ -937,101 +921,12 @@ export class DeltaSession {
     });
   }
 
-  /**
-   * An assistant message starts streaming. One that streamed and never
-   * ended (pi replaces a run that failed with a message of its own) is
-   * cleared from the thread: the pi session doesn't keep it.
-   */
   onMessageStart(message: PiMessage): void {
-    this.guard(() => {
-      if (message.role !== 'assistant') return;
-      this.clearStreamed(new Set());
-      const now = this.nowFn();
-      this.stream = {
-        ids: new Map(),
-        kinds: new Map(),
-        retired: new Map(),
-        sent: new Map(),
-        checkedAt: now,
-        sentAt: now,
-        off: false,
-      };
-    });
+    this.reply.start(message);
   }
 
-  /**
-   * The streaming message so far. Fires for every token, so it returns at
-   * once unless `streamIntervalMs` has passed since it last looked. Then,
-   * if a partial can go out right now (`partialsAllowed`), each thinking or
-   * text block that changed is journalled and sent again whole, under the
-   * message ID it keeps to the end; otherwise nothing is queued. The
-   * interval widens as the reply grows (`streamInterval`), and a reply
-   * longer than `STREAM_MAX_CHARS` is sent only when it ends.
-   */
   onMessageUpdate(message: PiMessage): void {
-    const stream = this.stream;
-    const base = this.config.streamIntervalMs;
-    if (!stream || stream.off || base <= 0) return;
-    const now = this.nowFn();
-    if (now - stream.checkedAt < base) return;
-    stream.checkedAt = now;
-    this.guard(() => {
-      if (message.role !== 'assistant' || !this.partialsAllowed()) return;
-      const {blocks, length} = streamedBlocks(message);
-      if (length > STREAM_MAX_CHARS) {
-        stream.off = true;
-        return;
-      }
-      if (now - stream.sentAt < streamInterval(base, length)) return;
-      const turn = this.currentTurn();
-      if (turn === undefined) return;
-      for (const block of blocks) {
-        const text =
-          block.update.content[0]?.type === 'text'
-            ? block.update.content[0].text
-            : '';
-        if (stream.sent.get(block.index) === text) continue;
-        let id = stream.ids.get(block.index);
-        // Thinking or text: `streamedBlocks` makes nothing else.
-        const kind = block.update.sessionUpdate as StreamKind;
-        const was = stream.kinds.get(block.index);
-        if (id && was && was !== kind) {
-          // No longer what it streamed as: cleared when the message ends.
-          stream.retired.set(id, was);
-          id = undefined;
-        }
-        if (!id) {
-          id = `pi-m${this.store.takeMessageId()}`;
-          stream.ids.set(block.index, id);
-          stream.kinds.set(block.index, kind);
-        }
-        this.journal({...block.update, messageId: id}, turn, {partial: true});
-        stream.sent.set(block.index, text);
-        stream.sentAt = now;
-      }
-    });
-  }
-
-  /**
-   * Ends the streaming message: each block that streamed, other than those
-   * in `kept`, is removed from the thread (Delta removes an item whose
-   * content is empty). Journalled as a final record, so it is sent and
-   * recorded again like the rest of the reply.
-   */
-  private clearStreamed(kept: Set<number>): void {
-    const stream = this.stream;
-    this.stream = undefined;
-    if (!stream) return;
-    const turn = this.currentTurn();
-    if (turn === undefined) return;
-    const gone = new Map(stream.retired);
-    for (const [index, id] of stream.ids) {
-      if (!kept.has(index))
-        gone.set(id, stream.kinds.get(index) ?? 'agent_message');
-    }
-    for (const [id, kind] of gone) {
-      this.journal({sessionUpdate: kind, messageId: id, content: []}, turn);
-    }
+    this.reply.update(message);
   }
 
   /**
@@ -1078,36 +973,7 @@ export class DeltaSession {
           return;
         }
         case 'assistant': {
-          // Agent output is only accepted inside the current turn; after a
-          // takeover it would be fenced, so it is not journalled. A block
-          // that streamed keeps the message ID its partials had, if it is
-          // still of the same kind; what streamed and is now gone or empty
-          // is cleared after the finished blocks.
-          const stream = this.stream;
-          const turn = this.currentTurn();
-          if (turn === undefined) {
-            this.stream = undefined;
-            return;
-          }
-          const used = new Set<number>();
-          for (const {index, update: block} of assistantBlocks(
-            message,
-            this.cwd,
-          )) {
-            const id = index === undefined ? undefined : stream?.ids.get(index);
-            const reuse =
-              id !== undefined &&
-              index !== undefined &&
-              isMessageUpdate(block) &&
-              stream?.kinds.get(index) === block.sessionUpdate;
-            if (reuse) used.add(index);
-            const update = reuse ? {...block, messageId: id} : block;
-            this.journal(update, turn);
-            if (update.sessionUpdate === 'tool_call_update') {
-              this.announced.add(update.toolCallId);
-            }
-          }
-          this.clearStreamed(used);
+          this.reply.end(message);
           return;
         }
         case 'custom': {
@@ -1276,7 +1142,7 @@ export class DeltaSession {
         this.save();
       }
       this.announced.clear();
-      this.stream = undefined;
+      this.reply.drop();
       // What Delta refused while this run was live is recorded again now.
       this.startSettle();
       this.inbox.runSettled();
