@@ -77,7 +77,7 @@ gate refuses to judge.
 | `require.failsOnBase`  | `true` when a new test must fail against the branch's code.                                                                       |
 | `require.liveRun`      | `true` when section 17 must change and `evidence.liveRun` must describe a run against Delta.                                      |
 | `baseTests.waived`     | Why the branch's tests can't run unchanged against this work, for work that changes what the tests import.                        |
-| `waive.tests`          | A test's full title, and why it may go.                                                                                           |
+| `waive.tests`          | A test's full title, and why it may go. It may then also fail when the branch's tests run unchanged against the new code.         |
 | `waive.labels`         | A requirement or limit, and why it may have fewer tests.                                                                          |
 | `waive.spec`           | The key the gate names for a specification change, and why the change is accepted.                                                |
 | `waive.size`           | A file, and why it may grow past the limit.                                                                                       |

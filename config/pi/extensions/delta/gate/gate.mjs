@@ -665,12 +665,29 @@ function check(options) {
       execFileSync('tar', ['-x', '-C', merged], {input: archive});
       const result = runTests(merged, out);
       const oldPassing = passing(result.results);
-      const problems = failures(result.results)
+      // A test the contract lets go is one the work is meant to break, so
+      // it isn't held to passing here either. Every other test still is.
+      const letGo = (title) => reason(waive.tests[title]);
+      const failedTests = result.results
+        .filter((each) => !each.passed && !each.group)
+        .map((each) => each.title);
+      // A group fails with any test in it, so one is excused when every
+      // failed test in it is.
+      const excused = (title) =>
+        letGo(title) ||
+        (failedTests.some((each) => each.startsWith(`${title} > `)) &&
+          failedTests
+            .filter((each) => each.startsWith(`${title} > `))
+            .every(letGo));
+      const failed = failures(result.results);
+      const problems = failed
+        .filter((title) => !excused(title))
         .slice(0, 20)
         .map((title) => `failed: ${title}`);
       for (const [title, count] of basePassing) {
         if (
           (oldPassing.get(title) ?? 0) < count &&
+          !letGo(title) &&
           !problems.includes(`failed: ${title}`)
         ) {
           problems.push(`did not run: ${title}`);
@@ -681,6 +698,9 @@ function check(options) {
       add(
         "The branch's tests, unchanged, pass against the new code",
         problems.slice(0, 30),
+        [...new Set(failedTests.filter(letGo))].map(
+          (title) => `failed, and the contract lets it go: ${title}`,
+        ),
       );
     }
 
