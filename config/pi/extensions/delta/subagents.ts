@@ -60,6 +60,7 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import {raceTimeout} from './cli.ts';
 import type {DeltaConfig} from './config.ts';
+import {savedChildState, subagentLeftovers} from './housekeeping.ts';
 import {deriveTitle, type PiMessage} from './records.ts';
 import {
   DEFAULT_TIMING,
@@ -72,7 +73,6 @@ import {
   type ToolEndEvent,
   type ToolStartEvent,
 } from './session.ts';
-import {savedChildState, subagentLeftovers} from './store.ts';
 
 /** The map `pi-shared`'s `childExtensions()` returns. */
 const REGISTRY = Symbol.for('@nicknisi/pi-shared/child-extensions');

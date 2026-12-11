@@ -14,18 +14,17 @@ import os from 'node:os';
 import path from 'node:path';
 import {after, describe, it} from 'node:test';
 import {pathToFileURL} from 'node:url';
-import {acquireLockFile, type LockOps, pidAlive} from '../lock.ts';
-import type {DeltaRecord} from '../records.ts';
-import {realProcessOps} from '../session.ts';
 import {
-  type ChildRecord,
   cleanupOrphans,
   isDeltaChild,
   type ProcessOps,
   removeStaleJournals,
-  SessionStore,
   stopOrphans,
-} from '../store.ts';
+} from '../housekeeping.ts';
+import {acquireLockFile, type LockOps, pidAlive} from '../lock.ts';
+import type {DeltaRecord} from '../records.ts';
+import {realProcessOps} from '../session.ts';
+import {type ChildRecord, SessionStore} from '../store.ts';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'pi-delta-store-'));
 after(() => rmSync(tmp, {recursive: true, force: true}));

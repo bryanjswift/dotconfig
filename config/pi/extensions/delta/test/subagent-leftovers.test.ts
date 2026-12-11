@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {existsSync, utimesSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, it} from 'node:test';
-import {removeStaleJournals} from '../store.ts';
+import {removeStaleJournals} from '../housekeeping.ts';
 import {contiguous, sleep, waitFor, withFake} from './helpers.ts';
 import {
   childDone,

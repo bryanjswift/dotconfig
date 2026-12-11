@@ -87,6 +87,14 @@ import {
 import {footerText} from './footer.ts';
 import {type CheckoutInfo, detectCheckout} from './git.ts';
 import {
+  cleanupOrphans,
+  type ProcessOps,
+  realProcessOps,
+  removeStaleJournals,
+  savedChildState,
+  stopOrphans,
+} from './housekeeping.ts';
+import {
   CONTEXT_MESSAGE_TYPE,
   type ContextBatch,
   type Delivery,
@@ -118,13 +126,7 @@ import {type ShareHost, shareThread, unshareThread} from './share.ts';
 import {
   type ChildRecord,
   type ChildThreadState,
-  cleanupOrphans,
-  type ProcessOps,
-  realProcessOps,
-  removeStaleJournals,
   SessionStore,
-  savedChildState,
-  stopOrphans,
 } from './store.ts';
 import {ThreadWatch, type WatchEvent} from './watch.ts';
 
@@ -373,7 +375,7 @@ export interface ToolEndEvent {
   parentToolCallId?: string;
 }
 
-/** Re-exported: it lives with the lock in store.ts. */
+/** Re-exported: it lives in housekeeping.ts. */
 export {realProcessOps};
 
 /**
