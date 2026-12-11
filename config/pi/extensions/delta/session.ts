@@ -28,14 +28,7 @@
 // (`guardBacklog`): a backlog, and also a turn handed to a `thread append`
 // that failed before answering, whenever a sender starts.
 //
-// A reply streams as partials: each thinking or text block is journalled
-// and sent again whole, under the message ID its final record keeps, at most
-// every `streamIntervalMs` (wider as it grows). A partial is made only when
-// it can go out at once, and is never queued, never waited for at exit and
-// never recorded again: its message's final record carries what it did.
-// A block that streamed and that the finished message drops, leaves empty
-// or turns into the other kind is removed then, by a record with its ID and
-// no content; so is a message that streamed and never ended.
+// A reply streams as partials while the model writes it (`reply.ts`).
 //
 // A failure that can pass by itself (Delta out of reach, a child exiting, a
 // retryable error) never needs the user: once the retries within a
@@ -91,6 +84,7 @@ import {
   resolveMode,
   SUBAGENT_TOOL,
 } from './config.ts';
+import {footerText} from './footer.ts';
 import {type CheckoutInfo, detectCheckout} from './git.ts';
 import {
   CONTEXT_MESSAGE_TYPE,
@@ -101,29 +95,26 @@ import {
 import {MountManager, type MountState} from './mount.ts';
 import {
   type AcpUpdate,
-  assistantBlocks,
   type DeltaRecord,
   deriveTitle,
   idleUpdate,
   isAgentOutput,
   isIdleRecord,
-  isMessageUpdate,
   isRunningRecord,
   messageText,
   type PiMessage,
   type PiToolResult,
   renumberRecords,
   runningUpdate,
-  STREAM_MAX_CHARS,
-  streamedBlocks,
-  streamInterval,
   titleUpdate,
   toolEndUpdate,
   toolStartUpdate,
   userMessageUpdate,
   withMessageId,
 } from './records.ts';
+import {ReplyStream} from './reply.ts';
 import {backoff, type Receipt, Sender} from './sender.ts';
+import {type ShareHost, shareThread, unshareThread} from './share.ts';
 import {
   type ChildRecord,
   type ChildThreadState,
@@ -448,68 +439,6 @@ const GIVE_UP_STATES = new Set<ConnectionState>([
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** What a streamed block is shown as. */
-type StreamKind = 'agent_message' | 'agent_thought';
-
-/** What the footer can say. See `statusLine`. */
-type FooterState =
-  | 'synced'
-  | 'conversationOnly'
-  | 'syncedOrganization'
-  | 'conversationOnlyOrganization'
-  | 'connecting'
-  | 'manual'
-  | 'idle'
-  | 'offline'
-  | 'notInstalled'
-  | 'elsewhere'
-  | 'pausing'
-  | 'paused'
-  | 'signedOut'
-  | 'incompatible'
-  | 'error';
-
-export const FOOTER_MARK = 'Δ';
-
-/** The `footer: "symbol"` setting: one symbol, several states share one. */
-const FOOTER_SYMBOL: Record<FooterState, string> = {
-  synced: '●',
-  conversationOnly: '◐',
-  // Who can see the thread matters more than which half of it is syncing.
-  syncedOrganization: '◉',
-  conversationOnlyOrganization: '◉',
-  connecting: '◌',
-  manual: '○',
-  idle: '○',
-  offline: '○',
-  notInstalled: '○',
-  elsewhere: '○',
-  pausing: '‖',
-  paused: '‖',
-  signedOut: '!',
-  incompatible: '!',
-  error: '!',
-};
-
-/** The `footer: "words"` setting. */
-const FOOTER_WORDS: Record<FooterState, string> = {
-  synced: 'synced',
-  conversationOnly: 'synced, no file sync',
-  syncedOrganization: 'synced (org)',
-  conversationOnlyOrganization: 'synced, no file sync (org)',
-  connecting: 'connecting',
-  manual: 'not shared',
-  idle: 'on',
-  offline: 'offline',
-  notInstalled: 'not installed',
-  elsewhere: 'in use by another pi',
-  pausing: 'pausing',
-  paused: 'paused',
-  signedOut: 'signed out',
-  incompatible: 'update needed',
-  error: 'error',
-};
-
 // ---------------------------------------------------------------------------
 
 export class DeltaSession {
@@ -670,23 +599,10 @@ export class DeltaSession {
   private readonly refusedSeen = new Set<number>();
   /** Stops the children an earlier, dead process left; connecting waits for it. */
   private ownOrphansStopped: Promise<void> = Promise.resolve();
-  /**
-   * The assistant message streaming now: the message ID given to each of its
-   * blocks by a partial (its final record keeps it when it is of the same
-   * kind), the kind and text last sent per block, when partials were last
-   * considered and last sent, and whether it grew too long to stream.
-   */
-  private stream:
-    | {
-        ids: Map<number, string>;
-        kinds: Map<number, StreamKind>;
-        retired: Map<string, StreamKind>;
-        sent: Map<number, string>;
-        checkedAt: number;
-        sentAt: number;
-        off: boolean;
-      }
-    | undefined;
+  /** The reply streaming now, and the finished message (`reply.ts`). */
+  private readonly reply: ReplyStream;
+  /** What `/delta share` and `/delta unshare` use (`share.ts`). */
+  private readonly sharing: ShareHost;
   private readonly announced = new Set<string>();
   private sessionName: string | undefined;
   private readonly notified = new Set<string>();
@@ -763,6 +679,33 @@ export class DeltaSession {
       quietMs: this.timing.quietMs,
       now: this.nowFn,
     });
+    this.reply = new ReplyStream({
+      config: this.config,
+      cwd: this.cwd,
+      now: () => this.nowFn(),
+      guard: (fn) => this.guard(fn),
+      partialsAllowed: () => this.partialsAllowed(),
+      currentTurn: () => this.currentTurn(),
+      takeMessageId: () => this.store.takeMessageId(),
+      journal: (update, turn, options) => this.journal(update, turn, options),
+      announce: (toolCallId) => {
+        this.announced.add(toolCallId);
+      },
+    });
+    this.sharing = {
+      state: () => this.store.state,
+      save: () => this.save(),
+      refreshStatusLine: () => this.refreshStatusLine(),
+      call: (fn) => this.call(fn),
+      cli: this.cli,
+      externalId: () => this.externalId(),
+      applyThreadStatus: (status) => this.applyThreadStatus(status),
+      refreshStatus: () => this.refreshStatus(),
+      now: () => this.nowFn(),
+      timing: this.timing,
+      stopped: () => this.stopped,
+      signal: this.halt.signal,
+    };
 
     for (const w of options.warnings ?? [])
       this.notifyOnce(w, `Delta: ${w}`, 'warning');
@@ -995,101 +938,12 @@ export class DeltaSession {
     });
   }
 
-  /**
-   * An assistant message starts streaming. One that streamed and never
-   * ended (pi replaces a run that failed with a message of its own) is
-   * cleared from the thread: the pi session doesn't keep it.
-   */
   onMessageStart(message: PiMessage): void {
-    this.guard(() => {
-      if (message.role !== 'assistant') return;
-      this.clearStreamed(new Set());
-      const now = this.nowFn();
-      this.stream = {
-        ids: new Map(),
-        kinds: new Map(),
-        retired: new Map(),
-        sent: new Map(),
-        checkedAt: now,
-        sentAt: now,
-        off: false,
-      };
-    });
+    this.reply.start(message);
   }
 
-  /**
-   * The streaming message so far. Fires for every token, so it returns at
-   * once unless `streamIntervalMs` has passed since it last looked. Then,
-   * if a partial can go out right now (`partialsAllowed`), each thinking or
-   * text block that changed is journalled and sent again whole, under the
-   * message ID it keeps to the end; otherwise nothing is queued. The
-   * interval widens as the reply grows (`streamInterval`), and a reply
-   * longer than `STREAM_MAX_CHARS` is sent only when it ends.
-   */
   onMessageUpdate(message: PiMessage): void {
-    const stream = this.stream;
-    const base = this.config.streamIntervalMs;
-    if (!stream || stream.off || base <= 0) return;
-    const now = this.nowFn();
-    if (now - stream.checkedAt < base) return;
-    stream.checkedAt = now;
-    this.guard(() => {
-      if (message.role !== 'assistant' || !this.partialsAllowed()) return;
-      const {blocks, length} = streamedBlocks(message);
-      if (length > STREAM_MAX_CHARS) {
-        stream.off = true;
-        return;
-      }
-      if (now - stream.sentAt < streamInterval(base, length)) return;
-      const turn = this.currentTurn();
-      if (turn === undefined) return;
-      for (const block of blocks) {
-        const text =
-          block.update.content[0]?.type === 'text'
-            ? block.update.content[0].text
-            : '';
-        if (stream.sent.get(block.index) === text) continue;
-        let id = stream.ids.get(block.index);
-        // Thinking or text: `streamedBlocks` makes nothing else.
-        const kind = block.update.sessionUpdate as StreamKind;
-        const was = stream.kinds.get(block.index);
-        if (id && was && was !== kind) {
-          // No longer what it streamed as: cleared when the message ends.
-          stream.retired.set(id, was);
-          id = undefined;
-        }
-        if (!id) {
-          id = `pi-m${this.store.takeMessageId()}`;
-          stream.ids.set(block.index, id);
-          stream.kinds.set(block.index, kind);
-        }
-        this.journal({...block.update, messageId: id}, turn, {partial: true});
-        stream.sent.set(block.index, text);
-        stream.sentAt = now;
-      }
-    });
-  }
-
-  /**
-   * Ends the streaming message: each block that streamed, other than those
-   * in `kept`, is removed from the thread (Delta removes an item whose
-   * content is empty). Journalled as a final record, so it is sent and
-   * recorded again like the rest of the reply.
-   */
-  private clearStreamed(kept: Set<number>): void {
-    const stream = this.stream;
-    this.stream = undefined;
-    if (!stream) return;
-    const turn = this.currentTurn();
-    if (turn === undefined) return;
-    const gone = new Map(stream.retired);
-    for (const [index, id] of stream.ids) {
-      if (!kept.has(index))
-        gone.set(id, stream.kinds.get(index) ?? 'agent_message');
-    }
-    for (const [id, kind] of gone) {
-      this.journal({sessionUpdate: kind, messageId: id, content: []}, turn);
-    }
+    this.reply.update(message);
   }
 
   /**
@@ -1136,36 +990,7 @@ export class DeltaSession {
           return;
         }
         case 'assistant': {
-          // Agent output is only accepted inside the current turn; after a
-          // takeover it would be fenced, so it is not journalled. A block
-          // that streamed keeps the message ID its partials had, if it is
-          // still of the same kind; what streamed and is now gone or empty
-          // is cleared after the finished blocks.
-          const stream = this.stream;
-          const turn = this.currentTurn();
-          if (turn === undefined) {
-            this.stream = undefined;
-            return;
-          }
-          const used = new Set<number>();
-          for (const {index, update: block} of assistantBlocks(
-            message,
-            this.cwd,
-          )) {
-            const id = index === undefined ? undefined : stream?.ids.get(index);
-            const reuse =
-              id !== undefined &&
-              index !== undefined &&
-              isMessageUpdate(block) &&
-              stream?.kinds.get(index) === block.sessionUpdate;
-            if (reuse) used.add(index);
-            const update = reuse ? {...block, messageId: id} : block;
-            this.journal(update, turn);
-            if (update.sessionUpdate === 'tool_call_update') {
-              this.announced.add(update.toolCallId);
-            }
-          }
-          this.clearStreamed(used);
+          this.reply.end(message);
           return;
         }
         case 'custom': {
@@ -1334,7 +1159,7 @@ export class DeltaSession {
         this.save();
       }
       this.announced.clear();
-      this.stream = undefined;
+      this.reply.drop();
       // What Delta refused while this run was live is recorded again now.
       this.startSettle();
       this.inbox.runSettled();
@@ -3444,209 +3269,12 @@ export class DeltaSession {
           : 'Could not create the Delta thread.',
       };
     }
-    let result: CliResult<Record<string, unknown>> | undefined;
-    if (target.kind === 'organization') {
-      // From here on it may be visible to the organization.
-      this.store.state.audience = 'organization';
-      this.save();
-      this.refreshStatusLine();
-      result = await this.call(() => this.cli.threadShare(threadId));
-    } else if (target.kind === 'emails') {
-      result = await this.call(() =>
-        this.cli.threadInvite(threadId, target.emails),
-      );
-    } else {
-      const made = await this.makePrivate(threadId, '/delta share private');
-      if (!made.ok) {
-        return {
-          ok: false,
-          message: made.message,
-          url: this.store.state.url,
-          visibility: this.store.state.visibility,
-          details: made.details,
-        };
-      }
-    }
-    if (result && !result.ok) {
-      await this.refreshStatus();
-      const what =
-        target.kind === 'organization'
-          ? 'share the thread with your organization'
-          : 'send the invitation';
-      const again = result.error.retryable
-        ? ` Run /delta share again when Delta can be reached.`
-        : '';
-      return {
-        ok: false,
-        message: `Delta could not ${what} (${result.error.message}).${again} /delta status says who can see the thread.`,
-        details: result.error,
-      };
-    }
-    // The link exists only once the first upload has finished.
-    await this.waitForLink();
-    const visibility = this.store.state.visibility;
-    if (target.kind === 'private' && visibility === 'organization') {
-      return {
-        ok: false,
-        message:
-          'Delta still reports the thread as visible to your organization. Try /delta unshare.',
-        url: this.store.state.url,
-        visibility,
-      };
-    }
-    const invited =
-      target.kind === 'emails'
-        ? describeInvite(target.emails, result?.ok ? result.value : undefined)
-        : undefined;
-    const message =
-      target.kind === 'organization'
-        ? 'Shared with your organization.'
-        : (invited?.message ?? 'Syncing privately.');
-    return {
-      ok: invited?.ok ?? true,
-      message,
-      url:
-        this.store.state.url ?? pickUrl(result?.ok ? result.value : undefined),
-      visibility,
-      details: result?.ok ? result.value : undefined,
-    };
-  }
-
-  /** Refreshes status until the thread has a link, for up to `shareLinkWaitMs`. */
-  private async waitForLink(): Promise<void> {
-    const deadline = this.nowFn() + this.timing.shareLinkWaitMs;
-    for (;;) {
-      await this.refreshStatus();
-      const left = deadline - this.nowFn();
-      if (this.store.state.url || this.stopped || left <= 0) return;
-      await sleep(Math.min(250, left), this.halt.signal);
-    }
+    return shareThread(this.sharing, target, threadId);
   }
 
   async unshare(): Promise<ActionResult> {
     if (this.inert) return this.inactiveResult();
-    this.store.state.visibilityChoice = 'private';
-    this.save();
-    const threadId = this.store.state.threadId;
-    if (!threadId)
-      return {ok: false, message: 'This session has no Delta thread.'};
-    // Reported as `makePrivate` found it, with no read after.
-    const made = await this.makePrivate(threadId, '/delta unshare');
-    if (!made.ok) {
-      return {ok: false, message: made.message, details: made.details};
-    }
-    return {
-      ok: true,
-      message:
-        'The thread is private again. Invited people keep access, and syncing continues.',
-      url: this.store.state.url,
-      visibility: this.store.state.visibility,
-      details: made.details,
-    };
-  }
-
-  /**
-   * Makes the thread private, deciding only by what Delta says now, never by
-   * what this session remembers: the thread can have been shared from the
-   * Delta app or another session. It is private when `thread status` says so;
-   * when this session created it private and Delta shows it has no Cloud
-   * record yet (local only, or its upload still queued), so nobody can have
-   * shared it; or once `thread unshare` succeeded and a status read after it
-   * doesn't say `organization`. Otherwise it is unshared once Delta reports
-   * it uploaded (Delta refuses `unshare` before its Cloud record exists),
-   * waiting up to `uploadWaitMs` for that. A status that doesn't give the
-   * visibility of an uploaded thread proves nothing. Success is never
-   * reported unless it is known.
-   */
-  private async makePrivate(
-    threadId: string,
-    retry: string,
-  ): Promise<
-    | {ok: true; details?: unknown}
-    | {ok: false; message: string; details?: unknown}
-  > {
-    const state = this.store.state;
-    const created = state.createdVisibility === 'private';
-    const read = () =>
-      this.call(() => this.cli.threadStatus(threadId, this.externalId()));
-    const isPrivate = (details?: unknown) => {
-      state.audience = 'private';
-      this.save();
-      this.refreshStatusLine();
-      return {ok: true as const, details};
-    };
-    // Every failure says so: whatever this session remembers, the thread
-    // can have been shared from the Delta app or another session.
-    const unconfirmed = (why: string, details?: unknown, again = true) => ({
-      ok: false as const,
-      message: `${why}, so the thread may still be visible to your organization.${again ? ` Run ${retry} again in a minute.` : ''}`,
-      details,
-    });
-    const shuttingDown = () =>
-      unconfirmed(
-        'pi is shutting down before Delta confirmed the thread private',
-        undefined,
-        false,
-      );
-    const deadline = this.nowFn() + this.timing.uploadWaitMs;
-    for (let first = true; ; first = false) {
-      const status = await read();
-      if (this.stopped) return shuttingDown();
-      if (status.ok) {
-        this.applyThreadStatus(status.value);
-        const v = status.value;
-        if (v.visibility === 'private') return isPrivate();
-        const noCloudRecord =
-          v.visibility !== 'organization' &&
-          (v.access?.state === 'local_only' || v.upload?.state === 'queued');
-        if (created && noCloudRecord) return isPrivate();
-        if (v.upload?.state === 'uploaded') break;
-      } else if (first) {
-        return unconfirmed(
-          `Delta could not be asked whether this thread is private (${status.error.message})`,
-          status.error,
-        );
-      }
-      const left = deadline - this.nowFn();
-      if (left <= 0) {
-        return unconfirmed(
-          "This thread could not be confirmed private, because Delta hasn't finished uploading it",
-        );
-      }
-      await sleep(Math.min(250, left), this.halt.signal);
-    }
-    const result = await this.call(() => this.cli.threadUnshare(threadId));
-    if (this.stopped) return shuttingDown();
-    if (!result.ok) {
-      const noRecord =
-        result.error.code === 'not_shared' ||
-        /no Cloud record/i.test(result.error.message);
-      // Created private, and Delta says it has no Cloud record: private.
-      if (noRecord && created) return isPrivate();
-      return unconfirmed(
-        `Delta did not make the thread private (${result.error.message})`,
-        result.error,
-        result.error.retryable,
-      );
-    }
-    // Confirm: the visibility seen before the unshare is stale now.
-    state.visibility = undefined;
-    const confirmed = await read();
-    if (this.stopped) return shuttingDown();
-    if (!confirmed.ok) {
-      return unconfirmed(
-        `Delta accepted the unshare, but could not be asked to confirm that the thread is private (${confirmed.error.message})`,
-        confirmed.error,
-      );
-    }
-    this.applyThreadStatus(confirmed.value);
-    if (confirmed.value.visibility === 'organization') {
-      return {
-        ok: false,
-        message: `Delta still reports the thread as visible to your organization. Run ${retry} again.`,
-      };
-    }
-    return isPrivate(result.value);
+    return unshareThread(this.sharing);
   }
 
   /** Asks Delta for the thread's URL, visibility and upload state. */
@@ -3698,68 +3326,22 @@ export class DeltaSession {
     };
   }
 
-  /** A short string for the footer indicator. */
   /**
-   * The footer text: the mark, then the state as one symbol or in words (the
-   * `footer` setting), then the count of records waiting to be sent when
-   * that is worth showing. `/delta status` has the detail.
+   * A short string for the footer indicator (`footer.ts`), or undefined
+   * once stopped.
    */
   statusLine(): string | undefined {
     if (this.stopped) return undefined;
-    const queued = this.store.queued;
-    let state: FooterState;
-    let waiting = 0;
-    if (this.ownerPid !== undefined) state = 'elsewhere';
-    else if (this.store.state.paused) {
-      state = this.pausePending ? 'pausing' : 'paused';
-      if (!this.pausePending) waiting = queued;
-    } else {
-      switch (this.shownConn()) {
-        case 'manual':
-          state = 'manual';
-          break;
-        case 'idle':
-          state = 'idle';
-          break;
-        case 'not_installed':
-          state = 'notInstalled';
-          break;
-        case 'connecting':
-          state = 'connecting';
-          break;
-        case 'connected':
-          // `audience` is what the session last learned: it also turns to
-          // organization when a share is only under way, and misses a
-          // share made elsewhere until Delta is next asked.
-          if (this.store.state.audience === 'organization') {
-            state = this.fileSyncOff()
-              ? 'conversationOnlyOrganization'
-              : 'syncedOrganization';
-          } else state = this.fileSyncOff() ? 'conversationOnly' : 'synced';
-          if (queued >= 10) waiting = queued;
-          break;
-        case 'offline':
-          state = 'offline';
-          waiting = queued;
-          break;
-        case 'signed_out':
-          state = 'signedOut';
-          break;
-        case 'incompatible':
-          state = 'incompatible';
-          break;
-        case 'error':
-          state = 'error';
-          break;
-        default:
-          return undefined;
-      }
-    }
-    if (this.config.footer === 'words') {
-      const count = waiting > 0 ? ` (${waiting} queued)` : '';
-      return `${FOOTER_MARK} ${FOOTER_WORDS[state]}${count}`;
-    }
-    return FOOTER_MARK + FOOTER_SYMBOL[state] + (waiting > 0 ? waiting : '');
+    return footerText({
+      footer: this.config.footer,
+      ownedElsewhere: this.ownerPid !== undefined,
+      paused: this.store.state.paused,
+      pausePending: this.pausePending,
+      connection: this.shownConn(),
+      audience: this.store.state.audience,
+      fileSyncOff: this.fileSyncOff(),
+      queued: this.store.queued,
+    });
   }
 
   private inactiveResult(): ActionResult {
@@ -3997,58 +3579,4 @@ export class DeltaSession {
       this.reportError('Delta extension error', err);
     }
   }
-}
-
-/**
- * What `thread invite` did, address by address. The command exits 0 and
- * prints `"operation":"invited"` even when it invited nobody; only its
- * `results` say who was invited, in no particular order.
- */
-export function describeInvite(
-  emails: readonly string[],
-  value: Record<string, unknown> | undefined,
-): {ok: boolean; message: string} {
-  const results = Array.isArray(value?.results) ? value.results : undefined;
-  if (!results) {
-    return {
-      ok: true,
-      message: `Asked Delta to invite ${emails.join(', ')}. It didn't say who was invited, so check in Delta.`,
-    };
-  }
-  const invited: string[] = [];
-  const failed: string[] = [];
-  const seen = new Set<string>();
-  for (const entry of results) {
-    if (typeof entry !== 'object' || entry === null) continue;
-    const r = entry as Record<string, unknown>;
-    const email = typeof r.email === 'string' ? r.email : undefined;
-    if (!email) continue;
-    seen.add(email);
-    if (r.status === 'invited') invited.push(email);
-    else if (r.reason === 'already_invited') {
-      failed.push(`${email} (already invited)`);
-    } else {
-      const why =
-        typeof r.message === 'string'
-          ? r.message
-          : typeof r.reason === 'string'
-            ? r.reason
-            : 'no reason given';
-      failed.push(`${email} (${why})`);
-    }
-  }
-  for (const email of emails) {
-    if (!seen.has(email)) failed.push(`${email} (Delta reported nothing)`);
-  }
-  const parts: string[] = [];
-  if (invited.length > 0) parts.push(`Invited ${invited.join(', ')}.`);
-  if (failed.length > 0) parts.push(`Not invited: ${failed.join('; ')}.`);
-  if (parts.length === 0) parts.push('Delta invited nobody.');
-  return {ok: invited.length > 0, message: parts.join(' ')};
-}
-
-function pickUrl(
-  value: Record<string, unknown> | undefined,
-): string | undefined {
-  return typeof value?.url === 'string' ? value.url : undefined;
 }
