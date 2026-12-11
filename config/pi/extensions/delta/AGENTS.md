@@ -33,7 +33,8 @@ tool's own `--help` output are fine to use.
 | `capture.ts`            | Telling Delta which tool call made an edit.                                                |
 | `records.ts`            | Turning pi messages into Delta records.                                                    |
 | `subagents.ts`          | Recording subagents as child threads.                                                      |
-| `cli.ts`                | Running `delta`: commands, parsing, stopping processes.                                    |
+| `cli.ts`                | Running `delta`: commands, their time limits, stopping processes.                          |
+| `delta-output.ts`       | Reading what `delta` prints, including its errors.                                         |
 | `config.ts`             | Settings from `delta.json`, each documented where it is defined.                           |
 | `slash.ts`, `render.ts` | The `/delta` command and the block that shows others' activity.                            |
 | `test/`                 | Tests, and `fake-delta.mjs`, a stand-in for the `delta` tool.                              |

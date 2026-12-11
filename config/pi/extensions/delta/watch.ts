@@ -10,7 +10,8 @@ import type {
   LineChild,
   ProducerInfo,
 } from './cli.ts';
-import {stopChild, toDeltaError} from './cli.ts';
+import {stopChild} from './cli.ts';
+import {toDeltaError} from './delta-output.ts';
 
 export interface RemoteAuthor {
   user_id?: string | null;

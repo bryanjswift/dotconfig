@@ -24,13 +24,12 @@
 // leaves a conversation-only thread and a reason for status.
 
 import {
-  attachConflictReference,
   type DeltaCli,
   type DeltaError,
-  isBoundElsewhere,
   type LineChild,
   stopChild,
 } from './cli.ts';
+import {attachConflictReference, isBoundElsewhere} from './delta-output.ts';
 import type {CheckoutInfo} from './git.ts';
 
 export type MountState =
