@@ -102,6 +102,8 @@ export class Sender {
   private down = false;
   /** Cleared by `stop`. */
   private restartTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Ends `down` for a child that has nothing to send; cleared when it exits. */
+  private settleTimer: ReturnType<typeof setTimeout> | undefined;
   private stopping = false;
 
   constructor(options: {
@@ -148,8 +150,8 @@ export class Sender {
 
   /**
    * Its last child exited by itself (Delta out of reach, or the process
-   * ended), and no child has been answered since, nor started with nothing
-   * to send.
+   * ended), and no child has been answered since, nor stayed up with
+   * nothing to send.
    */
   get unreachable(): boolean {
     return this.down;
@@ -167,8 +169,17 @@ export class Sender {
     this.lastWritten = this.source.ackedThrough();
     this.source.starting?.();
     this.pump();
-    // Nothing waits for an answer: there is nothing to judge it by.
-    if (this.lastWritten <= this.source.ackedThrough()) this.down = false;
+    // Nothing waits for an answer, so there is no receipt to judge this
+    // child by: it counts as reaching Delta once it has stayed up a moment.
+    if (this.down && this.lastWritten <= this.source.ackedThrough()) {
+      this.settleTimer = setTimeout(() => {
+        this.settleTimer = undefined;
+        if (this.child !== child || !child.alive() || !this.down) return;
+        this.down = false;
+        this.hooks.onPid(child.pid);
+      }, this.timing.retryBaseMs);
+      this.settleTimer.unref?.();
+    }
   }
 
   /** Writes every journalled record not yet written to this child. */
@@ -212,6 +223,8 @@ export class Sender {
   private onExit(child: LineChild, exit: ChildExit): void {
     if (this.child !== child) return;
     this.child = undefined;
+    clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
     if (this.stopping) {
       this.hooks.onPid(undefined);
       return;
@@ -288,6 +301,8 @@ export class Sender {
     this.stopping = true;
     clearTimeout(this.restartTimer);
     this.restartTimer = undefined;
+    clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
     const child = this.child;
     if (!child) return;
     child.endInput();

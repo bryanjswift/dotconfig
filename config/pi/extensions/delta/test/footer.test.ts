@@ -57,6 +57,26 @@ describe('the footer follows the connection (R5-3)', () => {
       );
       assert.equal(session.status().connection, 'offline');
     }));
+
+  it('is redrawn when an idle session’s append is running again', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host} = await synced(fake, sessions);
+      assert.equal(footer(host), 'Δ●');
+      // Nothing is queued, so the append that replaces this one gets no
+      // receipt that would redraw the footer.
+      const before = fake.state().pids.append.at(-1) as number;
+      process.kill(before, 'SIGKILL');
+      await waitFor(
+        () => footer(host)?.startsWith('Δ○') === true,
+        'Δ○ once the append is gone',
+      );
+      await waitFor(
+        () => fake.state().pids.append.at(-1) !== before,
+        'the append started again',
+      );
+      await waitFor(() => footer(host) === 'Δ●', 'Δ● again', 1000);
+      assert.equal(session.status().connection, 'connected');
+    }));
 });
 
 describe('the footer follows the audience (R5-3)', () => {
