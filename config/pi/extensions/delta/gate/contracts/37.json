@@ -2,6 +2,7 @@
   "issue": 37,
   "title": "A pause keeps waiting for records it can't send once a teammate's turn is reported running",
   "require": {
-    "failsOnBase": true
+    "failsOnBase": true,
+    "covers": ["S6.6", "S9.1"]
   }
 }
