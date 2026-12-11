@@ -479,6 +479,22 @@ async function receiptsIn(session: DeltaSession): Promise<void> {
   );
 }
 
+/**
+ * Pauses, runs `run` while paused, and waits for the pause to take effect
+ * after deciding about the rest: the receipts came during its drain and the
+ * rest waits. A drain cut short by its time limit decides nothing, and would
+ * let a test pass for the wrong reason.
+ */
+async function pausing(session: DeltaSession, run: () => void): Promise<void> {
+  const s = inside(session);
+  const handed = s.settleFrom - 1;
+  assert.equal(session.pause().ok, true);
+  run();
+  await waitFor(() => session.status().connection === 'paused', 'paused');
+  assert.ok(s.store.ackedThrough >= handed, 'receipts in during the drain');
+  assert.notEqual(s.store.state.guardFrom, undefined, 'the rest waiting');
+}
+
 function waitsForTeammate(fake: FakeDelta, thread: string): void {
   assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
   assert.ok(!written(fake).includes('pi-m91'), 'the rest sent');
@@ -642,9 +658,9 @@ describe('a run while the rest waits for Delta’s receipts', () => {
         sessions,
         150,
       );
-      assert.equal(session.pause().ok, true);
-      simpleRun(session, host, 'next prompt', 'next answer');
-      await waitFor(() => session.status().connection === 'paused', 'paused');
+      await pausing(session, () =>
+        simpleRun(session, host, 'next prompt', 'next answer'),
+      );
       waitsForTeammate(fake, thread);
       session.resume();
       await waitFor(() => session.status().waitingForTurn, 'waiting again');
@@ -662,9 +678,7 @@ describe('a run while the rest waits for Delta’s receipts', () => {
         sessions,
         150,
       );
-      assert.equal(session.pause().ok, true);
-      startRun(session, host);
-      await waitFor(() => session.status().connection === 'paused', 'paused');
+      await pausing(session, () => startRun(session, host));
       waitsForTeammate(fake, thread);
       fake.teammateTurn(thread, 'idle');
       session.resume();
