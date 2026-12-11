@@ -228,6 +228,8 @@ function describeSubagents({subagents}: StatusSnapshot): string {
       return 'not recorded (recordSubagents is false in delta.json)';
     case 'unavailable':
       return 'not recorded (the subagents package is not loaded)';
+    case 'no_package':
+      return 'none seen yet (no subagents package found)';
     case 'on': {
       const n = subagents.recorded;
       const line = `${n} thread${n === 1 ? '' : 's'} recorded in this session, ${subagents.recording} recording now`;

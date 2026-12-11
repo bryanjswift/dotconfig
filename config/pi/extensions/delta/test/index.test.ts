@@ -13,14 +13,12 @@ process.env.PI_CODING_AGENT_DIR = agentDir;
 after(() => rmSync(agentDir, {recursive: true, force: true}));
 
 const {default: extension} = await import('../index.ts');
-const {registryKey} = await import('../subagents.ts');
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
 type Command = {handler: (args: string, ctx: unknown) => Promise<void>};
 
-/** `slashCommands` is what pi has registered, as `getCommands` reports it. */
-function stubPi(slashCommands: {name: string; source: string}[] = []) {
+function stubPi() {
   const handlers = new Map<string, Handler>();
   const commands = new Map<string, Command>();
   const renderers = new Map<string, unknown>();
@@ -36,7 +34,6 @@ function stubPi(slashCommands: {name: string; source: string}[] = []) {
       renderers.set(type, renderer);
     },
     getSessionName: () => undefined,
-    getCommands: () => slashCommands,
     sendMessage() {},
   };
   return {pi: pi as unknown as ExtensionAPI, handlers, commands, renderers};
@@ -102,77 +99,6 @@ describe('index', () => {
     await handlers.get('session_shutdown')?.({type: 'session_shutdown'}, ctx);
     assert.deepEqual(ctx.statuses.at(-1), ['delta', undefined]);
   });
-
-  /**
-   * Starts a session in a process where nothing has made pi-shared's map of
-   * child extensions, and runs `check` after `/delta status`.
-   */
-  async function withoutRegistry(
-    sessionId: string,
-    slashCommands: {name: string; source: string}[],
-    check: (status: string, registry: () => unknown) => Promise<void> | void,
-  ): Promise<void> {
-    const g = globalThis as Record<symbol, unknown>;
-    const symbol = Symbol.for('@nicknisi/pi-shared/child-extensions');
-    const saved = g[symbol];
-    delete g[symbol];
-    process.env.PI_DELTA = '1';
-    const {pi, handlers, commands} = stubPi(slashCommands);
-    const ctx = stubCtx(`/tmp/${sessionId}.jsonl`);
-    ctx.sessionManager.getSessionId = () => sessionId;
-    const shutdown = async () => {
-      await handlers.get('session_shutdown')?.({type: 'session_shutdown'}, ctx);
-    };
-    try {
-      extension(pi);
-      await handlers.get('session_start')?.({type: 'session_start'}, ctx);
-      await commands.get('delta')?.handler('status', ctx);
-      await check(ctx.notes.join('\n'), () => g[symbol]);
-      await shutdown();
-      assert.equal((g[symbol] as Map<string, unknown>)?.size ?? 0, 0);
-    } finally {
-      await shutdown();
-      if (saved === undefined) delete g[symbol];
-      else g[symbol] = saved;
-    }
-  }
-
-  it('records subagents when the subagents package is loaded and nothing has made its registry yet (S11.1, S12.2)', () =>
-    withoutRegistry(
-      'sess-package',
-      [
-        {name: 'fleet', source: 'extension'},
-        {name: 'patches', source: 'extension'},
-      ],
-      (status, registry) => {
-        assert.match(
-          status,
-          /Subagents: 0 threads recorded in this session, 0 recording now/,
-        );
-        assert.deepEqual(
-          [...(registry() as Map<string, unknown>).keys()],
-          [registryKey('sess-package')],
-        );
-      },
-    ));
-
-  it('says the subagents package is not loaded when pi has none of its commands (S12.2)', () =>
-    withoutRegistry(
-      'sess-no-package',
-      // Prompt templates by the same names aren't the package.
-      [
-        {name: 'delta', source: 'extension'},
-        {name: 'fleet', source: 'prompt'},
-        {name: 'patches', source: 'prompt'},
-      ],
-      (status, registry) => {
-        assert.match(
-          status,
-          /Subagents: not recorded \(the subagents package is not loaded\)/,
-        );
-        assert.equal(registry(), undefined, 'no registry created');
-      },
-    ));
 
   it('journals a session when enabled (S6.1)', async () => {
     process.env.PI_DELTA = '1';

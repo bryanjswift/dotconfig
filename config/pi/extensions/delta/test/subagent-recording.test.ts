@@ -14,14 +14,9 @@ import path from 'node:path';
 import {describe, it} from 'node:test';
 import type {ExtensionFactory} from '@earendil-works/pi-coding-agent';
 import {formatStatus} from '../slash.ts';
-import {
-  registryKey,
-  type SubagentRecorder,
-  startSubagentRecorder,
-} from '../subagents.ts';
+import {registryKey, startSubagentRecorder} from '../subagents.ts';
 import {
   contiguous,
-  FAST_TIMING,
   newSession,
   REPO_CHECKOUT,
   simpleRun,
@@ -284,7 +279,7 @@ describe('which subagents are recorded', () => {
     });
   });
 
-  it('does nothing without the subagents package’s registry (S11.6)', async () => {
+  it('makes the registry where there is none, and says no subagents package was found (S11.6)', async () => {
     await withFake(async (fake, sessions) => {
       const {session} = newSession(fake, {sessionFile: PARENT_FILE});
       sessions.push(session);
@@ -292,76 +287,27 @@ describe('which subagents are recorded', () => {
       const symbol = Symbol.for('@nicknisi/pi-shared/child-extensions');
       const saved = g[symbol];
       delete g[symbol];
+      let recorder: ReturnType<typeof startSubagentRecorder>;
       try {
-        const recorder = startSubagentRecorder({
+        recorder = startSubagentRecorder({
           parent: session,
           config: testConfig(fake),
           sessionId: 'session-1',
           sessionFile: PARENT_FILE,
           cwd: fake.root,
           notify: () => {},
+          commands: () => [],
         });
-        assert.equal(recorder, undefined);
-        assert.equal(g[symbol], undefined, 'no registry created');
-        assert.deepEqual(session.status().subagents, {state: 'unavailable'});
+        assert.ok(recorder);
+        assert.ok(g[symbol] instanceof Map, 'registry created');
+        assert.deepEqual(session.status().subagents, {state: 'no_package'});
       } finally {
-        if (saved !== undefined) g[symbol] = saved;
-      }
-    });
-  });
-
-  it('records a subagent started after the session when nothing had made the registry yet (S11.1)', async () => {
-    await withFake(async (fake, sessions) => {
-      const g = globalThis as Record<symbol, unknown>;
-      const symbol = Symbol.for('@nicknisi/pi-shared/child-extensions');
-      const saved = g[symbol];
-      delete g[symbol];
-      let recorder: SubagentRecorder | undefined;
-      try {
-        const checkout = root(fake);
-        const {session, host} = newSession(fake, {
-          sessionFile: PARENT_FILE,
-          checkout: REPO_CHECKOUT(checkout),
-        });
-        sessions.push(session);
-        // No `registry`: the real lookup, with the subagents package loaded.
-        recorder = startSubagentRecorder({
-          parent: session,
-          config: testConfig(fake),
-          sessionId: 'session-1',
-          sessionFile: PARENT_FILE,
-          cwd: checkout,
-          notify: () => {},
-          childOptions: {timing: FAST_TIMING},
-          commands: () => [
-            {name: 'fleet', source: 'extension'},
-            {name: 'patches', source: 'extension'},
-          ],
-        });
-        assert.ok(recorder, 'the recorder started');
-        // As pi-shared does when a subagent starts: it makes the map only if
-        // there is none, and loads what is in it.
-        g[symbol] ??= new Map();
-        const registry = g[symbol] as Map<string, ExtensionFactory>;
-        const parent = {
-          session,
-          host,
-          recorder,
-          registry,
-          notes: [],
-          stderr: [],
-          root: checkout,
-        };
-        const parentThread = await parentReady(parent);
-        const child = new Subagent('child-1', checkout).load(registry);
-        child.run('A task', 'Done');
-        await childDone(parent);
-        assert.equal(childThreads(fake, parentThread).length, 1);
-        assert.deepEqual(recordedTexts(fake, 'child-1'), ['A task', 'Done']);
-      } finally {
-        await recorder?.shutdown();
-        if (saved === undefined) delete g[symbol];
-        else g[symbol] = saved;
+        try {
+          await recorder?.shutdown();
+        } finally {
+          if (saved === undefined) delete g[symbol];
+          else g[symbol] = saved;
+        }
       }
     });
   });

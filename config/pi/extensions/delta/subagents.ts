@@ -11,11 +11,11 @@
 //
 // `pi-shared` makes the map only when something first asks for it, which can
 // be as late as the moment it loads the first subagent's extensions. So the
-// map can't be waited for: when it isn't there and the package is loaded,
-// which the slash commands the package adds tell, it is made here the way
-// `pi-shared` makes it, and `pi-shared` then uses this one. Where there is
-// neither the map nor the package, nothing is registered and nothing else
-// happens.
+// map can't be waited for: when nothing has made it yet, it is made here the
+// way `pi-shared` makes it, and `pi-shared` then uses this one. That doesn't
+// depend on whether the package seems to be loaded, which can only be
+// guessed: where nothing starts subagents, the factory is never called. The
+// guess only words `/delta status` while no subagent has been seen.
 //
 // A subagent belongs to this session when its session's header names this
 // session's file as `parentSession`; others are ignored. Whether it is
@@ -98,16 +98,11 @@ export function registryKey(sessionId: string): string {
   return `${REGISTRY_KEY}:${sessionId}`;
 }
 
-/** The map, made first if `create` is set and there is none. */
-export function childExtensionRegistry(
-  create: boolean,
-): Map<string, ExtensionFactory> | undefined {
+/** The map, made first, as `pi-shared` makes it, if there is none. */
+export function childExtensionRegistry(): Map<string, ExtensionFactory> {
   const g = globalThis as Record<symbol, unknown>;
-  if (create) g[REGISTRY] ??= new Map<string, ExtensionFactory>();
-  const value = g[REGISTRY];
-  return value instanceof Map
-    ? (value as Map<string, ExtensionFactory>)
-    : undefined;
+  g[REGISTRY] ??= new Map<string, ExtensionFactory>();
+  return g[REGISTRY] as Map<string, ExtensionFactory>;
 }
 
 /** What is used of a subagent's `ctx`. */
@@ -129,9 +124,9 @@ export interface SubagentRecorderOptions {
   stderr?: (line: string) => void;
   /** Passed to every subagent's controller (tests). */
   childOptions?: Partial<SessionOptions>;
-  /** Defaults to the map on `globalThis`; see `childExtensionRegistry`. */
+  /** Defaults to `childExtensionRegistry()`. */
   registry?: Map<string, ExtensionFactory>;
-  /** pi's slash commands; without them the package counts as not loaded. */
+  /** pi's slash commands, for `packageFound`. */
   commands?: () => readonly {name: string; source: string}[];
   pid?: number;
 }
@@ -155,17 +150,28 @@ interface Entry {
   ctx: ChildContext | undefined;
 }
 
-function packageLoaded(commands: SubagentRecorderOptions['commands']): boolean {
-  const names = (commands?.() ?? [])
-    .filter((command) => command.source === 'extension')
-    .map((command) => command.name);
-  return PACKAGE_COMMANDS.every((name) => names.includes(name));
+/**
+ * Whether pi has the commands the subagents package adds; undefined when pi
+ * can't say. A guess, so nothing but wording may depend on it: pi renames a
+ * command that two extensions add, a later version of the package may rename
+ * its own, and something else may start subagents through `pi-shared`.
+ */
+function packageFound(
+  commands: SubagentRecorderOptions['commands'],
+): boolean | undefined {
+  try {
+    const names = commands?.()
+      .filter((command) => command.source === 'extension')
+      .map((command) => command.name);
+    return names && PACKAGE_COMMANDS.every((name) => names.includes(name));
+  } catch {
+    return undefined;
+  }
 }
 
 /**
  * Registers the child extension and owns the subagents' controllers.
- * Returns undefined, having done nothing, when this session records no
- * subagents or when there is neither the subagents package nor its registry.
+ * Returns undefined, having done nothing, when the parent is dormant.
  */
 export function startSubagentRecorder(
   options: SubagentRecorderOptions,
@@ -174,9 +180,7 @@ export function startSubagentRecorder(
   // this one can't (its state directory can't be used, or it is itself a
   // subagent's session).
   if (options.parent.dormant) return undefined;
-  const registry =
-    options.registry ?? childExtensionRegistry(packageLoaded(options.commands));
-  if (!registry) return undefined;
+  const registry = options.registry ?? childExtensionRegistry();
   const recorder = new SubagentRecorder(options, registry);
   recorder.start();
   return recorder;
@@ -235,6 +239,13 @@ export class SubagentRecorder {
    * as recording, unless Delta couldn't create its thread.
    */
   status(): SubagentStatus {
+    // With no subagent to count, say if there seems to be none to come.
+    if (
+      this.entries.size === 0 &&
+      packageFound(this.options.commands) === false
+    ) {
+      return {state: 'no_package'};
+    }
     let recording = 0;
     let failed = 0;
     let waiting = 0;

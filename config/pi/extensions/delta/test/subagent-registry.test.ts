@@ -1,0 +1,401 @@
+// The map the subagents package loads extensions from: that subagents are
+// recorded whether or not anything made it first and whether or not the
+// package seems to be loaded, and what `/delta status` says meanwhile
+// (SPEC.md sections 11 and 12.2). Against the fake `delta`, with the fake
+// subagent of `subagent-harness.ts`; the entry file with a stub `pi`, in an
+// agent directory of its own.
+
+import assert from 'node:assert/strict';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {after, describe, it} from 'node:test';
+import type {
+  ExtensionAPI,
+  ExtensionFactory,
+} from '@earendil-works/pi-coding-agent';
+import type {DeltaSession} from '../session.ts';
+import {formatStatus} from '../slash.ts';
+import {
+  registryKey,
+  type SubagentRecorderOptions,
+  startSubagentRecorder,
+} from '../subagents.ts';
+import {
+  FAST_TIMING,
+  type FakeDelta,
+  newSession,
+  REPO_CHECKOUT,
+  sleep,
+  testConfig,
+  waitFor,
+  withFake,
+} from './helpers.ts';
+import {
+  childDone,
+  childThreads,
+  PARENT_FILE,
+  type Parent,
+  parentReady,
+  recordedTexts,
+  root,
+  Subagent,
+  shutdown,
+  startParent,
+} from './subagent-harness.ts';
+
+const agentDir = mkdtempSync(path.join(os.tmpdir(), 'pi-delta-registry-'));
+process.env.PI_CODING_AGENT_DIR = agentDir;
+// These sessions are `manual` and run nothing; were that to change, they
+// still wouldn't run a real `delta`.
+writeFileSync(
+  path.join(agentDir, 'delta.json'),
+  JSON.stringify({deltaBinary: path.join(agentDir, 'no-delta')}),
+);
+after(() => rmSync(agentDir, {recursive: true, force: true}));
+
+const {default: extension} = await import('../index.ts');
+
+type Registry = Map<string, ExtensionFactory>;
+type Commands = NonNullable<SubagentRecorderOptions['commands']>;
+
+const SYMBOL = Symbol.for('@nicknisi/pi-shared/child-extensions');
+const shared = globalThis as Record<symbol, unknown>;
+
+const packageCommands: Commands = () => [
+  {name: 'fleet', source: 'extension'},
+  {name: 'patches', source: 'extension'},
+];
+const noCommands: Commands = () => [];
+const unreadable: Commands = () => {
+  throw new Error('commands can’t be read');
+};
+
+/**
+ * Runs `fn` as in a process where `pi-shared`'s map is `existing`, or hasn't
+ * been made, and puts back what was there.
+ */
+async function withGlobalRegistry(
+  existing: Registry | undefined,
+  fn: () => Promise<void>,
+): Promise<void> {
+  const saved = shared[SYMBOL];
+  if (existing) shared[SYMBOL] = existing;
+  else delete shared[SYMBOL];
+  try {
+    await fn();
+  } finally {
+    if (saved === undefined) delete shared[SYMBOL];
+    else shared[SYMBOL] = saved;
+  }
+}
+
+/** The map as `pi-shared` gets it: made only if there is none. */
+function sharedRegistry(): Registry {
+  shared[SYMBOL] ??= new Map();
+  return shared[SYMBOL] as Registry;
+}
+
+/** A syncing session whose recorder looks the map up itself. */
+function startLookingUp(
+  fake: FakeDelta,
+  sessions: DeltaSession[],
+  commands: Commands,
+  pid?: number,
+): Parent {
+  const checkout = root(fake);
+  const {session, host} = newSession(fake, {
+    sessionFile: PARENT_FILE,
+    checkout: REPO_CHECKOUT(checkout),
+    pid,
+  });
+  sessions.push(session);
+  const notes: string[] = [];
+  const stderr: string[] = [];
+  const recorder = startSubagentRecorder({
+    parent: session,
+    config: testConfig(fake),
+    sessionId: 'session-1',
+    sessionFile: PARENT_FILE,
+    cwd: checkout,
+    notify: (m) => notes.push(m),
+    stderr: (l) => stderr.push(l),
+    childOptions: {timing: FAST_TIMING, pid},
+    pid,
+    commands,
+  });
+  assert.ok(recorder, 'the recorder started');
+  const registry = sharedRegistry();
+  return {session, host, recorder, registry, notes, stderr, root: checkout};
+}
+
+function subagentsLine(status: string): string | undefined {
+  return status.split('\n').find((l) => l.startsWith('Subagents:'));
+}
+
+const COUNTS_NONE =
+  'Subagents: 0 threads recorded in this session, 0 recording now';
+const COUNTS_ONE =
+  'Subagents: 1 thread recorded in this session, 0 recording now';
+const NOT_FOUND = 'Subagents: none seen yet (no subagents package found)';
+
+describe('a subagent started after the session', () => {
+  const cases: [string, Registry | undefined, Commands][] = [
+    [
+      'is recorded when nothing had made the registry and pi has the package’s commands (S11.1)',
+      undefined,
+      packageCommands,
+    ],
+    [
+      'is recorded when nothing had made the registry and pi has none of the package’s commands (S11.1)',
+      undefined,
+      noCommands,
+    ],
+    [
+      'is recorded when nothing had made the registry and reading pi’s commands throws (S11.1)',
+      undefined,
+      unreadable,
+    ],
+    [
+      'is recorded when the registry existed and reading pi’s commands throws (S11.1)',
+      new Map(),
+      unreadable,
+    ],
+  ];
+  for (const [title, existing, commands] of cases) {
+    it(title, () =>
+      withGlobalRegistry(existing, () =>
+        withFake(async (fake, sessions) => {
+          const parent = startLookingUp(fake, sessions, commands);
+          try {
+            const parentThread = await parentReady(parent);
+            const child = new Subagent('child-1', parent.root).load(
+              sharedRegistry(),
+            );
+            child.run('A task', 'Done');
+            await childDone(parent);
+            assert.equal(childThreads(fake, parentThread).length, 1);
+            assert.deepEqual(recordedTexts(fake, 'child-1'), [
+              'A task',
+              'Done',
+            ]);
+          } finally {
+            await parent.recorder.shutdown();
+          }
+        }),
+      ),
+    );
+  }
+});
+
+describe('a session where no subagents package is found', () => {
+  it('says so until it has seen a subagent, then counts its threads (S12.2)', () =>
+    withGlobalRegistry(undefined, () =>
+      withFake(async (fake, sessions) => {
+        const parent = startLookingUp(fake, sessions, noCommands);
+        const line = () => subagentsLine(formatStatus(parent.session.status()));
+        try {
+          await parentReady(parent);
+          assert.equal(line(), NOT_FOUND);
+          const child = new Subagent('child-1', parent.root).load(
+            sharedRegistry(),
+          );
+          child.run('A task', 'Done');
+          await childDone(parent);
+          assert.equal(line(), COUNTS_ONE);
+        } finally {
+          await parent.recorder.shutdown();
+        }
+      }),
+    ));
+
+  it('sends what a subagent left unsent, and counts it (S11.8, S12.2)', () =>
+    withGlobalRegistry(undefined, () =>
+      withFake(async (fake, sessions) => {
+        const earlier = startParent(fake, sessions, {pid: 3_999_970});
+        await parentReady(earlier);
+        // Delta stops answering appends for a while.
+        fake.script({receiptDelayMs: 5000});
+        new Subagent('child-1', earlier.root)
+          .load(earlier.registry)
+          .run('Offline task', 'Answer that waits');
+        await sleep(200);
+        await shutdown(earlier);
+        assert.match(earlier.stderr.join('\n'), /not sent/);
+        fake.killLiveChildren();
+        fake.script({});
+
+        const parent = startLookingUp(fake, sessions, noCommands, 3_999_971);
+        try {
+          // Counted from the start: there is something to send.
+          assert.equal(parent.recorder.status().state, 'on');
+          await waitFor(
+            () => fake.producer('child-1')?.turn?.status === 'finished',
+            'the subagent’s records sent',
+          );
+          await childDone(parent);
+          assert.equal(
+            subagentsLine(formatStatus(parent.session.status())),
+            COUNTS_ONE,
+          );
+        } finally {
+          await parent.recorder.shutdown();
+        }
+      }),
+    ));
+
+  it('leaves nothing behind when no subagent ever runs (S11.6, S13.3)', () =>
+    withGlobalRegistry(undefined, () =>
+      withFake(async (fake, sessions) => {
+        const {session} = newSession(fake, {sessionFile: PARENT_FILE});
+        sessions.push(session);
+        const listeners = process.listenerCount('exit');
+        const said: string[] = [];
+        const recorder = startSubagentRecorder({
+          parent: session,
+          config: testConfig(fake),
+          sessionId: 'session-1',
+          sessionFile: PARENT_FILE,
+          cwd: fake.root,
+          notify: (m) => said.push(m),
+          stderr: (l) => said.push(l),
+          commands: noCommands,
+        });
+        assert.ok(recorder, 'the recorder started');
+        const registry = sharedRegistry();
+        assert.deepEqual([...registry.keys()], [registryKey('session-1')]);
+        await recorder.shutdown();
+        assert.equal(registry.size, 0, 'no factory left');
+        assert.equal(
+          process.listenerCount('exit'),
+          listeners,
+          'no exit listener left',
+        );
+        assert.deepEqual(fake.calls(), [], 'no delta command');
+        assert.deepEqual(said, []);
+      }),
+    ));
+});
+
+/**
+ * Loads the entry file with a stub `pi` whose `getCommands` is `getCommands`
+ * (undefined: it has none), starts a session, runs `/delta status` and shuts
+ * the session down. Gives the status's line about subagents, and the keys in
+ * the map while the session ran and afterwards.
+ */
+async function startedWith(
+  sessionId: string,
+  existing: Registry | undefined,
+  getCommands: Commands | undefined,
+): Promise<{line: string | undefined; during: string[]; after: string[]}> {
+  type Handler = (event: unknown, ctx: unknown) => unknown;
+  const handlers = new Map<string, Handler>();
+  let command: ((args: string, ctx: unknown) => Promise<void>) | undefined;
+  const pi = {
+    on(name: string, handler: Handler) {
+      handlers.set(name, handler);
+      return () => {};
+    },
+    registerCommand(_name: string, c: {handler: typeof command}) {
+      command = c.handler;
+    },
+    registerMessageRenderer() {},
+    getSessionName: () => undefined,
+    sendMessage() {},
+    ...(getCommands ? {getCommands} : {}),
+  };
+  const notes: string[] = [];
+  const ctx = {
+    cwd: agentDir, // not a Git checkout: manual mode, nothing spawned
+    hasUI: true,
+    isIdle: () => true,
+    abort() {},
+    ui: {notify: (m: string) => notes.push(m), setStatus() {}},
+    sessionManager: {
+      getSessionId: () => sessionId,
+      getSessionFile: () => `/tmp/${sessionId}.jsonl`,
+    },
+  };
+  let during: string[] = [];
+  let afterwards: string[] = [];
+  await withGlobalRegistry(existing, async () => {
+    process.env.PI_DELTA = '1';
+    extension(pi as unknown as ExtensionAPI);
+    try {
+      await handlers.get('session_start')?.({type: 'session_start'}, ctx);
+      await command?.('status', ctx);
+      during = [...sharedRegistry().keys()];
+    } finally {
+      await handlers.get('session_shutdown')?.({type: 'session_shutdown'}, ctx);
+      afterwards = [...sharedRegistry().keys()];
+      delete process.env.PI_DELTA;
+    }
+  });
+  return {
+    line: subagentsLine(notes.join('\n')),
+    during,
+    after: afterwards,
+  };
+}
+
+/** A map another extension made and put its own factory in. */
+const othersRegistry = (): Registry => new Map([['other', () => {}]]);
+
+describe('/delta status as a session starts', () => {
+  it('counts subagent threads when pi has the package’s commands and nothing had made the registry (S12.2)', async () => {
+    const key = registryKey('registry-1');
+    assert.deepEqual(
+      await startedWith('registry-1', undefined, packageCommands),
+      {line: COUNTS_NONE, during: [key], after: []},
+    );
+  });
+
+  it('counts subagent threads when pi has the package’s commands and another extension had made the registry (S12.2)', async () => {
+    const key = registryKey('registry-2');
+    assert.deepEqual(
+      await startedWith('registry-2', othersRegistry(), packageCommands),
+      {line: COUNTS_NONE, during: ['other', key], after: ['other']},
+    );
+  });
+
+  it('says no subagents package was found when pi has none of its commands, and registers all the same (S11.1, S12.2)', async () => {
+    const key = registryKey('registry-3');
+    // Prompt templates by the same names aren't the package.
+    const templates: Commands = () => [
+      {name: 'delta', source: 'extension'},
+      {name: 'fleet', source: 'prompt'},
+      {name: 'patches', source: 'prompt'},
+    ];
+    assert.deepEqual(await startedWith('registry-3', undefined, templates), {
+      line: NOT_FOUND,
+      during: [key],
+      after: [],
+    });
+  });
+
+  it('says no subagents package was found when another extension had made the registry and pi has none of its commands (S12.2)', async () => {
+    const key = registryKey('registry-4');
+    assert.deepEqual(
+      await startedWith('registry-4', othersRegistry(), noCommands),
+      {line: NOT_FOUND, during: ['other', key], after: ['other']},
+    );
+  });
+
+  it('counts subagent threads, claiming nothing about the package, when reading pi’s commands throws (S12.2)', async () => {
+    const key = registryKey('registry-5');
+    assert.deepEqual(await startedWith('registry-5', undefined, unreadable), {
+      line: COUNTS_NONE,
+      during: [key],
+      after: [],
+    });
+  });
+
+  it('counts subagent threads, claiming nothing about the package, when pi can’t list commands (S12.2)', async () => {
+    const key = registryKey('registry-6');
+    assert.deepEqual(await startedWith('registry-6', undefined, undefined), {
+      line: COUNTS_NONE,
+      during: [key],
+      after: [],
+    });
+  });
+});
