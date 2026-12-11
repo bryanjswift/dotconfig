@@ -5,9 +5,12 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 import {
+  alive,
   allSent,
   assertComplete,
   inside,
+  privateSession,
+  simpleRun,
   teammate,
   waitFor,
   withFake,
@@ -16,6 +19,7 @@ import {
   drainingForReceipts,
   drainingWhileWaiting,
   endRun,
+  LONG_DRAIN,
   queueRun,
   restThenRunTakingOver,
   runHeld,
@@ -90,6 +94,38 @@ describe('/delta pause run again in the same moment as /delta resume', () => {
         fake.script({});
         await waitFor(() => session.status().connection === 'paused', 'paused');
         restThenRunTakingOver(fake, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('mounts nothing on the connection the first pause made to send (S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        fake.script({receiptsHeld: true});
+        const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+        await waitFor(() => session.status().mode === 'private', 'mode');
+        simpleRun(session, host, 'before pause', 'answer');
+        assert.equal(session.pause().ok, true);
+        const s = inside(session);
+        await waitFor(
+          () => s.pauseDraining && s.conn === 'connected' && s.sender?.canSend,
+          'the pause connected to send',
+        );
+        assert.equal(s.mount, undefined, 'mounted to send');
+        assert.equal(session.resume().ok, true);
+        // The connection resume asks for, queued behind the first pause.
+        const connecting = s.opChain;
+        assert.equal(session.pause().ok, true);
+        await connecting;
+        assert.equal(s.mount, undefined, 'mounted while paused');
+        fake.script({});
+        await waitFor(() => session.status().connection === 'paused', 'paused');
+        assert.equal(s.sender ?? s.watch ?? s.mount, undefined, 'still up');
+        const {pids} = fake.state();
+        const started = [...pids.watch, ...pids.append, ...pids.mount];
+        await waitFor(() => !started.some(alive), 'its processes stopped');
+        assert.deepEqual(pids.mount, []);
       } finally {
         fake.script({});
       }

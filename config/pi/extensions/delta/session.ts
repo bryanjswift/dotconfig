@@ -1415,7 +1415,11 @@ export class DeltaSession {
     const mount = options.mount !== false;
     if (this.stopped) return false;
     if (this.conn === 'connected' && this.sender?.canSend) {
-      if (mount && !this.mount) this.startMountInBackground();
+      // Not while paused: a pause that a resume ended leaves the connection
+      // it made only to send up for the pause run since (S9.1).
+      if (mount && !this.mount && this.sendingAllowed()) {
+        this.startMountInBackground();
+      }
       return true;
     }
     if (!this.mode || !this.sendingAllowed()) {
