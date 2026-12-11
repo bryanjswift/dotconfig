@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import path from 'node:path';
 import {describe, it} from 'node:test';
+import type {DeltaSession} from '../session.ts';
 import {
   FAST_TIMING,
   FakeDelta,
@@ -17,9 +18,11 @@ import {
   simpleRun,
   sleep,
   text,
+  waitFor,
   withFake,
 } from './helpers.ts';
 import {
+  entryOf,
   parentReady,
   Subagent,
   shutdown,
@@ -222,5 +225,46 @@ describe('the shutdown flush', () => {
       await shutdown(parent);
       const took = Date.now() - started;
       assert.ok(took < 1500, `shutdown took ${took} ms`);
+    }));
+
+  it('gives up waiting at exit for a subagent whose session has no thread and has given up (S6.4)', () =>
+    withFake(async (fake, sessions) => {
+      // Giving up takes well under a second. Waiting instead lasts the whole
+      // `shutdownFlushMs`, 20 s here, so the limit of half of that leaves a
+      // busy machine 10 s and still tells the two apart. The session's
+      // `thread create` outlasts both; shutdown stops it.
+      const flushMs = 20_000;
+      const parent = startParent(fake, sessions, {
+        timing: {shutdownFlushMs: flushMs},
+      });
+      fake.script({delays: {'thread create': 60_000}});
+      simpleRun(parent.session, parent.host, 'a prompt', 'an answer');
+      await waitFor(
+        () => parent.session.status().connection === 'connecting',
+        'the session creating its thread',
+      );
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.run('A task', 'An answer');
+      const recording = () =>
+        entryOf(parent, 'child-1')?.session as DeltaSession | undefined;
+      await waitFor(() => {
+        const s = recording();
+        return s !== undefined && !s.running && s.queued > 0;
+      }, 'the subagent’s records waiting for the session’s thread');
+      // Paused before it has a thread, the session gives up at exit at once,
+      // though its connection is in none of the states that make a subagent
+      // give up on their own.
+      assert.equal(parent.session.pause().ok, true);
+      const status = parent.session.status();
+      assert.equal(status.threadId, undefined);
+      assert.equal(status.connection, 'connecting');
+      const started = Date.now();
+      await shutdown(parent);
+      const took = Date.now() - started;
+      assert.ok(took < flushMs / 2, `shutdown took ${took} ms`);
+      assert.match(
+        parent.stderr.join('\n'),
+        /of this session's subagents (was|were) not sent/,
+      );
     }));
 });
