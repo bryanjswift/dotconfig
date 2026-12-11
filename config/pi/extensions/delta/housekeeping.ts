@@ -4,7 +4,6 @@
 import {execFile} from 'node:child_process';
 import {existsSync, readdirSync, readFileSync, rmSync, statSync} from 'node:fs';
 import path from 'node:path';
-import {descendants, processCommands, sleep} from './cli.ts';
 import {writeFileAtomic} from './files.ts';
 import {
   acquireLockFile,
@@ -17,6 +16,7 @@ import {
   readLockPid,
   releaseLockFile,
 } from './lock.ts';
+import {descendants, processCommands, sleep} from './processes.ts';
 import {
   type ChildRecord,
   type ChildThreadState,

@@ -58,9 +58,9 @@ import type {
   ExtensionContext,
   ExtensionFactory,
 } from '@earendil-works/pi-coding-agent';
-import {raceTimeout} from './cli.ts';
 import type {DeltaConfig} from './config.ts';
 import {savedChildState, subagentLeftovers} from './housekeeping.ts';
+import {raceTimeout} from './processes.ts';
 import {deriveTitle, type PiMessage} from './records.ts';
 import {
   DEFAULT_TIMING,

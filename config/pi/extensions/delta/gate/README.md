@@ -14,7 +14,8 @@ person merging the work, or the agent they have put in charge of merging it.
 An agent given one issue to work on is not the integrator.
 
 - The gate that judges a pull request is the copy on `origin/delta-extension`.
-  `gate.mjs` refuses to run from a checkout whose copy differs.
+  Started from a checkout whose copy differs, `gate.mjs` runs that copy in
+  its place, so work in progress is always judged by the current rules.
 - A pull request that touches this folder fails.
 - Each change to the gate is a commit of its own on `delta-extension`, and its
   message says why the rule changed. Every waiver in a contract carries its
@@ -99,7 +100,12 @@ node config/pi/extensions/delta/gate/gate.mjs land --pr 17
 ```
 
 - `check --ref` judges a local commit. An agent runs it before handing work
-  back. It exits 0 when no check failed; the review is still to come.
+  back. It exits 0 when no check failed. The two checks that are the
+  integrator's to record, the review and the reading of changed test files,
+  show as `wait` until then and don't fail it.
+- Only one `check` runs at a time across all checkouts of the repository; a
+  second one waits its turn. The tests depend on timing, and two runs at
+  once can fail each other.
 - `check --pr` judges a pull request. `--post` puts the result on the pull
   request as the commit status `delta-gate`. `--runs` sets how many times the
   tests run; the default is 3.
