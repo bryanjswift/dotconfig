@@ -350,7 +350,12 @@ When requirements conflict, the earlier one wins.
   Delta can't be reached it shows not connected, from the first command or
   connection that fails and while it tries to reconnect. It is redrawn as
   soon as what it shows changes, including who can see the thread after
-  `/delta share`, `/delta unshare` or anything that asks Delta.
+  `/delta share`, `/delta unshare` or anything that asks Delta, and when
+  the connection is back after Delta couldn't be reached. From the moment
+  the user confirms sharing with the organization it shows the thread as
+  visible to the organization, before Delta has answered; if the share
+  fails it shows what Delta then reports, or stays that way until Delta can
+  be asked.
 - **S12.2** `/delta status` gives, in words: the mode and why, whether the
   session is syncing, the thread's link and audience, the state of file sync
   and edit attribution, subagent threads, the number of records waiting, and
@@ -481,9 +486,13 @@ say that they exist.
 
 ## 16. Where the code doesn't yet meet this document
 
-Kept current until empty. As of 2026-12-10 it is empty: what the run
-against Delta described in section 17 found is fixed, though not yet
-checked against Delta again.
+Kept current until empty. As of 2026-12-10:
+
+- **S6.2, S12.1** When only `thread append` keeps failing while everything
+  else about Delta works, the session reconnects, fails and starts over
+  about every half minute: the tries don't spread out to one a minute, and
+  the footer shows the session as syncing for an instant each time. Seen
+  only with a stand-in that fails that one command.
 
 ## 17. What has been checked against Delta itself
 
@@ -500,8 +509,10 @@ Against the real service, through pi, as of 2026-12-10:
     message empties or replaces (S5.3).
   - Recording again what Delta refused or may have refused, with nothing
     shown twice (S6.5, L15.1), and continuing in a new thread (S6.7).
-  - Waiting for a teammate's turn (S6.6) after a fresh refusal and for
-    records never handed to Delta. It fails for the case in section 16.
+  - Waiting for a teammate's turn (S6.6) after a fresh refusal, for records
+    never handed to Delta, and for records handed to a `thread append` that
+    then failed or was left behind by a killed pi; and that a run the user
+    starts in pi isn't held back.
   - Sharing with the organization, unsharing as S8.5 confirms it (also a
     thread shared from outside the session and one not yet uploaded), the
     confirmations declining by default (S8.1), and invitations with their
@@ -515,15 +526,38 @@ Against the real service, through pi, as of 2026-12-10:
     thread took about one second (0.85 to 1.25 s in eight runs), which is
     about when its first tool call comes; a call that had to wait waited as
     S11.7 says.
-  - Stopping a killed pi's `thread append` before a new one starts (S13.3).
+  - Stopping a killed pi's `thread append` before a new one starts, and
+    stopping everything that a `sh` or `bash` wrapper script named `delta`
+    started, when pi exits normally and from the next pi after one was
+    killed, while leaving alone a `thread watch` run by hand (S13.3).
+  - The footer being redrawn after `/delta share`, `/delta share private`,
+    `/delta unshare`, a status read that learns of a share made elsewhere,
+    and a pause cancelled before its run ended, in symbols and in words
+    (S12.1).
+  - The subagent counts of `/delta status`, with subagent threads that
+    couldn't be created and with one that was (S12.2), and both notices
+    after recording again (S6.5).
 - **Checked only with a stand-in that makes `delta` fail on request:** being
-  signed out, and being offline. Real network loss, a stopped Delta app and
-  a real sign-out weren't tried.
-- **Not yet checked:** the fixes for what section 16 lists, clearing the
-  streamed text of a run that failed, streamed thinking (S5.3), unsharing a
-  thread that was shared from the Delta app (it was shared with the `delta`
-  tool instead), unsharing where Delta has the thread but answers that it
-  isn't shared, and pi 1.9.0 or later.
+  signed out, an unsuitable `delta` version, and being offline, including
+  reconnecting without the user after more than three minutes, with records
+  queued and with none, after which the records arrive once and file sync
+  and edit attribution work again (S6.2, S9.4, S12.1); only `thread append`
+  failing (see section 16); and the warning that a thread may still be
+  visible when an unshare fails before, at or after `thread unshare` (S8.5).
+  Real network loss, a stopped Delta app and a real sign-out weren't tried.
+- **Not yet checked:** the footer after an idle session's `thread append`
+  is running again, the message of a share that fails, and `/delta status`
+  not naming a teammate's turn while offline (all three fixed after the
+  last run against Delta); clearing the streamed text of a run that failed,
+  streamed thinking (S5.3); unsharing a thread that was shared from the
+  Delta app (it was shared with the `delta` tool instead), unsharing where
+  Delta has the thread but answers that it isn't shared, the S8.5 warning
+  when Delta hasn't finished uploading the thread or when pi is shutting
+  down; a wrapper given as `deltaBinary` in `delta.json` (it was put on
+  `PATH` as `delta`), stopping a wrapper's processes when pi exits without
+  shutting down, a wrapper in `dash`, `zsh`, `ksh` or `mksh`; file sync
+  being started again while the session stays connected (S5.6); and pi
+  1.9.0 or later.
 - **Seen once and not explained:** attaching the checkout to the new thread
   of S6.7 failed straight after the thread was created (Delta answered that
   remote synchronization wasn't enabled). The session carried on without
