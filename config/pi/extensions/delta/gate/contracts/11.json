@@ -1,4 +1,14 @@
 {
   "issue": 11,
-  "title": "Type the fault switches of the tests' stand-in"
+  "title": "Type the fault switches of the tests' stand-in",
+  "ack": {
+    "config/pi/extensions/delta/test/exit-child.ts": "53556b75ba101294",
+    "config/pi/extensions/delta/test/fake-delta.mjs": "747ef8400568b165",
+    "config/pi/extensions/delta/test/helpers.ts": "9f4df1efa180ffff"
+  },
+  "review": {
+    "head": "d21d2f879d92a931e9488573fbcd8f8639a018f3",
+    "by": "Gemini 4 Hydrogen at high thought level, reading the code without running it; the author was Claude Sonnet 5.5.",
+    "summary": "The review went through every switch the stand-in reads and every script() call in the tests: each switch is in the typed definition with a type that fits its use, none is defined that the stand-in doesn't read, and no test uses a name outside it. It found the stand-in's handling of every switch unchanged, a missing or half-written script.json still read as no switches, and the names list forced by the type check to match the type at every level. The three test support files are accepted because their changes only route the switches through the definition: helpers.ts gives script() the type and the name check, exit-child.ts builds its one switch as a typed object, and fake-delta.mjs swaps its comment for a pointer and checks names when it reads the file. Accepted as they are: the name check lets through a script that isn't an object, and doesn't check values, which the type check covers for everything a test passes as a literal; a misspelt switch written to script.json behind the helper's back while an append waits, or a switches.ts that can't be loaded, ends the stand-in with a different exit code than its other crashes; and the stand-in's own reads of the switches stay unchecked because it stays JavaScript."
+  }
 }
