@@ -4,6 +4,8 @@
 // (`role-subagent.ts`), and asks it wherever the two differ. Nothing else in
 // the controller tells them apart.
 
+import type {ToolCallEvent} from './session.ts';
+
 export interface Role {
   /** Where this controller runs `delta`. */
   readonly commandCwd: string;
@@ -42,6 +44,25 @@ export interface Role {
   unsentOutlook(): 'resend' | 'never' | 'quiet';
   /** The last try to create a subagent's thread failed. */
   createFailed(): boolean;
+  /**
+   * A tool call that isn't nested: what pi waits for before running it, or
+   * undefined when nothing waits. Synchronous; it may throw, and the
+   * controller reports that. `waitMs` is what is left of a subagent's wait
+   * (`childConnectWaitMs`) when the recorder already spent some of it.
+   */
+  toolCall(
+    event: ToolCallEvent,
+    waitMs: number | undefined,
+  ): Promise<void> | undefined;
+  /** Whether edits made now would reach the thread. */
+  filesSyncing(): boolean;
+  /**
+   * The connection or a subagent's setup may have changed: tool calls
+   * waiting for that setup go on once it is no longer under way.
+   */
+  setupChanged(): void;
+  /** Nothing is set up any more: no tool call waits for it. */
+  release(): void;
   /** The producer a prompt comes from, or undefined for the user's own. */
   promptSender(): string | undefined;
   /**

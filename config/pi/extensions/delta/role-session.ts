@@ -2,9 +2,15 @@
 
 import {realpathSync} from 'node:fs';
 import path from 'node:path';
+import type {EditCapture} from './capture.ts';
+import {SUBAGENT_TOOL} from './config.ts';
 import {savedChildState} from './housekeeping.ts';
 import type {Role} from './role.ts';
-import type {SessionOptions} from './session.ts';
+import type {
+  ConnectionState,
+  SessionOptions,
+  ToolCallEvent,
+} from './session.ts';
 
 /** What a session's role needs of its controller. */
 export interface SessionRoleHost {
@@ -17,6 +23,16 @@ export interface SessionRoleHost {
   initSession(): Promise<void>;
   /** Contract, sign-in, organization, thread, lost-state check. */
   ensureSessionThread(): Promise<boolean>;
+  /** `recordSubagents` in `delta.json`. */
+  recordSubagents(): boolean;
+  capture(): EditCapture;
+  conn(): ConnectionState;
+  /** Connected, but Delta was lost and not yet heard from again. */
+  linkDown(): boolean;
+  /** The checkout is mounted. */
+  mounted(): boolean;
+  /** A record journalled now is held back until resume. */
+  holding(): boolean;
 }
 
 /** What tells whether a session is a subagent's. */
@@ -67,6 +83,33 @@ export class SessionRole implements Role {
 
   createFailed(): boolean {
     return false;
+  }
+
+  toolCall(event: ToolCallEvent): Promise<void> | undefined {
+    // Each subagent captures its own calls (see SUBAGENT_TOOL).
+    if (this.host.recordSubagents() && event.toolName === SUBAGENT_TOOL) {
+      return undefined;
+    }
+    return this.host.capture().start(event.toolCallId, event.toolName);
+  }
+
+  /** Edits reach the thread through this session's mount. */
+  filesSyncing(): boolean {
+    const host = this.host;
+    return (
+      host.conn() === 'connected' &&
+      !host.linkDown() &&
+      host.mounted() &&
+      !host.holding()
+    );
+  }
+
+  setupChanged(): void {
+    // Only a subagent's tool calls wait for a setup.
+  }
+
+  release(): void {
+    // Only a subagent's tool calls wait for a setup.
   }
 
   promptSender(): undefined {

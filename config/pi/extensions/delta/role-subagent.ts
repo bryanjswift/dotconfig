@@ -2,10 +2,18 @@
 // conversation is a child thread of the thread of the session that started
 // it (SPEC.md section 11). See `role.ts`.
 
+import type {EditCapture} from './capture.ts';
 import type {CliResult, DeltaCli, DeltaError, ThreadStatus} from './cli.ts';
 import type {ModeResolution} from './config.ts';
+import {raceTimeout} from './processes.ts';
 import type {Role} from './role.ts';
-import type {ChildOptions, ConnectionState, StatusError} from './session.ts';
+import type {
+  ChildOptions,
+  ConnectionState,
+  StatusError,
+  Timing,
+  ToolCallEvent,
+} from './session.ts';
 import type {ChildThreadState, SessionStore} from './store.ts';
 import type {SubagentLink} from './subagent-link.ts';
 
@@ -13,10 +21,22 @@ import type {SubagentLink} from './subagent-link.ts';
 export interface SubagentRoleHost {
   store(): SessionStore;
   cli(): DeltaCli;
+  capture(): EditCapture;
+  timing(): Timing;
+  now(): number;
+  /** Another process holds the session, so this controller does nothing. */
+  inert(): boolean;
   /** Shutdown has stopped everything. */
   stopped(): boolean;
   /** Shutdown has begun. */
   closing(): boolean;
+  conn(): ConnectionState;
+  /** Connected, but Delta was lost and not yet heard from again. */
+  linkDown(): boolean;
+  /** A connection is queued to be made. */
+  connectQueued(): boolean;
+  /** The turn a record journalled now belongs to, if any. */
+  currentTurn(): number | undefined;
   /** A run is open. */
   running(): boolean;
   journalBroken(): boolean;
@@ -45,10 +65,6 @@ export interface SubagentRoleHost {
   reportError(context: string, err: unknown): void;
   /** Runs `fn`, reporting what it throws. */
   guard(fn: () => void): void;
-  /** Wakes the tool calls waiting for this setup, once it is over. */
-  wakeWaiters(): void;
-  /** Wakes the tool calls waiting for this setup, at once. */
-  releaseWaiters(): void;
 }
 
 export class SubagentRole implements Role {
@@ -68,6 +84,8 @@ export class SubagentRole implements Role {
   private refusedForGood = false;
   /** The last try to create its thread failed. */
   private lastCreateFailed = false;
+  /** Tool calls waiting for its setup, called once it is over. */
+  private readonly waiters = new Set<() => void>();
   /**
    * Looks again when the parent got a thread, attached its worktree, or
    * paused. The same function every time, so that it can be removed again.
@@ -238,6 +256,69 @@ export class SubagentRole implements Role {
     return this.lastCreateFailed;
   }
 
+  /**
+   * A subagent sets up its thread when its first record is written, moments
+   * before its first tool call: a call whose edits could be attributed
+   * waits for that setup (the connection, and the parent's worktree being
+   * attached to the thread), or the call's edits would go uncredited. The
+   * setup and the capture's start together take at most `waitMs`. Other
+   * calls never wait for the setup.
+   */
+  toolCall(
+    event: ToolCallEvent,
+    waitMs: number | undefined,
+  ): Promise<void> | undefined {
+    const host = this.host;
+    const wait = waitMs ?? host.timing().childConnectWaitMs;
+    const capture = host.capture();
+    if (!capture.wouldCapture(event.toolName)) return undefined;
+    if (host.currentTurn() === undefined) return undefined;
+    if (!this.settingUp()) {
+      return capture.start(event.toolCallId, event.toolName, wait);
+    }
+    const deadline = host.now() + wait;
+    return this.afterSetup(wait).then(
+      () => {
+        const left = deadline - host.now();
+        if (left <= 0 || host.stopped()) return undefined;
+        try {
+          return capture.start(event.toolCallId, event.toolName, left);
+        } catch (err) {
+          host.reportError('Delta extension error', err);
+          return undefined;
+        }
+      },
+      () => undefined,
+    );
+  }
+
+  /**
+   * Edits reach the thread through the parent's mount, once its thread has
+   * the parent's worktree.
+   */
+  filesSyncing(): boolean {
+    const host = this.host;
+    const info = host.store().state.child;
+    return (
+      host.conn() === 'connected' &&
+      !host.linkDown() &&
+      !!info?.shared &&
+      info.worktree !== undefined &&
+      this.link.filesSyncing()
+    );
+  }
+
+  setupChanged(): void {
+    if (!this.settingUp()) this.release();
+  }
+
+  release(): void {
+    if (this.waiters.size === 0) return;
+    const waiters = [...this.waiters];
+    this.waiters.clear();
+    for (const waiter of waiters) waiter();
+  }
+
   /** A subagent's prompts come from the session that started it. */
   promptSender(): string {
     return this.link.externalId();
@@ -306,7 +387,7 @@ export class SubagentRole implements Role {
       host.reportError('Delta worktree attach failed', err);
     } finally {
       this.attachRunning = false;
-      host.wakeWaiters();
+      this.setupChanged();
       this.maybeDone();
     }
   }
@@ -315,9 +396,43 @@ export class SubagentRole implements Role {
     const host = this.host;
     // A tool call waiting for this thread's setup waits for nothing once the
     // parent's files no longer sync.
-    if (!this.link.filesSyncing()) host.releaseWaiters();
+    if (!this.link.filesSyncing()) this.release();
     if (host.stopped() || host.closing()) return;
     if (host.store().state.threadId) void this.attachParentWorktree();
     else host.maybeConnect();
+  }
+
+  /**
+   * Its edits will sync once the setup under way now is done: its
+   * connection is being made, or the parent's worktree is being attached to
+   * its thread.
+   */
+  private settingUp(): boolean {
+    const host = this.host;
+    if (host.inert() || host.stopped() || host.closing()) return false;
+    if (!host.store().state.child?.shared) return false;
+    if (
+      host.conn() !== 'connecting' &&
+      !host.connectQueued() &&
+      !this.attachRunning
+    ) {
+      return false;
+    }
+    return this.link.filesSyncing();
+  }
+
+  /**
+   * Resolves once the setup is no longer under way (`setupChanged`), or
+   * after `waitMs`; never rejects.
+   */
+  private afterSetup(waitMs: number): Promise<void> {
+    let waiter: (() => void) | undefined;
+    const settled = new Promise<void>((resolve) => {
+      waiter = resolve;
+      this.waiters.add(resolve);
+    });
+    return raceTimeout(settled, waitMs, undefined).then(() => {
+      if (waiter) this.waiters.delete(waiter);
+    });
   }
 }

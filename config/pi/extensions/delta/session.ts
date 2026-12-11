@@ -78,7 +78,6 @@ import {
   type RepoSettings,
   readRepoSettings,
   resolveMode,
-  SUBAGENT_TOOL,
 } from './config.ts';
 import {footerText} from './footer.ts';
 import {type CheckoutInfo, detectCheckout} from './git.ts';
@@ -424,17 +423,17 @@ export class DeltaSession {
   private readonly nowFn: () => number;
   private readonly stderr: (line: string) => void;
   private host: Host | undefined;
-  private readonly child: ChildOptions | undefined;
   /** What differs between a session's controller and a subagent's (`role.ts`). */
   private readonly role: Role;
   /** This session's side of recording its subagents (`subagent-link.ts`). */
   private readonly link: SubagentLink;
-  /** A subagent's `worktree attach` is running (`Role.attaching`). */
+  /**
+   * A subagent's `worktree attach` is running (`Role.attaching`). Nothing
+   * here reads it; tests do.
+   */
   private get attaching(): boolean {
     return this.role.attaching;
   }
-  /** Called once the connection is no longer being made. */
-  private readonly connWaiters = new Set<() => void>();
 
   private readonly ownerPid: number | undefined;
   private inert: boolean;
@@ -600,14 +599,13 @@ export class DeltaSession {
     };
     this.cwd = options.cwd;
     this.host = options.host;
-    this.child = options.child;
     this.link = new SubagentLink({
       recordSubagents: () => this.config.recordSubagents,
       cwd: () => this.cwd,
       sessionId: () => this.store.sessionId,
       threadId: () => this.store.state.threadId,
       externalId: () => this.externalId(),
-      filesSyncing: () => this.filesSyncing(),
+      filesSyncing: () => this.role.filesSyncing(),
       worktree: () => this.parentWorktree(),
       deltaMissing: () => this.deltaMissing,
       cannotSend: () => GIVE_UP_STATES.has(this.conn),
@@ -625,8 +623,16 @@ export class DeltaSession {
           {
             store: () => this.store,
             cli: () => this.cli,
+            capture: () => this.capture,
+            timing: () => this.timing,
+            now: () => this.nowFn(),
+            inert: () => this.inert,
             stopped: () => this.stopped,
             closing: () => this.closing,
+            conn: () => this.conn,
+            linkDown: () => this.linkDown(),
+            connectQueued: () => this.connectQueued,
+            currentTurn: () => this.currentTurn(),
             running: () => this.runActive,
             journalBroken: () => this.journalBroken,
             externalId: () => this.externalId(),
@@ -651,8 +657,6 @@ export class DeltaSession {
               this.notifyOnce(key, message, level),
             reportError: (context, err) => this.reportError(context, err),
             guard: (fn) => this.guard(fn),
-            wakeWaiters: () => this.wakeWaiters(),
-            releaseWaiters: () => this.releaseConnWaiters(),
           },
           child.parent.link,
           child,
@@ -663,6 +667,12 @@ export class DeltaSession {
             initSession: () =>
               this.init(options.detectCheckout ?? detectCheckout),
             ensureSessionThread: () => this.ensureSessionThread(),
+            recordSubagents: () => this.config.recordSubagents,
+            capture: () => this.capture,
+            conn: () => this.conn,
+            linkDown: () => this.linkDown(),
+            mounted: () => this.mount?.state === 'mounted',
+            holding: () => this.holding(),
           },
           {
             stateDir: this.config.stateDir,
@@ -1009,7 +1019,7 @@ export class DeltaSession {
   /**
    * `tool_call`. pi waits for what this returns before running the tool: for
    * `thread capture start`, up to `captureStartTimeoutMs`, and for a
-   * subagent also for its thread's setup (`childToolCall`). It returns
+   * subagent also for its thread's setup (`SubagentRole.toolCall`). It returns
    * nothing to wait for when the call isn't captured, and never throws or
    * rejects, since that would block the tool. `waitMs` is what is left of a
    * subagent's wait (`childConnectWaitMs`) when the recorder already spent
@@ -1019,85 +1029,11 @@ export class DeltaSession {
     try {
       // A nested call has no record to name; its parent's capture covers it.
       if (event.parentToolCallId) return undefined;
-      if (this.child) {
-        return this.childToolCall(
-          event,
-          waitMs ?? this.timing.childConnectWaitMs,
-        );
-      }
-      // Each subagent captures its own calls (see SUBAGENT_TOOL).
-      if (this.config.recordSubagents && event.toolName === SUBAGENT_TOOL) {
-        return undefined;
-      }
-      return this.capture.start(event.toolCallId, event.toolName);
+      return this.role.toolCall(event, waitMs);
     } catch (err) {
       this.reportError('Delta extension error', err);
       return undefined;
     }
-  }
-
-  /**
-   * A subagent sets up its thread when its first record is written, moments
-   * before its first tool call: a call whose edits could be attributed
-   * waits for that setup (the connection, and the parent's worktree being
-   * attached to the thread), or the call's edits would go uncredited. The
-   * setup and the capture's start together take at most `waitMs`. Other
-   * calls never wait for the setup.
-   */
-  private childToolCall(
-    event: ToolCallEvent,
-    waitMs: number,
-  ): Promise<void> | undefined {
-    if (!this.capture.wouldCapture(event.toolName)) return undefined;
-    if (this.currentTurn() === undefined) return undefined;
-    if (!this.childSettingUp()) {
-      return this.capture.start(event.toolCallId, event.toolName, waitMs);
-    }
-    const deadline = this.nowFn() + waitMs;
-    return this.afterSetup(waitMs).then(
-      () => {
-        const left = deadline - this.nowFn();
-        if (left <= 0 || this.stopped) return undefined;
-        try {
-          return this.capture.start(event.toolCallId, event.toolName, left);
-        } catch (err) {
-          this.reportError('Delta extension error', err);
-          return undefined;
-        }
-      },
-      () => undefined,
-    );
-  }
-
-  /**
-   * A subagent whose edits will sync once the setup under way now is done:
-   * its connection is being made, or the parent's worktree is being
-   * attached to its thread.
-   */
-  private childSettingUp(): boolean {
-    if (!this.child || this.inert || this.stopped || this.closing) {
-      return false;
-    }
-    if (!this.store.state.child?.shared) return false;
-    if (this.conn !== 'connecting' && !this.connectQueued && !this.attaching) {
-      return false;
-    }
-    return this.child.parent.link.filesSyncing();
-  }
-
-  /**
-   * Resolves once the setup is no longer under way (`wakeWaiters`), or
-   * after `waitMs`; never rejects.
-   */
-  private afterSetup(waitMs: number): Promise<void> {
-    let waiter: (() => void) | undefined;
-    const settled = new Promise<void>((resolve) => {
-      waiter = resolve;
-      this.connWaiters.add(resolve);
-    });
-    return raceTimeout(settled, waitMs, undefined).then(() => {
-      if (waiter) this.connWaiters.delete(waiter);
-    });
   }
 
   onToolStart(event: ToolStartEvent): void {
@@ -1268,30 +1204,6 @@ export class DeltaSession {
   // Capture
 
   /**
-   * Whether edits made now would reach the thread through a mount. A
-   * subagent's do through its parent's, once its thread has the parent's
-   * worktree.
-   */
-  private filesSyncing(): boolean {
-    if (this.child) {
-      const info = this.store.state.child;
-      return (
-        this.conn === 'connected' &&
-        !this.linkDown() &&
-        !!info?.shared &&
-        info.worktree !== undefined &&
-        this.child.parent.link.filesSyncing()
-      );
-    }
-    return (
-      this.conn === 'connected' &&
-      !this.linkDown() &&
-      this.mount?.state === 'mounted' &&
-      !this.holding()
-    );
-  }
-
-  /**
    * Where to capture a tool call starting now: only a connected, unpaused
    * session with its checkout mounted, in a turn nobody has taken over (the
    * call is not recorded otherwise).
@@ -1299,7 +1211,7 @@ export class DeltaSession {
   private captureTarget(): CaptureTarget | undefined {
     if (this.inert || this.stopped || this.closing) return undefined;
     const threadId = this.store.state.threadId;
-    if (!threadId || !this.filesSyncing()) return undefined;
+    if (!threadId || !this.role.filesSyncing()) return undefined;
     if (this.currentTurn() === undefined) return undefined;
     return {threadId, externalId: this.externalId()};
   }
@@ -1448,7 +1360,7 @@ export class DeltaSession {
         } finally {
           this.connectQueued = false;
           // A connect can give up without a new state.
-          this.wakeWaiters();
+          this.role.setupChanged();
         }
       },
       undefined,
@@ -3168,7 +3080,9 @@ export class DeltaSession {
         reference: this.mount?.reference ?? state.worktree?.reference,
       },
       hasCheckout: this.checkout?.hasRemote === true,
-      attribution: this.capture.attribution(!this.inert && this.filesSyncing()),
+      attribution: this.capture.attribution(
+        !this.inert && this.role.filesSyncing(),
+      ),
       subagents: this.link.status(),
       paused: state.paused,
       pausePending: this.pausePending,
@@ -3332,7 +3246,7 @@ export class DeltaSession {
     this.mountRestartTimer = undefined;
     this.halt.abort();
     // Nothing is set up any more: no tool call waits for it.
-    this.releaseConnWaiters();
+    this.role.release();
   }
 
   private setConn(conn: ConnectionState, error?: StatusError): void {
@@ -3344,7 +3258,7 @@ export class DeltaSession {
     else if (conn !== 'connecting') this.outage = false;
     if (conn === 'not_installed') this.deltaMissing = true;
     else if (conn === 'connected') this.deltaMissing = false;
-    this.wakeWaiters();
+    this.role.setupChanged();
     if (
       error &&
       (conn === 'error' || conn === 'signed_out' || conn === 'incompatible')
@@ -3356,18 +3270,6 @@ export class DeltaSession {
       );
     }
     this.refreshStatusLine();
-  }
-
-  /** Wakes the tool calls waiting for a subagent's setup, once it is over. */
-  private wakeWaiters(): void {
-    if (!this.childSettingUp()) this.releaseConnWaiters();
-  }
-
-  private releaseConnWaiters(): void {
-    if (this.connWaiters.size === 0) return;
-    const waiters = [...this.connWaiters];
-    this.connWaiters.clear();
-    for (const waiter of waiters) waiter();
   }
 
   private refreshStatusLine(): void {
