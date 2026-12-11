@@ -71,8 +71,6 @@ import {
   type DeltaError,
   type ProducerInfo,
   type ProducerTurn,
-  raceTimeout,
-  sleep,
 } from './cli.ts';
 import {
   CONTRACT_VERSION,
@@ -93,6 +91,7 @@ import {
   Inbox,
 } from './inbox.ts';
 import {MountManager, type MountState} from './mount.ts';
+import {raceTimeout, sleep} from './processes.ts';
 import {
   type AcpUpdate,
   type DeltaRecord,

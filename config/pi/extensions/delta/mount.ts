@@ -23,15 +23,10 @@
 // (SIGKILL if SIGTERM doesn't do it) and counted as a failure. Any failure
 // leaves a conversation-only thread and a reason for status.
 
-import {
-  attachConflictReference,
-  type DeltaCli,
-  type DeltaError,
-  isBoundElsewhere,
-  type LineChild,
-  stopChild,
-} from './cli.ts';
+import type {DeltaCli, DeltaError} from './cli.ts';
+import {attachConflictReference, isBoundElsewhere} from './delta-output.ts';
 import type {CheckoutInfo} from './git.ts';
+import {type LineChild, stopChild} from './processes.ts';
 
 export type MountState =
   | 'off'

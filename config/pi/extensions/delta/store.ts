@@ -45,7 +45,7 @@ import {
   writeSync,
 } from 'node:fs';
 import path from 'node:path';
-import {descendants, processCommands, sleep} from './cli.ts';
+import {descendants, processCommands, sleep} from './processes.ts';
 import {type DeltaRecord, messageIdNumber} from './records.ts';
 
 export interface ChildRecord {

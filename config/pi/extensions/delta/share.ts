@@ -10,12 +10,8 @@
 // what Delta had said about the earlier thread, and that the session moved
 // on (S8.9).
 
-import {
-  type CliResult,
-  type DeltaCli,
-  sleep,
-  type ThreadStatus,
-} from './cli.ts';
+import type {CliResult, DeltaCli, ThreadStatus} from './cli.ts';
+import {sleep} from './processes.ts';
 import type {ActionResult, ShareTarget, Timing} from './session.ts';
 import type {PersistedState} from './store.ts';
 

@@ -26,12 +26,8 @@
 // again (`retryOwed`), until it succeeds. The user is told once; until then
 // `/delta status` says so. Delta ends pi's captures when pi exits.
 
-import {
-  type CliResult,
-  type DeltaCli,
-  type DeltaError,
-  raceTimeout,
-} from './cli.ts';
+import type {CliResult, DeltaCli, DeltaError} from './cli.ts';
+import {raceTimeout} from './processes.ts';
 
 /**
  * Tools whose calls aren't captured: pi's built-in ones that can't write
