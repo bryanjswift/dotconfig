@@ -242,6 +242,22 @@ When requirements conflict, the earlier one wins.
   The command's message says both.
 - **S8.8** `/delta status` shows the thread's link and who can see it, as
   Delta reports it at that moment.
+- **S8.9** `/delta share` and `/delta unshare` are about the thread the
+  session had when the command started. If the session continues in a new
+  thread (S6.7) before the command finishes, the command sends Delta
+  nothing more about the earlier thread, not even a retry, and nothing
+  Delta says about the earlier thread is taken as the new thread's link or
+  audience, by the command or by `/delta status`. The command then reports
+  failure with no link or visibility of its own. Its message says what
+  Delta had already reported about the earlier thread, with that thread's
+  link where it is known: shared with the organization, or that it could
+  not be shared and why; each address's result of an invitation, or that
+  the invitation could not be sent and why; confirmed private, or not
+  confirmed, so that it may still be visible to the organization. It then
+  says that the session has since continued in a new thread, for an
+  invitation to run `/delta share` again to invite the same people to the
+  new thread, and that `/delta status` says who can see the new thread.
+  This holds also when pi is shutting down meanwhile.
 
 ## 9. Pausing
 
@@ -493,11 +509,6 @@ Kept current until empty. As of 2026-12-10:
   about every half minute: the tries don't spread out to one a minute, and
   the footer shows the session as syncing for an instant each time. Seen
   only with a stand-in that fails that one command.
-- **S12.2, S6.7** If the session continues in a new thread while `/delta
-  unshare` or `/delta share` is waiting on Delta, what Delta then answers
-  about the old thread is applied to the new one: the command and `/delta
-  status` can give the old thread's link. Seen only with a stand-in that
-  holds the answer back.
 
 ## 17. What has been checked against Delta itself
 
