@@ -513,9 +513,22 @@ Kept current until empty. As of 2026-12-11:
 ## 17. What has been checked against Delta itself
 
 Everything above is covered by tests that run against a stand-in for `delta`.
-Against the real service, through pi, as of 2026-12-10:
+Against the real service, through pi, as of 2026-12-11:
 
 - **Checked:**
+  - On pi 1.9.1, on 2026-12-11, in a short run: a turn with a tool call,
+    recorded once each and in order, and finished; the footer going from
+    not connected through connecting to syncing (S12.1); resuming the
+    session, and `/reload`, each followed by a turn in the same thread with
+    nothing recorded twice, `/reload` leaving one set of `delta` processes
+    in place of the old one; one `dispatch` subagent recorded as a private
+    child thread with its prompt and answer, with the `dispatch` call in the
+    session's thread (S11.1); and pi exiting within a second with nothing it
+    started left running (S13.2, S13.3). The subagent was checked with the
+    subagents package's registry of child extensions created as pi loaded
+    its extensions, as `subagent-telemetry.ts` does, which wasn't loaded.
+    The rest of this list was checked on pi 1.8.0 and wasn't repeated on
+    1.9.1.
   - Recording, resume, crash recovery, takeover, others' activity, pause,
     the session lock, `/reload`, `/new`, file sync, and exit times with and
     without syncing (S13.2).
@@ -574,9 +587,8 @@ Against the real service, through pi, as of 2026-12-10:
   when Delta hasn't finished uploading the thread or when pi is shutting
   down; a wrapper given as `deltaBinary` in `delta.json` (it was put on
   `PATH` as `delta`), stopping a wrapper's processes when pi exits without
-  shutting down, a wrapper in `dash`, `zsh`, `ksh` or `mksh`; file sync
-  being started again while the session stays connected (S5.6); and pi
-  1.9.0 or later.
+  shutting down, a wrapper in `dash`, `zsh`, `ksh` or `mksh`; and file sync
+  being started again while the session stays connected (S5.6).
 - **Seen once and not explained:** attaching the checkout to the new thread
   of S6.7 failed straight after the thread was created (Delta answered that
   remote synchronization wasn't enabled). The session carried on without
