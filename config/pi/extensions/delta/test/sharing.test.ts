@@ -5,8 +5,10 @@ import assert from 'node:assert/strict';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, it} from 'node:test';
+import type {DeltaSession} from '../session.ts';
 import {
   connected,
+  inside,
   journalLines,
   NO_CHECKOUT,
   newSession,
@@ -133,6 +135,35 @@ describe('sharing privately', () => {
     });
   });
 
+  it('shares a session that moves to a new thread while the mode is decided (S6.7, S8.4)', async () => {
+    await withFake(async (fake, sessions) => {
+      let decide = () => {};
+      const decided = new Promise<void>((resolve) => {
+        decide = resolve;
+      });
+      const {session, host} = newSession(fake, {
+        detectCheckout: async () => {
+          await decided;
+          return NO_CHECKOUT;
+        },
+      });
+      sessions.push(session);
+      simpleRun(session, host, 'kept', 'local');
+      const running = session.share({kind: 'private'});
+      // Nothing is connected yet, so the new thread starts at once.
+      inside(session).startGenerationNow('a test moved it');
+      decide();
+      const result = await running;
+      assert.equal(result.ok, true, result.message);
+      assert.equal(session.status().generation, 1);
+      assert.equal(stateFile(fake).shared, true);
+      assert.ok(fake.threadOf('session-1.g1'));
+      await waitFor(() => session.status().queued === 0, 'drained');
+      const records = fake.producer('session-1.g1')?.records ?? [];
+      assert.ok(records.some((r) => JSON.stringify(r.update).includes('kept')));
+    });
+  });
+
   it('a thread created private is not unshared, and the link is given (S8.4)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({uploadDelayMs: 1500});
@@ -148,6 +179,76 @@ describe('sharing privately', () => {
       await waitFor(() => session.status().queued === 0, 'drained');
     });
   });
+});
+
+describe('sharing while the session moves to a new thread', () => {
+  const targets: {
+    target: Parameters<DeltaSession['share']>[0];
+    command: string;
+    says: RegExp;
+  }[] = [
+    {
+      target: {kind: 'organization'},
+      command: 'threadShare',
+      says: /\/delta status says who can see the new thread/,
+    },
+    {
+      target: {kind: 'emails', emails: ['a@example.com']},
+      command: 'threadInvite',
+      says: /Run \/delta share again to invite a@example\.com to the new thread/,
+    },
+  ];
+  for (const {target, command, says} of targets) {
+    it(`says so when sharing with ${target.kind} (S6.7, S8.9, S12.2)`, () =>
+      withFake(async (fake, sessions) => {
+        const {session, host} = privateSession(fake, sessions);
+        simpleRun(session, host, 'hello', 'hi');
+        const threadId = () => session.status().threadId ?? '';
+        await waitFor(
+          () =>
+            session.status().queued === 0 &&
+            !!fake.state().threads[threadId()]?.url,
+          'the first upload',
+        );
+        const old = {
+          threadId: threadId(),
+          url: fake.state().threads[threadId()]?.url,
+        };
+        let release = () => {};
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let holding = false;
+        const cli = inside(session).cli;
+        const real = cli[command].bind(cli);
+        // Delta's answer about the old thread is held back.
+        cli[command] = async (...args: unknown[]) => {
+          holding = true;
+          const answer = await real(...args);
+          await released;
+          return answer;
+        };
+        const running = session.share(target);
+        await waitFor(() => holding, 'the old thread asked about');
+        inside(session).restartInNewGeneration('a test moved it');
+        await waitFor(() => {
+          const status = session.status();
+          return (
+            status.generation === 1 &&
+            status.connection === 'connected' &&
+            !!status.threadId
+          );
+        }, 'the new thread');
+        release();
+        const result = await running;
+        assert.notEqual(session.status().threadId, old.threadId);
+        assert.notEqual(session.status().url, old.url);
+        assert.equal(result.ok, false);
+        assert.equal(result.url, undefined);
+        assert.match(result.message, /continued in a new thread/);
+        assert.match(result.message, says);
+      }));
+  }
 });
 
 describe('sharing while Delta cannot be reached', () => {

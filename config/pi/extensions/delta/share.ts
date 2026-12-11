@@ -39,6 +39,27 @@ export interface ShareHost {
 }
 
 /**
+ * Whether the session no longer records into `threadId`: it continued in a
+ * new thread (S6.7) while a command about `threadId` waited on Delta.
+ */
+function movedOn(host: ShareHost, threadId: string): boolean {
+  return host.state().threadId !== threadId;
+}
+
+/**
+ * What a command about the thread at `url` reports once the session has
+ * continued in a new thread (S8.9). It gives no link or visibility: what
+ * Delta said is about the earlier thread, which isn't the session's now.
+ */
+function moved(url: string | undefined, outcome: string): ActionResult {
+  const earlier = url ? ` (${url})` : '';
+  return {
+    ok: false,
+    message: `This session continued in a new thread while Delta was being asked about the earlier one${earlier}${outcome} /delta status says who can see the new thread.`,
+  };
+}
+
+/**
  * `/delta share`, once the session has its thread `threadId`: shares it
  * with the organization, invites people, or makes it private.
  */
@@ -47,6 +68,7 @@ export async function shareThread(
   target: ShareTarget,
   threadId: string,
 ): Promise<ActionResult> {
+  const url = host.state().url;
   let result: CliResult<Record<string, unknown>> | undefined;
   if (target.kind === 'organization') {
     // From here on it may be visible to the organization.
@@ -61,6 +83,7 @@ export async function shareThread(
   } else {
     const made = await makePrivate(host, threadId, '/delta share private');
     if (!made.ok) {
+      if (made.moved) return {ok: false, message: made.message};
       return {
         ok: false,
         message: made.message,
@@ -69,6 +92,14 @@ export async function shareThread(
         details: made.details,
       };
     }
+  }
+  if (movedOn(host, threadId)) {
+    return moved(
+      url,
+      target.kind === 'emails'
+        ? `. Run /delta share again to invite ${target.emails.join(', ')} to the new thread.`
+        : '.',
+    );
   }
   if (result && !result.ok) {
     await host.refreshStatus();
@@ -86,7 +117,8 @@ export async function shareThread(
     };
   }
   // The link exists only once the first upload has finished.
-  await waitForLink(host);
+  await waitForLink(host, threadId);
+  if (movedOn(host, threadId)) return moved(url, '.');
   const visibility = host.state().visibility;
   if (target.kind === 'private' && visibility === 'organization') {
     return {
@@ -114,10 +146,14 @@ export async function shareThread(
   };
 }
 
-/** Refreshes status until the thread has a link, for up to `shareLinkWaitMs`. */
-async function waitForLink(host: ShareHost): Promise<void> {
+/**
+ * Refreshes status until thread `threadId` has a link, for up to
+ * `shareLinkWaitMs`, or until the session has moved on from it.
+ */
+async function waitForLink(host: ShareHost, threadId: string): Promise<void> {
   const deadline = host.now() + host.timing.shareLinkWaitMs;
   for (;;) {
+    if (movedOn(host, threadId)) return;
     await host.refreshStatus();
     const left = deadline - host.now();
     if (host.state().url || host.stopped() || left <= 0) return;
@@ -158,7 +194,8 @@ export async function unshareThread(host: ShareHost): Promise<ActionResult> {
  * it uploaded (Delta refuses `unshare` before its Cloud record exists),
  * waiting up to `uploadWaitMs` for that. A status that doesn't give the
  * visibility of an uploaded thread proves nothing. Success is never
- * reported unless it is known.
+ * reported unless it is known. Once the session has continued in a new
+ * thread, nothing Delta says about `threadId` is applied any more.
  */
 async function makePrivate(
   host: ShareHost,
@@ -166,14 +203,14 @@ async function makePrivate(
   retry: string,
 ): Promise<
   | {ok: true; details?: unknown}
-  | {ok: false; message: string; details?: unknown}
+  | {ok: false; message: string; details?: unknown; moved?: true}
 > {
-  const state = host.state();
-  const created = state.createdVisibility === 'private';
+  const {url, createdVisibility} = host.state();
+  const created = createdVisibility === 'private';
   const read = () =>
     host.call(() => host.cli.threadStatus(threadId, host.externalId()));
   const isPrivate = (details?: unknown) => {
-    state.audience = 'private';
+    host.state().audience = 'private';
     host.save();
     host.refreshStatusLine();
     return {ok: true as const, details};
@@ -191,10 +228,18 @@ async function makePrivate(
       undefined,
       false,
     );
+  const movedAway = () => ({
+    ...moved(
+      url,
+      ', so the earlier thread may still be visible to your organization.',
+    ),
+    moved: true as const,
+  });
   const deadline = host.now() + host.timing.uploadWaitMs;
   for (let first = true; ; first = false) {
     const status = await read();
     if (host.stopped()) return shuttingDown();
+    if (movedOn(host, threadId)) return movedAway();
     if (status.ok) {
       host.applyThreadStatus(status.value);
       const v = status.value;
@@ -220,6 +265,7 @@ async function makePrivate(
   }
   const result = await host.call(() => host.cli.threadUnshare(threadId));
   if (host.stopped()) return shuttingDown();
+  if (movedOn(host, threadId)) return movedAway();
   if (!result.ok) {
     const noRecord =
       result.error.code === 'not_shared' ||
@@ -233,9 +279,10 @@ async function makePrivate(
     );
   }
   // Confirm: the visibility seen before the unshare is stale now.
-  state.visibility = undefined;
+  host.state().visibility = undefined;
   const confirmed = await read();
   if (host.stopped()) return shuttingDown();
+  if (movedOn(host, threadId)) return movedAway();
   if (!confirmed.ok) {
     return unconfirmed(
       `Delta accepted the unshare, but could not be asked to confirm that the thread is private (${confirmed.error.message})`,

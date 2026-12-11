@@ -10,6 +10,7 @@ import type {DeltaSession} from '../session.ts';
 import {
   FAST_TIMING,
   type FakeDelta,
+  inside,
   privateSession,
   repoSettings,
   simpleRun,
@@ -117,6 +118,53 @@ for (const command of commands) {
       }));
   });
 }
+
+describe('a session that moves to a new thread while making it private', () => {
+  for (const command of commands) {
+    it(`${command.name} gives the new thread nothing Delta says about the old one (S6.7, S8.9, S12.2)`, () =>
+      withFake(async (fake, sessions) => {
+        const {session, threadId: old} = await uploaded(fake, sessions);
+        const oldUrl = fake.state().threads[old]?.url;
+        assert.ok(oldUrl);
+        let release = () => {};
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let holding = false;
+        // Delta's answer about the old thread is held back.
+        wrapCli(session, 'threadStatus', async (real, n) => {
+          if (n !== 1) return real();
+          holding = true;
+          const answer = await real();
+          await released;
+          return answer;
+        });
+        const running = command.run(session);
+        await waitFor(() => holding, 'the old thread asked about');
+        inside(session).restartInNewGeneration('a test moved it');
+        await waitFor(() => {
+          const status = session.status();
+          return (
+            status.generation === 1 &&
+            status.connection === 'connected' &&
+            !!status.threadId
+          );
+        }, 'the new thread');
+        const fresh = session.status().threadId;
+        assert.notEqual(fresh, old);
+        release();
+        const result = await running;
+        const status = session.status();
+        assert.equal(status.threadId, fresh);
+        assert.notEqual(status.url, oldUrl);
+        assert.notEqual(status.visibility, 'organization');
+        assert.notEqual(result.url, oldUrl);
+        assert.equal(result.ok, false);
+        assert.match(result.message, /continued in a new thread/);
+        assert.match(result.message, MAY_BE_VISIBLE);
+      }));
+  }
+});
 
 describe('unsharing says private only when Delta does', () => {
   async function uploaded(fake: FakeDelta, sessions: DeltaSession[]) {

@@ -3238,14 +3238,15 @@ export class DeltaSession {
     if (target.kind === 'emails' && target.emails.length === 0) {
       return {ok: false, message: 'No email addresses given.'};
     }
-    const state = this.store.state;
     if (target.kind !== 'emails') {
       // Kept for every thread this session creates from now on.
-      state.visibilityChoice =
+      this.store.state.visibilityChoice =
         target.kind === 'private' ? 'private' : 'organization';
       this.save();
     }
     await this.modeReady;
+    // Read after waiting: a new thread (S6.7) replaces the state.
+    const state = this.store.state;
     state.shared = true;
     this.save();
     if (!state.threadId) {

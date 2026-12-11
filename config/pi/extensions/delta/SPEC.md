@@ -242,6 +242,15 @@ When requirements conflict, the earlier one wins.
   The command's message says both.
 - **S8.8** `/delta status` shows the thread's link and who can see it, as
   Delta reports it at that moment.
+- **S8.9** If the session continues in a new thread (S6.7) while `/delta
+  share` or `/delta unshare` waits on Delta, nothing Delta then says about
+  the earlier thread is taken as the new thread's link or audience. The
+  command stops there and reports failure: it says that the session
+  continued in a new thread, gives the earlier thread's link where it has
+  one, and points to `/delta status` for who can see the new thread.
+  Unsharing and `/delta share private` add that the earlier thread may still
+  be visible to the organization, and an invitation says to run `/delta
+  share` again to invite the same people to the new thread.
 
 ## 9. Pausing
 
@@ -493,11 +502,6 @@ Kept current until empty. As of 2026-12-10:
   about every half minute: the tries don't spread out to one a minute, and
   the footer shows the session as syncing for an instant each time. Seen
   only with a stand-in that fails that one command.
-- **S12.2, S6.7** If the session continues in a new thread while `/delta
-  unshare` or `/delta share` is waiting on Delta, what Delta then answers
-  about the old thread is applied to the new one: the command and `/delta
-  status` can give the old thread's link. Seen only with a stand-in that
-  holds the answer back.
 
 ## 17. What has been checked against Delta itself
 
