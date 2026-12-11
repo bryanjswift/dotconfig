@@ -250,6 +250,20 @@ function passing(results) {
 
 const failures = (results) =>
   results.filter((each) => !each.passed).map((each) => each.title);
+// A failed test's title with why it failed, where the reporter could say.
+// The home folder is cut out, since a message may quote a path and the
+// report may be posted.
+function explained(results) {
+  const reasons = new Map(
+    results
+      .filter((each) => !each.passed && each.why)
+      .map((each) => [each.title, each.why]),
+  );
+  return (title) =>
+    reasons.has(title)
+      ? `${title}: ${reasons.get(title).split(os.homedir()).join('~')}`
+      : title;
+}
 const unrun = (results) =>
   results.filter((each) => each.skipped || each.todo).map((each) => each.title);
 
@@ -542,8 +556,9 @@ function check(options) {
     for (let run = 1; run <= options.runs; run += 1) {
       const result = runTests(merged, out);
       const failing = failures(result.results);
+      const explain = explained(result.results);
       for (const title of failing.slice(0, 20))
-        runProblems.push(`run ${run}: failed: ${title}`);
+        runProblems.push(`run ${run}: failed: ${explain(title)}`);
       for (const title of unrun(result.results)) {
         runProblems.push(`run ${run}: skipped or marked to do: ${title}`);
       }
@@ -615,7 +630,7 @@ function check(options) {
       const result = runTests(needBase(), out);
       if (result.status !== 0 || failures(result.results).length) {
         throw new GateError(
-          `origin/${BASE_BRANCH} fails its own tests, so nothing can be compared with it:\n${failures(result.results).slice(0, 10).join('\n')}`,
+          `origin/${BASE_BRANCH} fails its own tests, so nothing can be compared with it:\n${failures(result.results).slice(0, 10).map(explained(result.results)).join('\n')}`,
         );
       }
       basePassing = passing(result.results);
@@ -680,15 +695,14 @@ function check(options) {
             .filter((each) => each.startsWith(`${title} > `))
             .every(letGo));
       const failed = failures(result.results);
-      const problems = failed
-        .filter((title) => !excused(title))
-        .slice(0, 20)
-        .map((title) => `failed: ${title}`);
+      const held = failed.filter((title) => !excused(title)).slice(0, 20);
+      const explain = explained(result.results);
+      const problems = held.map((title) => `failed: ${explain(title)}`);
       for (const [title, count] of basePassing) {
         if (
           (oldPassing.get(title) ?? 0) < count &&
           !letGo(title) &&
-          !problems.includes(`failed: ${title}`)
+          !held.includes(title)
         ) {
           problems.push(`did not run: ${title}`);
         }
