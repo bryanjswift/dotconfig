@@ -34,6 +34,7 @@ tool's own `--help` output are fine to use.
 | `config.ts`             | Settings from `delta.json`, each documented where it is defined.                           |
 | `slash.ts`, `render.ts` | The `/delta` command and the block that shows others' activity.                            |
 | `test/`                 | Tests, and `fake-delta.mjs`, a stand-in for the `delta` tool.                              |
+| `gate/`                 | The merge gate: what a change must pass before it is merged. Not yours to change.          |
 
 Nothing here imports from the rest of `extensions/`.
 
@@ -83,6 +84,27 @@ check, following the specification's sections: `activation` (3 and 4);
 `records`, `store`, `inbox`, `render`, `slash` and `index` test the module of
 that name, whichever sections it serves. A requirement can have tests in more
 than one file, so search `test/` for its ID.
+
+## The merge gate
+
+A change is merged only after [`gate/gate.mjs`](gate/gate.mjs) passes it.
+[`gate/README.md`](gate/README.md) lists what it checks and who may change
+it.
+
+- Don't change anything under `gate/` unless you are the integrator that
+  file describes. A pull request that touches it is rejected. If a check is
+  wrong for your work, or the work needs a file its contract doesn't allow,
+  say so when you hand the work back.
+- Before handing work back, commit it and run the gate on it yourself, with
+  the number of the issue you were given:
+
+  ```sh
+  node config/pi/extensions/delta/gate/gate.mjs check --ref HEAD --issue 9
+  ```
+
+  It takes a few minutes and exits 0 when no check failed. Fix what it
+  reports in the code, not by changing an existing test: a changed test file
+  is read line by line before it is accepted.
 
 ## Running against Delta itself
 
