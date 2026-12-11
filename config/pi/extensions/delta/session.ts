@@ -3528,10 +3528,23 @@ export class DeltaSession {
       this.refreshStatusLine();
       return {ok: true as const, details};
     };
+    // Every failure says so: whatever this session remembers, the thread
+    // can have been shared from the Delta app or another session.
+    const unconfirmed = (why: string, details?: unknown, again = true) => ({
+      ok: false as const,
+      message: `${why}, so the thread may still be visible to your organization.${again ? ` Run ${retry} again in a minute.` : ''}`,
+      details,
+    });
+    const shuttingDown = () =>
+      unconfirmed(
+        'pi is shutting down before Delta confirmed the thread private',
+        undefined,
+        false,
+      );
     const deadline = this.nowFn() + this.timing.uploadWaitMs;
     for (let first = true; ; first = false) {
       const status = await read();
-      if (this.stopped) return {ok: false, message: 'pi is shutting down.'};
+      if (this.stopped) return shuttingDown();
       if (status.ok) {
         this.applyThreadStatus(status.value);
         const v = status.value;
@@ -3542,41 +3555,42 @@ export class DeltaSession {
         if (created && noCloudRecord) return isPrivate();
         if (v.upload?.state === 'uploaded') break;
       } else if (first) {
-        return {
-          ok: false,
-          message: `Delta could not be asked whether this thread is private (${status.error.message}). Run ${retry} again in a minute.`,
-          details: status.error,
-        };
+        return unconfirmed(
+          `Delta could not be asked whether this thread is private (${status.error.message})`,
+          status.error,
+        );
       }
       const left = deadline - this.nowFn();
       if (left <= 0) {
-        return {
-          ok: false,
-          message: `Delta hasn't finished uploading this thread, so it could not be confirmed private, and it may be visible to your organization. Run ${retry} again in a minute.`,
-        };
+        return unconfirmed(
+          "This thread could not be confirmed private, because Delta hasn't finished uploading it",
+        );
       }
       await sleep(Math.min(250, left), this.halt.signal);
     }
     const result = await this.call(() => this.cli.threadUnshare(threadId));
-    if (this.stopped) return {ok: false, message: 'pi is shutting down.'};
+    if (this.stopped) return shuttingDown();
     if (!result.ok) {
       const noRecord =
         result.error.code === 'not_shared' ||
         /no Cloud record/i.test(result.error.message);
       // Created private, and Delta says it has no Cloud record: private.
       if (noRecord && created) return isPrivate();
-      return {ok: false, message: result.error.message, details: result.error};
+      return unconfirmed(
+        `Delta did not make the thread private (${result.error.message})`,
+        result.error,
+        result.error.retryable,
+      );
     }
     // Confirm: the visibility seen before the unshare is stale now.
     state.visibility = undefined;
     const confirmed = await read();
-    if (this.stopped) return {ok: false, message: 'pi is shutting down.'};
+    if (this.stopped) return shuttingDown();
     if (!confirmed.ok) {
-      return {
-        ok: false,
-        message: `Delta accepted the unshare, but could not be asked to confirm that the thread is private (${confirmed.error.message}). Run ${retry} again in a minute.`,
-        details: confirmed.error,
-      };
+      return unconfirmed(
+        `Delta accepted the unshare, but could not be asked to confirm that the thread is private (${confirmed.error.message})`,
+        confirmed.error,
+      );
     }
     this.applyThreadStatus(confirmed.value);
     if (confirmed.value.visibility === 'organization') {

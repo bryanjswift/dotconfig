@@ -230,7 +230,8 @@ When requirements conflict, the earlier one wins.
   that Delta accepted the unshare and then doesn't report it visible to the
   organization; or that a thread this session created private has no Cloud
   record yet, so nobody can have shared it. When that can't be confirmed,
-  they say that the thread may still be visible to the organization.
+  whatever the reason (including pi shutting down meanwhile), they say that
+  the thread may still be visible to the organization.
 - **S8.6** After an invitation the user is told, address by address, who was
   invited and who wasn't, with Delta's reason. If nobody was invited, the
   command is reported as failed.
@@ -470,9 +471,6 @@ say that they exist.
 Kept current until empty. As of 2026-12-10, all found in the run against
 Delta described in section 17:
 
-- **S8.5** Two of the messages for an unshare that couldn't be confirmed
-  (Delta couldn't be asked beforehand, or couldn't be asked afterwards)
-  don't say that the thread may still be visible to the organization.
 - **S13.3** With a `deltaBinary` that is a wrapper script, the `delta thread
   watch` it started outlives pi, and the next pi doesn't stop it either.
   Commands that time out are stopped with what they started.
