@@ -3469,7 +3469,18 @@ export class DeltaSession {
     }
     if (result && !result.ok) {
       await this.refreshStatus();
-      return {ok: false, message: result.error.message, details: result.error};
+      const what =
+        target.kind === 'organization'
+          ? 'share the thread with your organization'
+          : 'send the invitation';
+      const again = result.error.retryable
+        ? ` Run /delta share again when Delta can be reached.`
+        : '';
+      return {
+        ok: false,
+        message: `Delta could not ${what} (${result.error.message}).${again} /delta status says who can see the thread.`,
+        details: result.error,
+      };
     }
     // The link exists only once the first upload has finished.
     await this.waitForLink();
@@ -3665,7 +3676,9 @@ export class DeltaSession {
       upload: this.upload,
       access: this.access,
       queued: this.store.queued,
-      waitingForTurn: state.guardFrom !== undefined,
+      // While Delta can't be reached, that is what the records wait for.
+      waitingForTurn:
+        state.guardFrom !== undefined && this.shownConn() === 'connected',
       mount: {
         state: this.mount?.state ?? this.lastMount.state,
         reason: this.mount?.reason ?? this.lastMount.reason,

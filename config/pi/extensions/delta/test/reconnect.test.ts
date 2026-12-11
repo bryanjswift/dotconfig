@@ -215,6 +215,8 @@ describe('a failure that can pass by itself never needs the user (R5-2)', () => 
       const status = formatStatus(session.status());
       assert.match(status, /Syncing: no \(not connected to Delta/);
       assert.match(status, /sent when it reconnects/);
+      // The records wait for the connection, not for somebody's turn.
+      assert.doesNotMatch(status, /waiting until nobody/);
       assert.ok(
         !host.statuses.some((s) => s?.startsWith('Δ!')),
         JSON.stringify(host.statuses),
@@ -226,6 +228,28 @@ describe('a failure that can pass by itself never needs the user (R5-2)', () => 
       assert.deepEqual(dispositions(fake, 'offline answer'), ['recorded']);
       assert.equal(footer(host), 'Δ●');
       assert.deepEqual(host.notes, []);
+    }));
+
+  it('says what failed when a share can’t reach Delta (S12.4)', () =>
+    withFake(async (fake, sessions) => {
+      const {session} = privateSession(fake, sessions);
+      await connected(session);
+      fake.script({offline: true});
+      const targets: Parameters<typeof session.share>[0][] = [
+        {kind: 'organization'},
+        {kind: 'emails', emails: ['a@example.invalid']},
+      ];
+      for (const target of targets) {
+        const result = await session.share(target);
+        assert.equal(result.ok, false);
+        assert.match(
+          result.message,
+          target.kind === 'organization'
+            ? /^Delta could not share the thread with your organization \(.+\)\. Run \/delta share again/
+            : /^Delta could not send the invitation \(.+\)\. Run \/delta share again/,
+        );
+        assert.match(result.message, /\/delta status says who can see/);
+      }
     }));
 
   it('reconnects an idle session with nothing queued', () =>
