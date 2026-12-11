@@ -230,6 +230,34 @@ describe('which subagents are recorded', () => {
     });
   });
 
+  it('records a subagent of a manual session that was shared (S11.2)', () =>
+    withFake(async (fake, sessions) => {
+      // A manual session syncs once it is shared, and so do the subagents it
+      // starts then: a subagent doesn't take the repository's manual setting.
+      const parent = startParent(fake, sessions, {manual: true});
+      await waitFor(
+        () => parent.session.status().mode === 'manual',
+        'the session found its repository manual',
+      );
+      const shared = await parent.session.share({kind: 'organization'});
+      assert.ok(shared.ok, shared.message);
+      const parentThread = parent.session.status().threadId;
+      assert.ok(parentThread, 'sharing gave the session a thread');
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.run('A task in a shared session', 'An answer');
+      await waitFor(
+        () => fake.producer('child-1')?.turn?.status === 'finished',
+        'the subagent’s turn recorded',
+      );
+      await childDone(parent);
+      assert.equal(childThreads(fake, parentThread).length, 1);
+      assert.deepEqual(recordedTexts(fake, 'child-1'), [
+        'A task in a shared session',
+        'An answer',
+      ]);
+      await shutdown(parent);
+    }));
+
   it('waits for the session’s thread, then attaches the session’s worktree to a subagent created before it (S11.1)', async () => {
     await withFake(async (fake, sessions) => {
       // The parent's connection is slow: the subagent starts before the

@@ -10,6 +10,7 @@ import {after, describe, it} from 'node:test';
 import {simpleRun, sleep, waitFor, withFake} from './helpers.ts';
 import {
   childDone,
+  childRecords,
   childThreads,
   entryOf,
   parentReady,
@@ -126,6 +127,44 @@ describe('attributing a subagent’s edits', () => {
       await shutdown(parent);
     });
   });
+
+  it('does not attribute a running subagent’s edits once the session is paused (L15.11)', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      await parentReady(parent);
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('Edit two files');
+      await waitFor(
+        () => (fake.producer('child-1')?.records.length ?? 0) >= 2,
+        'the subagent connected',
+      );
+      const captured = (id: string) =>
+        (fake.state().captures ?? []).some((c) => c.toolCallId === id);
+      await child.tool('c-1', 'write', {path: 'a.txt', content: 'x'});
+      child.toolEnd('c-1', 'write', 'written');
+      assert.ok(captured('c-1'), 'captured while the session syncs');
+      assert.equal(parent.session.pause().ok, true);
+      await waitFor(
+        () => parent.session.status().connection === 'paused',
+        'the session paused',
+      );
+      // File sync is the session's: its subagent keeps recording what it
+      // says and does (S11.2), but its edits are no longer attributed.
+      await child.tool('c-2', 'write', {path: 'b.txt', content: 'y'});
+      child.toolEnd('c-2', 'write', 'written');
+      child.settle();
+      await childDone(parent);
+      assert.equal(captured('c-2'), false);
+      assert.ok(
+        childRecords(fake, 'child-1').some(
+          (r) =>
+            (r.update as {toolCallId?: string}).toolCallId === 'c-2' &&
+            r.disposition === 'recorded',
+        ),
+        'the tool call itself is recorded',
+      );
+      await shutdown(parent);
+    }));
 });
 
 describe('a subagent’s tool call that has ended', () => {
