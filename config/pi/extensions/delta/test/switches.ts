@@ -131,6 +131,16 @@ export interface Switches {
   receiptsHeld?: boolean;
 
   /**
+   * Each `thread append` stores and answers the first n records it reads,
+   * then holds the rest as `receiptsHeld` does, until a script without this
+   * replaces this one. n is at least 1.
+   *
+   * Observed: not recorded. It lets a test choose when Delta answers, while
+   * a restarted append still answers once.
+   */
+  receiptsHeldAfter?: number;
+
+  /**
    * `thread append` stores what it reads but prints no receipt.
    *
    * Observed: not recorded. It stands for receipts lost on the way.
@@ -409,6 +419,7 @@ const NAMES: Names<Switches> = {
   receiptDelayMs: true,
   firstReceiptDelayMs: true,
   receiptsHeld: true,
+  receiptsHeldAfter: true,
   silentReceipts: true,
   watchReadyDelayMs: true,
   watchTurnHeld: true,
