@@ -1,4 +1,7 @@
 {
   "issue": 23,
-  "title": "A run started right after connecting may not release records held for a teammate's turn"
+  "title": "A run started right after connecting may not release records held for a teammate's turn",
+  "require": {
+    "failsOnBase": true
+  }
 }
