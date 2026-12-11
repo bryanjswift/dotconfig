@@ -1792,7 +1792,6 @@ export class DeltaSession {
       this.save();
     }
     this.idleRetried.clear();
-    this.forgetRuns();
     // What Delta said about the old producer says nothing about the new one.
     this.readyProducer = undefined;
     this.producerTurn = null;
@@ -1860,7 +1859,6 @@ export class DeltaSession {
    * sender starts).
    */
   private prepareSending(): void {
-    this.forgetRuns();
     const state = this.store.state;
     if (state.sentThrough <= this.store.ackedThrough) {
       this.reopenEndedTurns();
@@ -1918,7 +1916,10 @@ export class DeltaSession {
     this.checkGuard();
   }
 
-  /** Sending starts afresh: no run of its own counts for it yet. */
+  /**
+   * Sending stops: nothing noted for it carries over. None of it is noted
+   * again without a sender, so the next connection starts from this.
+   */
   private forgetRuns(): void {
     this.settleFrom = undefined;
     this.runWhileSettling = this.heldWhileSettling = this.heldEndsWait = false;
