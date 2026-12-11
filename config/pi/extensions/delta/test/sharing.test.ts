@@ -8,8 +8,11 @@ import {describe, it} from 'node:test';
 import type {DeltaSession} from '../session.ts';
 import {
   connected,
+  type FakeDelta,
+  holdCli,
   inside,
   journalLines,
+  moveToNewThread,
   NO_CHECKOUT,
   newSession,
   privateSession,
@@ -150,7 +153,10 @@ describe('sharing privately', () => {
       sessions.push(session);
       simpleRun(session, host, 'kept', 'local');
       const running = session.share({kind: 'private'});
-      // Nothing is connected yet, so the new thread starts at once.
+      // Forced: in use, a session moves to a new thread only once it has
+      // connected, which waits for the mode. This guards against `share`
+      // keeping the state it read before the wait. Nothing is connected
+      // yet, so the new thread starts at once.
       inside(session).startGenerationNow('a test moved it');
       decide();
       const result = await running;
@@ -249,6 +255,157 @@ describe('sharing while the session moves to a new thread', () => {
         assert.match(result.message, says);
       }));
   }
+});
+
+/** A session whose thread has uploaded once, so that it has a link. */
+async function uploaded(fake: FakeDelta, sessions: DeltaSession[]) {
+  const {session, host} = privateSession(fake, sessions);
+  simpleRun(session, host, 'hello', 'hi');
+  const threadId = () => session.status().threadId ?? '';
+  await waitFor(
+    () =>
+      session.status().queued === 0 && !!fake.state().threads[threadId()]?.url,
+    'the first upload',
+  );
+  await session.refreshStatus();
+  const old = threadId();
+  return {session, old, oldUrl: fake.state().threads[old]?.url ?? ''};
+}
+
+const failed = (retryable: boolean) =>
+  Promise.resolve({
+    ok: false,
+    error: {code: 'failed', message: 'it went wrong', retryable},
+  });
+
+describe('what Delta says about the old thread once the session has moved', () => {
+  it('is not applied when a failed share asks about the old thread (S6.7, S8.9, S12.1, S12.2)', () =>
+    withFake(async (fake, sessions) => {
+      const {session, old, oldUrl} = await uploaded(fake, sessions);
+      const share = holdCli(
+        session,
+        'threadShare',
+        () => false,
+        () => failed(false),
+      );
+      const status = holdCli(
+        session,
+        'threadStatus',
+        (args) => args[0] === old && share.calls.length > 0,
+      );
+      const running = session.share({kind: 'organization'});
+      await waitFor(() => status.holding, 'the old thread asked about');
+      const fresh = await moveToNewThread(session);
+      status.release();
+      const result = await running;
+      assert.equal(session.status().threadId, fresh);
+      assert.notEqual(session.status().url, oldUrl);
+      assert.notEqual(session.status().visibility, 'private');
+      // The footer still shows the new thread as visible to the organization.
+      assert.match(session.statusLine() ?? '', /◉/);
+      assert.equal(result.ok, false);
+      assert.match(
+        result.message,
+        /^Delta could not share the earlier thread \(.+\) with your organization \(it went wrong\)\. This session has since continued in a new thread\./,
+      );
+    }));
+
+  it('is not applied by /delta status (S6.7, S8.8, S12.2)', () =>
+    withFake(async (fake, sessions) => {
+      const {session, old, oldUrl} = await uploaded(fake, sessions);
+      const status = holdCli(
+        session,
+        'threadStatus',
+        (args, n) => args[0] === old && n === 1,
+      );
+      const asked = session.refreshStatus();
+      await waitFor(() => status.holding, 'the old thread asked about');
+      const fresh = await moveToNewThread(session);
+      status.release();
+      const shown = await asked;
+      assert.equal(shown.threadId, fresh);
+      assert.notEqual(shown.url, oldUrl);
+      assert.notEqual(session.status().url, oldUrl);
+    }));
+
+  it('is reported address by address after an invitation (S6.7, S8.6, S8.9, S12.2)', () =>
+    withFake(async (fake, sessions) => {
+      const {session, old, oldUrl} = await uploaded(fake, sessions);
+      const invite = holdCli(session, 'threadInvite', () => false);
+      // The read that waits for the link, after the invitation.
+      const status = holdCli(
+        session,
+        'threadStatus',
+        (args) => args[0] === old && invite.calls.length > 0,
+      );
+      const running = session.share({
+        kind: 'emails',
+        emails: ['a@example.com', 'not-an-address'],
+      });
+      await waitFor(() => status.holding, 'the link asked for');
+      await moveToNewThread(session);
+      status.release();
+      const result = await running;
+      assert.notEqual(session.status().url, oldUrl);
+      assert.equal(result.ok, false);
+      assert.equal(
+        result.message,
+        `For the earlier thread (${oldUrl}): Invited a@example.com. Not invited: not-an-address (Email address must contain an '@' sign). This session has since continued in a new thread. Run /delta share again to invite a@example.com, not-an-address to the new thread. /delta status says who can see the new thread.`,
+      );
+    }));
+});
+
+describe('a sharing command once the session has moved', () => {
+  it('does not try the old thread again (S6.7, S8.9)', () =>
+    withFake(async (fake, sessions) => {
+      const {session, old} = await uploaded(fake, sessions);
+      const invite = holdCli(
+        session,
+        'threadInvite',
+        (_args, n) => n === 1,
+        () => failed(true),
+      );
+      const running = session.share({
+        kind: 'emails',
+        emails: ['a@example.com'],
+      });
+      await waitFor(() => invite.holding, 'the invitation sent');
+      await moveToNewThread(session);
+      invite.release();
+      const result = await running;
+      assert.deepEqual(
+        invite.calls.map((args) => args[0]),
+        [old],
+      );
+      assert.equal(result.ok, false);
+      assert.match(
+        result.message,
+        /^Delta could not send the invitation for the earlier thread \(.+\) \(it went wrong\)\. This session has since continued in a new thread\./,
+      );
+    }));
+
+  it('says the old thread was shared, with the link Delta gave (S6.7, S8.9)', () =>
+    withFake(async (fake, sessions) => {
+      // Connected, but nothing uploaded yet: no link is known.
+      const {session} = privateSession(fake, sessions);
+      await connected(session);
+      const old = session.status().threadId ?? '';
+      assert.equal(session.status().url, undefined);
+      const share = holdCli(session, 'threadShare', (_args, n) => n === 1);
+      const running = session.share({kind: 'organization'});
+      await waitFor(() => share.holding, 'the share sent');
+      await moveToNewThread(session);
+      share.release();
+      const result = await running;
+      assert.equal(result.ok, false);
+      assert.equal(result.url, undefined);
+      assert.match(
+        result.message,
+        new RegExp(
+          `^Delta shared the earlier thread \\(https://delta\\.dev/join/${old}\\) with your organization\\. This session has since continued in a new thread\\.`,
+        ),
+      );
+    }));
 });
 
 describe('sharing while Delta cannot be reached', () => {

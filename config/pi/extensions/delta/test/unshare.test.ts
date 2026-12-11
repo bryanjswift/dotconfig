@@ -10,7 +10,9 @@ import type {DeltaSession} from '../session.ts';
 import {
   FAST_TIMING,
   type FakeDelta,
+  holdCli,
   inside,
+  moveToNewThread,
   privateSession,
   repoSettings,
   simpleRun,
@@ -164,6 +166,87 @@ describe('a session that moves to a new thread while making it private', () => {
         assert.match(result.message, MAY_BE_VISIBLE);
       }));
   }
+});
+
+describe('making a thread private while the session moves to a new thread', () => {
+  /** Holds the `n`th status read about `old` after `thread unshare`. */
+  const afterUnshare = (
+    fake: FakeDelta,
+    session: DeltaSession,
+    old: string,
+    n: number,
+  ) => {
+    let seen = 0;
+    return holdCli(
+      session,
+      'threadStatus',
+      (args) =>
+        args[0] === old &&
+        fake.calls().some((c) => c.includes('unshare')) &&
+        ++seen === n,
+    );
+  };
+
+  for (const command of commands) {
+    it(`${command.name} says the old thread is private when Delta confirms it after the move (S6.7, S8.5, S8.9)`, () =>
+      withFake(async (fake, sessions) => {
+        const {session, threadId: old} = await uploaded(fake, sessions);
+        const oldUrl = fake.state().threads[old]?.url;
+        const confirmation = afterUnshare(fake, session, old, 1);
+        const running = command.run(session);
+        await waitFor(() => confirmation.holding, 'the confirmation asked');
+        await moveToNewThread(session);
+        confirmation.release();
+        const result = await running;
+        assert.equal(fake.state().threads[old]?.visibility, 'private');
+        assert.equal(result.ok, false);
+        assert.equal(result.url, undefined);
+        assert.doesNotMatch(result.message, MAY_BE_VISIBLE);
+        assert.match(
+          result.message,
+          new RegExp(
+            `^Delta confirmed the earlier thread \\(${oldUrl}\\) private\\. This session has since continued in a new thread\\.`,
+          ),
+        );
+      }));
+  }
+
+  it('/delta share private keeps a confirmation from before the move (S6.7, S8.5, S8.9)', () =>
+    withFake(async (fake, sessions) => {
+      const {session, threadId: old} = await uploaded(fake, sessions);
+      // The read that waits for the link, after the confirmation.
+      const link = afterUnshare(fake, session, old, 2);
+      const running = session.share({kind: 'private'});
+      await waitFor(() => link.holding, 'the link asked for');
+      await moveToNewThread(session);
+      link.release();
+      const result = await running;
+      assert.equal(result.ok, false);
+      assert.doesNotMatch(result.message, MAY_BE_VISIBLE);
+      assert.match(
+        result.message,
+        /^Delta confirmed the earlier thread \(.+\) private\. This session has since continued in a new thread\./,
+      );
+    }));
+
+  it('/delta share private reports the move, not pi shutting down, and nothing of the new thread (S6.7, S8.5, S8.9)', () =>
+    withFake(async (fake, sessions) => {
+      const {session, threadId: old} = await uploaded(fake, sessions);
+      const confirmation = afterUnshare(fake, session, old, 1);
+      const running = session.share({kind: 'private'});
+      await waitFor(() => confirmation.holding, 'the confirmation asked');
+      await moveToNewThread(session);
+      const down = session.shutdown();
+      await waitFor(() => inside(session).stopped, 'stopped');
+      confirmation.release();
+      const result = await running;
+      await down;
+      assert.equal(result.ok, false);
+      assert.equal(result.url, undefined);
+      assert.equal(result.visibility, undefined);
+      assert.doesNotMatch(result.message, /shutting down/);
+      assert.match(result.message, /continued in a new thread/);
+    }));
 });
 
 describe('unsharing says private only when Delta does', () => {

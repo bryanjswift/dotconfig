@@ -696,11 +696,11 @@ export class DeltaSession {
       state: () => this.store.state,
       save: () => this.save(),
       refreshStatusLine: () => this.refreshStatusLine(),
-      call: (fn) => this.call(fn),
+      call: (fn, current) => this.call(fn, current),
       cli: this.cli,
       externalId: () => this.externalId(),
-      applyThreadStatus: (status) => this.applyThreadStatus(status),
-      refreshStatus: () => this.refreshStatus(),
+      applyThreadStatus: (threadId, status) =>
+        this.applyThreadStatus(threadId, status),
       now: () => this.nowFn(),
       timing: this.timing,
       stopped: () => this.stopped,
@@ -1570,12 +1570,18 @@ export class DeltaSession {
   }
 
   /** Retries a one-shot command on retryable errors (the app cold-starting). */
+  /**
+   * Runs a one-shot command, trying again on retryable errors while the
+   * session runs and `current` (when given) holds: a command about a thread
+   * the session has moved on from (S6.7) isn't tried again.
+   */
   private async call<T>(
     fn: () => Promise<CliResult<T>>,
+    current: () => boolean = () => true,
   ): Promise<CliResult<T>> {
     let last: CliResult<T> | undefined;
     for (let i = 0; i < this.timing.oneShotAttempts; i++) {
-      if (this.stopped) break;
+      if (this.stopped || !current()) break;
       const r = await fn();
       if (r.ok || !r.error.retryable) return r;
       last = r;
@@ -1766,7 +1772,7 @@ export class DeltaSession {
       );
       // An early lost-state check; the watch's `ready` is the one relied on.
       if (status.ok) {
-        this.applyThreadStatus(status.value);
+        this.applyThreadStatus(created.value.threadId, status.value);
         const serverNext = status.value.producer?.nextSequence;
         if (serverNext !== undefined && this.serverAhead(serverNext)) {
           await this.newGenerationNow('its saved sequence state was lost');
@@ -1844,7 +1850,7 @@ export class DeltaSession {
         this.cli.threadStatus(target, externalId),
       );
       if (status.ok) {
-        this.applyThreadStatus(status.value);
+        this.applyThreadStatus(target, status.value);
         const serverNext = status.value.producer?.nextSequence;
         if (serverNext !== undefined && this.serverAhead(serverNext)) {
           await this.newGenerationNow('its saved sequence state was lost');
@@ -1963,13 +1969,22 @@ export class DeltaSession {
     child.onDrained();
   }
 
-  private applyThreadStatus(status: {
-    url?: string | null;
-    visibility?: string | null;
-    upload?: {state?: string} | null;
-    access?: {state?: string} | null;
-  }): void {
+  /**
+   * Takes in what Delta said about thread `threadId`, unless the session no
+   * longer records into it: an answer about a thread the session has moved
+   * on from (S6.7) says nothing about the new one.
+   */
+  private applyThreadStatus(
+    threadId: string,
+    status: {
+      url?: string | null;
+      visibility?: string | null;
+      upload?: {state?: string} | null;
+      access?: {state?: string} | null;
+    },
+  ): void {
     const state = this.store.state;
+    if (state.threadId !== threadId) return;
     if (status.url) state.url = status.url;
     if (status.visibility) state.visibility = status.visibility;
     if (
@@ -3283,7 +3298,9 @@ export class DeltaSession {
     const threadId = this.store.state.threadId;
     if (threadId && !this.inert && !this.stopped) {
       const status = await this.cli.threadStatus(threadId, this.externalId());
-      if (status.ok && !this.stopped) this.applyThreadStatus(status.value);
+      if (status.ok && !this.stopped) {
+        this.applyThreadStatus(threadId, status.value);
+      }
     }
     return this.status();
   }
