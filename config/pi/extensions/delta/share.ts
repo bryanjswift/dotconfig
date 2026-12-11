@@ -4,12 +4,8 @@
 // threads, creating the thread and starting to sync stay with the
 // connection, in `session.ts`, which then hands over here.
 
-import {
-  type CliResult,
-  type DeltaCli,
-  sleep,
-  type ThreadStatus,
-} from './cli.ts';
+import type {CliResult, DeltaCli, ThreadStatus} from './cli.ts';
+import {sleep} from './processes.ts';
 import type {ActionResult, ShareTarget, Timing} from './session.ts';
 import type {PersistedState} from './store.ts';
 

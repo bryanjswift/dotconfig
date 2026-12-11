@@ -2,16 +2,10 @@
 // with `--source`/`--external-id`, it hides this producer's own records, so
 // every item that arrives is someone else's. Unknown event types are skipped.
 
-import type {
-  ChildExit,
-  CliResult,
-  DeltaCli,
-  DeltaError,
-  LineChild,
-  ProducerInfo,
-} from './cli.ts';
-import {stopChild} from './cli.ts';
+import type {CliResult, DeltaCli, DeltaError, ProducerInfo} from './cli.ts';
 import {toDeltaError} from './delta-output.ts';
+import type {ChildExit, LineChild} from './processes.ts';
+import {stopChild} from './processes.ts';
 
 export interface RemoteAuthor {
   user_id?: string | null;

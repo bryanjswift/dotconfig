@@ -5,8 +5,9 @@
 // unacknowledged record. What to do about a rejection is the controller's
 // call, through the hooks.
 
-import type {ChildExit, DeltaCli, DeltaError, LineChild} from './cli.ts';
-import {raceTimeout, stopChild} from './cli.ts';
+import type {DeltaCli, DeltaError} from './cli.ts';
+import type {ChildExit, LineChild} from './processes.ts';
+import {raceTimeout, stopChild} from './processes.ts';
 
 export interface Receipt {
   sequence: number;
