@@ -101,8 +101,9 @@ async function drainingForReceipts(
  */
 async function appendStartedAgain(session: DeltaSession): Promise<void> {
   const sender = inside(session).sender;
-  const first = sender.pid as number;
-  process.kill(first, 'SIGTERM');
+  const first = sender?.pid as number | undefined;
+  assert.notEqual(first, undefined, 'no append running');
+  process.kill(first as number, 'SIGTERM');
   await waitFor(
     () =>
       sender.pid !== undefined && sender.pid !== first && !sender.unreachable,
