@@ -848,7 +848,9 @@ describe('a run made while paused, resumed while the pause still sends', () => {
           fake,
           sessions,
         );
-        simpleRun(session, host, 'next prompt', 'next answer');
+        startRun(session, host);
+        runHeld(session);
+        endRun(session, host);
         assert.equal(session.resume().ok, true);
         assert.notEqual(inside(session).settleFrom, undefined, 'receipts in');
         fake.script({});
@@ -868,7 +870,9 @@ describe('a run made while paused, resumed while the pause still sends', () => {
           sessions,
           {receiptsHeldAfter: 1},
         );
-        simpleRun(session, host, 'next prompt', 'next answer');
+        startRun(session, host);
+        runHeld(session);
+        endRun(session, host);
         await appendStartedAgain(session);
         assert.equal(session.resume().ok, true);
         assert.notEqual(inside(session).settleFrom, undefined, 'receipts in');
@@ -995,6 +999,25 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         ]);
         assert.ok(recorded('first answer') < recorded('held answer'));
         assert.equal(teammate(fake, thread)?.status, 'superseded');
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('without a run made while paused, the rest still waits once resumed (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await drainingWhileWaiting(
+          fake,
+          sessions,
+        );
+        assert.equal(session.resume().ok, true);
+        assert.ok(session.status().waitingForTurn, 'released');
+        waitsForTeammate(fake, thread);
+        // A run started now takes the thread over, so the rest goes first.
+        simpleRun(session, host, 'next prompt', 'next answer');
+        await allSent(session);
+        restThenRunTakingOver(fake, thread);
       } finally {
         fake.script({});
       }
