@@ -441,7 +441,7 @@ describe('capture that is slow or failing', () => {
     withFake(async (fake, sessions) => {
       fake.script({capture: {stopError: boom}});
       const {session, host} = await mounted(fake, sessions);
-      for (const id of ['a', 'b', 'c']) {
+      for (const [i, id] of ['a', 'b', 'c'].entries()) {
         await session.onToolCall(call(id));
         session.onToolEnd(ended(id));
         await waitFor(
@@ -449,7 +449,11 @@ describe('capture that is slow or failing', () => {
           `stop ${id}`,
         );
         await waitFor(() => leftover(fake).length === 0, 'it to exit');
-        await sleep(50);
+        // Owed once pi has its result, a moment after the process exits.
+        await waitFor(() => {
+          const a = session.status().attribution;
+          return a.state === 'stop_pending' && a.calls === i + 1;
+        }, `stop ${id} owed`);
       }
       assert.equal(attributionNotes(host).length, 1);
       // Said first while Delta still has the captures open (C1), and that
@@ -672,6 +676,11 @@ describe('a stop that fails (C1)', () => {
     session.onToolEnd(ended('a'));
     await waitFor(() => stopTimes(fake, 'a').length === 1, 'the stop');
     await waitFor(() => leftover(fake).length === 0, 'it to exit');
+    // Owed once pi has its result, a moment after the process exits.
+    await waitFor(
+      () => session.status().attribution.state === 'stop_pending',
+      'the stop owed',
+    );
     assert.deepEqual(running(fake), ['a']);
     return result;
   }
