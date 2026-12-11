@@ -464,11 +464,19 @@ function unknownPaths(value: unknown, names: unknown, at: string): string[] {
   });
 }
 
-/** Throws, naming them, when `script` has anything that isn't a switch. */
+/**
+ * Throws, naming them, when `script` has anything that isn't a switch, and
+ * when `receiptsHeldAfter` is below 1, which would hold nothing.
+ */
 export function checkSwitches(script: unknown): void {
   const unknown = unknownPaths(script, NAMES, '');
-  if (unknown.length === 0) return;
-  throw new Error(
-    `fake delta: unknown switch ${unknown.map((u) => `\`${u}\``).join(', ')} (test/switches.ts defines the switches)`,
-  );
+  if (unknown.length > 0) {
+    throw new Error(
+      `fake delta: unknown switch ${unknown.map((u) => `\`${u}\``).join(', ')} (test/switches.ts defines the switches)`,
+    );
+  }
+  const after = (script as Switches | null)?.receiptsHeldAfter;
+  if (after !== undefined && !(after >= 1)) {
+    throw new Error('fake delta: `receiptsHeldAfter` is at least 1');
+  }
 }
