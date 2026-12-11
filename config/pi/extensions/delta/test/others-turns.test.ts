@@ -886,4 +886,30 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         fake.script({});
       }
     }));
+
+  it('a run made once the pause has stopped sending leaves the rest waiting at resume (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host, thread} = await awaitingReceipts(
+        fake,
+        sessions,
+        150,
+      );
+      await pausing(session, () => {});
+      const s = inside(session);
+      assert.equal(s.sender, undefined, 'still sending');
+      startRun(session, host);
+      runHeld(session);
+      endRun(session, host);
+      assert.equal(session.resume().ok, true);
+      // Still saved as waiting, so status and exit say so until reconnected.
+      assert.notEqual(s.store.state.guardFrom, undefined, 'released');
+      await waitFor(() => session.status().waitingForTurn, 'waiting again');
+      waitsForTeammate(fake, thread);
+      // A run started now takes the thread over, so the rest goes first.
+      simpleRun(session, host, 'later prompt', 'later answer');
+      await allSent(session);
+      const keys = written(fake);
+      assert.deepEqual(keys.slice(0, EXPECTED.length), EXPECTED);
+      assert.equal(keys.length, EXPECTED.length + 4);
+    }));
 });
