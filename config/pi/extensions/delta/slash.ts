@@ -191,14 +191,18 @@ function describeSyncing(s: StatusSnapshot): string {
   }
 }
 
-function describeFileSync({mount, paused}: StatusSnapshot): string {
+function describeFileSync({
+  mount,
+  paused,
+  pausePending,
+}: StatusSnapshot): string {
   if (mount.state === 'mounted') return 'on (two-way)';
   if (mount.state === 'starting') {
     return mount.reason ? `starting (${mount.reason})` : 'starting';
   }
-  const reason =
-    mount.reason ?? (paused ? 'paused' : 'not connected to a thread');
-  return `off (${reason})`;
+  // A pause in effect is why, whatever stopped the mount before it.
+  if (paused && !pausePending) return 'off (paused)';
+  return `off (${mount.reason ?? 'not connected to a thread'})`;
 }
 
 function describeAttribution({attribution}: StatusSnapshot): string {
