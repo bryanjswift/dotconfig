@@ -7,5 +7,10 @@
     "maxLines": {
       "session.ts": 3400
     }
+  },
+  "waive": {
+    "size": {
+      "config/pi/extensions/delta/session.ts": "The fix needs two notes in the controller and the comments that say when each is true. The limit on growth made the author cut those comments and compress a condition to fit. The explanation is worth more than fifteen lines, so the file may grow to the 3,400 lines this contract allows."
+    }
   }
 }
