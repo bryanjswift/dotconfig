@@ -505,6 +505,8 @@ export class DeltaSession {
   private pausePending = false;
   /** Pause is connecting to send what was journalled before it took effect. */
   private pauseDraining = false;
+  /** Times `/delta resume` has run: a pause it ends leaves the rest to the next. */
+  private resumes = 0;
   /** The journal couldn't be written: nothing more is sent this process. */
   private journalBroken = false;
   /**
@@ -545,8 +547,11 @@ export class DeltaSession {
    * the wait now set, had it not been held (`checkGuard`); `/delta resume`
    * ends it. Decided again whenever the wait is set or lowered and when a
    * `thread append` starts, where only a run open then counts, as for
-   * `runWhileSettling`; dropped when sending stops, and never noted without
-   * a sender: reconnecting waits like an unheld run that ended meanwhile.
+   * `runWhileSettling`; dropped when sending stops, and not noted without a
+   * sender that can send. A sender that stopped by itself stays until the
+   * teardown queued for it, so one noted just before is still here then:
+   * `/delta resume` acts on it only while the append can send, and
+   * reconnecting waits like an unheld run that ended meanwhile.
    */
   private heldEndsWait = false;
   /** This producer's turn as Delta last reported it (watch `ready`, `producer.turn`). */
@@ -1790,7 +1795,6 @@ export class DeltaSession {
       this.save();
     }
     this.idleRetried.clear();
-    this.forgetRuns();
     // What Delta said about the old producer says nothing about the new one.
     this.readyProducer = undefined;
     this.producerTurn = null;
@@ -1858,7 +1862,6 @@ export class DeltaSession {
    * sender starts).
    */
   private prepareSending(): void {
-    this.forgetRuns();
     const state = this.store.state;
     if (state.sentThrough <= this.store.ackedThrough) {
       this.reopenEndedTurns();
@@ -1916,7 +1919,10 @@ export class DeltaSession {
     this.checkGuard();
   }
 
-  /** Sending starts afresh: no run of its own counts for it yet. */
+  /**
+   * Sending stops: nothing noted for it carries over. None of it is noted
+   * again without a sender, so the next connection starts from this.
+   */
   private forgetRuns(): void {
     this.settleFrom = undefined;
     this.runWhileSettling = this.heldWhileSettling = this.heldEndsWait = false;
@@ -2136,7 +2142,7 @@ export class DeltaSession {
     if (!ownRun) {
       const held = this.sendableRun(true);
       const after = held !== undefined && held >= from;
-      if (this.sender && (after || this.heldWhileSettling)) {
+      if (this.sender?.canSend && (after || this.heldWhileSettling)) {
         this.heldEndsWait = true;
       }
       if (this.watch && this.watch === this.staleWatch) {
@@ -2404,7 +2410,7 @@ export class DeltaSession {
       hooks: {
         onReceipt: (receipt) =>
           this.guard(() => {
-            this.onReceipt(receipt);
+            this.onReceipt(receipt, sender);
             this.refreshStatusLine(); // Delta answered: reachable again
           }),
         onRejected: (sequence, error) => {
@@ -2486,10 +2492,10 @@ export class DeltaSession {
    * acknowledged, and the refusal is kept in memory, since a resend would
    * come back `duplicate`.
    */
-  private onReceipt(receipt: Receipt): void {
+  private onReceipt(receipt: Receipt, sender: Sender): void {
     const sequence = receipt.sequence;
     if (receipt.disposition === 'fenced') this.refusedSeen.add(sequence);
-    if (!this.unmarked.has(sequence)) this.onFenced(receipt);
+    if (!this.unmarked.has(sequence)) this.onFenced(receipt, sender);
     const turn = receipt.turnSequence;
     if (receipt.disposition === 'recorded' && turn !== null) {
       this.recordedIn.set(
@@ -2518,13 +2524,18 @@ export class DeltaSession {
       this.scheduleSave();
     }
     this.finishSettle();
+    this.wakeWaiters();
+    this.refreshStatusLine();
+    this.role.maybeDone();
+  }
+
+  /** Ends each wait (`waitUntil`) whose condition now holds. */
+  private wakeWaiters(): void {
     this.ackWaiters = this.ackWaiters.filter((w) => {
       if (!w.done()) return true;
       w.resolve(true);
       return false;
     });
-    this.refreshStatusLine();
-    this.role.maybeDone();
   }
 
   /** Writes the marks that failed before, in order; keeps trying until they are written. */
@@ -2568,8 +2579,10 @@ export class DeltaSession {
    * a record marked earlier comes back `duplicate`, and is kept the same.
    * The watch's view of the thread is no longer trusted to release the
    * guard: it may not have reported the turn that caused the refusal yet.
+   * A refusal from a sender being stopped is still marked, but begins no
+   * wait for receipts: sending starts afresh (`teardownNow`).
    */
-  private onFenced(receipt: Receipt): void {
+  private onFenced(receipt: Receipt, sender: Sender): void {
     const sequence = receipt.sequence;
     if (this.store.isFenced(sequence)) return;
     if (receipt.disposition !== 'fenced') return;
@@ -2620,7 +2633,7 @@ export class DeltaSession {
     // Nothing more is handed until what was handed (and the rest of that
     // turn) has its receipts, so the refused records are recorded again
     // ahead of what follows.
-    if (!this.openLive()) {
+    if (!this.openLive() && this.sender === sender) {
       this.settleFrom = Math.max(this.settleFrom ?? 0, until);
       // An unheld run open now already counts (`runWhileSettling`): it would
       // have been handed unless that, or a wait it ends, kept it back.
@@ -2727,7 +2740,9 @@ export class DeltaSession {
   private async startMount(): Promise<void> {
     const threadId = this.store.state.threadId;
     const checkout = this.checkout;
-    if (!threadId || !checkout || this.mount || this.stopped) return;
+    // Whoever asks, never while the session may not send: a connection can
+    // be up while paused, between one pause's sending and the next (S9.1).
+    if (!threadId || !checkout || this.mount || !this.sendingAllowed()) return;
     const mount = new MountManager({
       cli: this.cli,
       checkout,
@@ -2970,14 +2985,22 @@ export class DeltaSession {
    */
   private pauseTakesEffect(): void {
     this.pausePending = false;
-    void this.serial('Delta pause failed', () => this.pauseNow(), undefined);
+    const resumes = this.resumes;
+    void this.serial(
+      'Delta pause failed',
+      () => this.pauseNow(resumes),
+      undefined,
+    );
     this.refreshStatusLine();
     // Subagents' edits no longer sync: none of their tool calls waits.
     this.link.changed();
   }
 
-  private async pauseNow(): Promise<void> {
-    if (!this.store.state.paused || this.stopped) return;
+  private async pauseNow(resumes: number): Promise<void> {
+    // Resumed since, even if paused again: that pause does its own work.
+    const ended = () =>
+      !this.store.state.paused || this.stopped || this.resumes !== resumes;
+    if (ended()) return;
     if (this.flushable() > 0) {
       // What came before the pause still goes, so the open turn reads
       // finished. This connection sends; it never mounts the checkout.
@@ -2986,9 +3009,10 @@ export class DeltaSession {
         if (!this.sender && this.mode) {
           await this.connectNow({mount: false});
         }
-        if (this.sender && this.store.state.paused && !this.stopped) {
+        if (this.sender && !ended()) {
+          // `/delta resume` ends it, so what is queued behind it runs then.
           await this.waitUntil(
-            () => this.flushable() === 0,
+            () => this.flushable() === 0 || ended(),
             this.timing.pauseDrainMs,
           );
         }
@@ -2996,9 +3020,9 @@ export class DeltaSession {
         this.pauseDraining = false;
       }
     }
-    if (!this.store.state.paused || this.stopped) return; // resumed meanwhile
+    if (ended()) return;
     await this.teardownNow();
-    if (this.store.state.paused && !this.stopped) this.setConn('paused');
+    if (!ended()) this.setConn('paused');
   }
 
   resume(): ActionResult {
@@ -3006,6 +3030,7 @@ export class DeltaSession {
     const state = this.store.state;
     const wasPaused = state.paused;
     state.paused = false;
+    this.resumes++;
     this.pausePending = false;
     this.save();
     if (this.journalBroken) {
@@ -3027,9 +3052,11 @@ export class DeltaSession {
     }
     // A run made while paused is now one that will be sent, and counts as it
     // would have unheld (S6.6), also once it has ended: what waits for
-    // nobody else to be running a turn goes ahead of it.
-    if (this.heldWhileSettling) this.runWhileSettling = true;
-    const released = this.heldEndsWait;
+    // nobody else to be running a turn goes ahead of it. Not for a sender
+    // that can't send: it is replaced below, and reconnecting decides.
+    const sending = this.sender?.canSend === true;
+    if (this.heldWhileSettling && sending) this.runWhileSettling = true;
+    const released = this.heldEndsWait && sending;
     this.heldWhileSettling = this.heldEndsWait = false;
     this.checkGuard(released);
     this.nextConnectAt = 0;
@@ -3052,6 +3079,7 @@ export class DeltaSession {
     }
     // Records that were held, if the sender is still up.
     this.sender?.pump();
+    this.wakeWaiters(); // a pause still sending stops waiting
     // Queued after any pause still tearing down, so it reconnects after it.
     void this.connect();
     this.refreshStatusLine();
@@ -3284,7 +3312,10 @@ export class DeltaSession {
     return false;
   }
 
-  /** Resolves true once `done()` holds after a receipt, false at the timeout. */
+  /**
+   * Resolves true once `done()` holds after a receipt or `/delta resume`,
+   * false at the timeout.
+   */
   private waitUntil(done: () => boolean, timeoutMs: number): Promise<boolean> {
     if (done()) return Promise.resolve(true);
     return new Promise((resolve) => {

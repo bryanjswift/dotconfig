@@ -1,6 +1,7 @@
 // Helpers shared by the tests of content sent late waiting for a turn
-// somebody else is running (`others-turns.test.ts`), and of the same with a
-// run made while paused (`others-turns-paused.test.ts`).
+// somebody else is running (`others-turns.test.ts`), of the same with a run
+// made while paused (`others-turns-paused.test.ts`), and of what ends a
+// pause's sending (`pause-sending.test.ts`).
 
 import assert from 'node:assert/strict';
 import type {DeltaSession} from '../session.ts';
@@ -8,6 +9,7 @@ import {
   answer,
   cutShort,
   EXPECTED,
+  FAST_TIMING,
   type FakeDelta,
   inside,
   privateSession,
@@ -16,6 +18,7 @@ import {
   waitFor,
   written,
 } from './helpers.ts';
+import type {Switches} from './switches.ts';
 
 // A reply cut short while a teammate's turn runs, resumed with Delta's
 // receipts slowed, so that pi's run can start or end while the session waits
@@ -94,4 +97,84 @@ export function endRun(session: DeltaSession, host: RecordingHost): void {
   session.onMessageEnd(answer('next answer'));
   host.idle = true;
   session.onAgentSettled({aborted: false});
+}
+
+// A pause whose drain is still sending what came before it, held open for as
+// long as the test needs: its limit is set far beyond any wait here, and
+// what keeps it from ending is a hold on the stand-in, released at the end.
+export const LONG_DRAIN = {timing: {...FAST_TIMING, pauseDrainMs: 120_000}};
+
+/**
+ * A reply cut short while a teammate's turn runs, resumed with the watch's
+ * report of the thread's state held back. Once the receipts are in and the
+ * rest waits for the teammate's turn, a pause takes effect. Its drain stays
+ * open while the report is held: unreported, the rest still counts as
+ * records it may yet send.
+ */
+export async function drainingWhileWaiting(
+  fake: FakeDelta,
+  sessions: DeltaSession[],
+) {
+  await cutShort(fake);
+  const thread = fake.threadOf('session-1') as string;
+  fake.teammateTurn(thread, 'running');
+  fake.script({watchTurnHeld: true});
+  const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+  const s = inside(session);
+  await waitFor(
+    () => session.status().waitingForTurn && s.settleFrom === undefined,
+    'the receipts in, and the rest waiting for the teammate’s turn',
+  );
+  assert.equal(session.pause().ok, true);
+  await waitFor(() => s.pauseDraining, 'the pause draining');
+  return {session, host, thread};
+}
+
+/**
+ * A reply cut short while a teammate's turn runs, resumed with Delta's
+ * receipts held back (`hold`), so that the session waits for the receipts
+ * of what the earlier pi handed over. A pause takes effect, and its drain
+ * stays open while the receipts are held.
+ */
+export async function drainingForReceipts(
+  fake: FakeDelta,
+  sessions: DeltaSession[],
+  hold: Switches = {receiptsHeld: true},
+) {
+  await cutShort(fake);
+  const thread = fake.threadOf('session-1') as string;
+  fake.teammateTurn(thread, 'running');
+  fake.script(hold);
+  const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+  const s = inside(session);
+  await waitFor(
+    () =>
+      session.status().connection === 'connected' && s.settleFrom !== undefined,
+    'connected, waiting for receipts',
+  );
+  assert.equal(session.pause().ok, true);
+  await waitFor(() => s.pauseDraining, 'the pause draining');
+  return {session, host, thread};
+}
+
+/** Waits until everything the session has queued so far has run. */
+export async function queueRun(session: DeltaSession): Promise<void> {
+  const s = inside(session);
+  for (;;) {
+    const chain = s.opChain;
+    await chain;
+    if (chain === s.opChain) return;
+  }
+}
+
+/** The run open now is held by the pause. */
+export function runHeld(session: DeltaSession): void {
+  const s = inside(session);
+  assert.ok(s.store.isHeld(s.store.state.openTurn.sequence), 'the run held');
+}
+
+/** The rest, then pi's run; the teammate's turn taken over, not ended. */
+export function restThenRunTakingOver(fake: FakeDelta, thread: string): void {
+  restThenRun(fake);
+  assert.equal(teammate(fake, thread)?.status, 'superseded');
 }

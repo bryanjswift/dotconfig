@@ -96,10 +96,11 @@ checks. Only a test of something no requirement covers, such as parsing the
 check, following the specification's sections: `activation` (3 and 4);
 `recording`, `stream` and `file-sync` (5); `offline`, `crash-recovery`,
 `rerecord`, `others-turns`, `others-turns-paused` and `exit` (6);
-`other-people` (7); `sharing` and `unshare` (8); `pause` (9); `attribution`
-and `attribution-end` (10); `subagent-recording`, `subagent-registry`,
-`subagent-runs`, `subagent-tool-calls` and `subagent-leftovers` (11);
-`footer` (12); `processes` (13). `config`, `records`, `store`, `lock`,
+`other-people` (7); `sharing` and `unshare` (8); `pause` and
+`pause-sending` (9); `attribution` and `attribution-end` (10);
+`subagent-recording`, `subagent-registry`, `subagent-runs`,
+`subagent-tool-calls` and `subagent-leftovers` (11); `footer` (12);
+`processes` (13). `config`, `records`, `store`, `lock`,
 `housekeeping`, `inbox`, `render`, `slash` and `index` test the module of
 that name, whichever sections it serves. A requirement can have tests in
 more than one file, so search `test/` for its ID.
