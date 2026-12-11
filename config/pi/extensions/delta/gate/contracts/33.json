@@ -1,0 +1,15 @@
+{
+  "issue": 33,
+  "title": "Small gaps left by the subagent-registry fix",
+  "require": {
+    "covers": ["S11.1", "S12.2"]
+  },
+  "waive": {
+    "tests": {
+      "which subagents are recorded > makes the registry where there is none, and says no subagents package was found (S11.6)": "It is labelled with a requirement it doesn't check. It checks that the registry is made (S11.1) and what the status says (S12.2), so its title changes to name those. What the test does stays."
+    },
+    "labels": {
+      "S11.6": "One test carried this label by mistake and gives it up for the requirements it does check. The other tests labelled S11.6 stay."
+    }
+  }
+}
