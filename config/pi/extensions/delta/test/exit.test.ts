@@ -281,32 +281,60 @@ describe('the shutdown flush', () => {
 /**
  * A session that resumes the turn an earlier pi left cut short (`cutShort`),
  * connected with its rest waiting for nobody else to be running a turn and
- * the watch's report of the thread's state held back by the stand-in.
+ * the watch's report of the thread's state held back by the stand-in, once
+ * `ready` too has returned. When it doesn't get there, the stand-in's holds
+ * are let go, so that cleanup doesn't wait out the exit's limits.
  */
 async function heldWithoutReport(
   fake: FakeDelta,
   sessions: DeltaSession[],
   timing: {shutdownFlushMs: number; shutdownStateWaitMs: number},
+  ready: (session: DeltaSession) => Promise<void> = async () => {},
 ) {
   const {session, host} = privateSession(fake, sessions, {
     timing: {...FAST_TIMING, ...timing},
   });
-  await waitFor(
-    () => session.status().waitingForTurn,
-    'the rest waiting for nobody else to be running a turn',
-  );
-  assert.equal(inside(session).threadSeen, false, 'state reported already');
+  try {
+    await waitFor(
+      () => session.status().waitingForTurn,
+      'the rest waiting for nobody else to be running a turn',
+    );
+    assert.equal(inside(session).threadSeen, false, 'state reported already');
+    await ready(session);
+  } catch (err) {
+    fake.script({});
+    throw err;
+  }
   return {session, host};
 }
 
-/** Starts `shutdown()`; `ended()` says whether it has returned. */
-function startShutdown(session: DeltaSession, sessions: DeltaSession[]) {
-  let ended = false;
-  const done = session.shutdown().then(() => {
-    ended = true;
-  });
-  sessions.length = 0;
-  return {done, ended: () => ended};
+/**
+ * Runs `during` while `session.shutdown()` runs. Afterwards, also when
+ * `during` throws, it lets go of the stand-in's holds and waits for the
+ * shutdown to end, so that nothing outlives the test.
+ */
+async function whileExiting(
+  fake: FakeDelta,
+  session: DeltaSession,
+  during: (exit: Promise<void>) => Promise<void>,
+): Promise<void> {
+  const exit = session.shutdown();
+  try {
+    await during(exit);
+  } finally {
+    fake.script({});
+    await exit;
+  }
+}
+
+/**
+ * Exit is waiting for records to be acknowledged: `flushForShutdown` has a
+ * waiter while it waits, and `shutdown()` marks the session stopped as soon
+ * as that wait returns.
+ */
+function waitingAtExit(session: DeltaSession): boolean {
+  const s = inside(session);
+  return !s.stopped && s.ackWaiters.length > 0;
 }
 
 const WAITING_LINE =
@@ -328,17 +356,19 @@ describe('exit without the thread’s state reported yet', () => {
         sessions,
         lateReport,
       );
-      const exit = startShutdown(session, sessions);
-      await waitFor(
-        () => inside(session).stateWaitEnds !== undefined,
-        'exit waiting',
-      );
-      assert.equal(exit.ended(), false, 'did not wait for the report');
-      fake.script({});
-      const released = Date.now();
-      await exit.done;
-      const took = Date.now() - released;
-      assert.ok(took < 7500, `exit took ${took} ms after the report`);
+      await whileExiting(fake, session, async (exit) => {
+        await waitFor(
+          () =>
+            inside(session).stateWaitEnds !== undefined &&
+            waitingAtExit(session),
+          'exit waiting for the held records',
+        );
+        fake.script({});
+        const released = Date.now();
+        await exit;
+        const took = Date.now() - released;
+        assert.ok(took < 7500, `exit took ${took} ms after the report`);
+      });
       assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
       assert.ok(!written(fake).includes('pi-m91'));
       assert.ok(journalLines(fake).length > 0, 'records kept');
@@ -355,14 +385,16 @@ describe('exit without the thread’s state reported yet', () => {
         sessions,
         lateReport,
       );
-      const exit = startShutdown(session, sessions);
-      await waitFor(
-        () => inside(session).stateWaitEnds !== undefined,
-        'exit waiting',
-      );
-      assert.equal(exit.ended(), false, 'did not wait for the report');
-      fake.script({});
-      await exit.done;
+      await whileExiting(fake, session, async (exit) => {
+        await waitFor(
+          () =>
+            inside(session).stateWaitEnds !== undefined &&
+            waitingAtExit(session),
+          'exit waiting for the held records',
+        );
+        fake.script({});
+        await exit;
+      });
       assertComplete(fake);
       assert.deepEqual(journalLines(fake), []);
       assert.deepEqual(host.stderr, []);
@@ -400,8 +432,11 @@ describe('exit without the thread’s state reported yet', () => {
         checkout: REPO_CHECKOUT(fake.root),
         pid: 3_999_970,
       });
-      await connected(a.session);
-      await a.session.shutdown();
+      try {
+        await connected(a.session);
+      } finally {
+        await a.session.shutdown();
+      }
       // The earlier pi left unsent a title and, after it, a whole turn it
       // journalled while offline. Only the turn waits for nobody else to be
       // running one.
@@ -447,28 +482,34 @@ describe('exit without the thread’s state reported yet', () => {
       writeFileSync(statePath, JSON.stringify(state));
       // Delta answers for the title only when the test lets it.
       fake.script({watchTurnHeld: true, receiptsHeld: true});
-      const {session, host} = await heldWithoutReport(fake, sessions, {
-        shutdownFlushMs: 20_000,
-        shutdownStateWaitMs: 1000,
-      });
+      const {session, host} = await heldWithoutReport(
+        fake,
+        sessions,
+        {shutdownFlushMs: 20_000, shutdownStateWaitMs: 1000},
+        async (opened) => {
+          const s = inside(opened);
+          assert.equal(s.store.state.guardFrom, n + 1);
+          await waitFor(
+            () => s.store.state.sentThrough >= n,
+            'the title handed to Delta',
+          );
+          assert.ok(s.store.ackedThrough < n, 'the title acknowledged already');
+        },
+      );
       const s = inside(session);
-      assert.equal(s.store.state.guardFrom, n + 1);
-      await waitFor(
-        () => s.store.state.sentThrough >= n,
-        'the title handed to Delta',
-      );
-      assert.ok(s.store.ackedThrough < n, 'the title acknowledged already');
       const started = Date.now();
-      const exit = startShutdown(session, sessions);
-      // Half a second past the short wait, as this process's clock has it.
-      await waitFor(
-        () =>
-          s.stateWaitEnds !== undefined && Date.now() >= s.stateWaitEnds + 500,
-        'the short wait over',
-      );
-      assert.equal(exit.ended(), false, 'stopped waiting for the title');
-      fake.script({watchTurnHeld: true});
-      await exit.done;
+      await whileExiting(fake, session, async (exit) => {
+        // Half a second past the short wait, as this process's clock has it.
+        await waitFor(
+          () =>
+            s.stateWaitEnds !== undefined &&
+            Date.now() >= s.stateWaitEnds + 500,
+          'the short wait over',
+        );
+        assert.ok(waitingAtExit(session), 'stopped waiting for the title');
+        fake.script({watchTurnHeld: true});
+        await exit;
+      });
       const took = Date.now() - started;
       assert.ok(took < 10_000, `exit took ${took} ms`);
       const titles = (fake.producer('session-1')?.records ?? []).filter(
