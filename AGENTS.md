@@ -2,3 +2,8 @@
 
 Before planning commits or writing a commit message, read
 `config/agents/commits.md`.
+
+# Adapted skills
+
+Before adapting a skill from another repository, read
+`config/agents/skill-adaptation-notes.md`.
