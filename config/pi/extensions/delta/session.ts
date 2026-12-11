@@ -505,6 +505,8 @@ export class DeltaSession {
   private pausePending = false;
   /** Pause is connecting to send what was journalled before it took effect. */
   private pauseDraining = false;
+  /** Times `/delta resume` has run: a pause it ends leaves the rest to the next. */
+  private resumes = 0;
   /** The journal couldn't be written: nothing more is sent this process. */
   private journalBroken = false;
   /**
@@ -2980,14 +2982,22 @@ export class DeltaSession {
    */
   private pauseTakesEffect(): void {
     this.pausePending = false;
-    void this.serial('Delta pause failed', () => this.pauseNow(), undefined);
+    const resumes = this.resumes;
+    void this.serial(
+      'Delta pause failed',
+      () => this.pauseNow(resumes),
+      undefined,
+    );
     this.refreshStatusLine();
     // Subagents' edits no longer sync: none of their tool calls waits.
     this.link.changed();
   }
 
-  private async pauseNow(): Promise<void> {
-    if (!this.store.state.paused || this.stopped) return;
+  private async pauseNow(resumes: number): Promise<void> {
+    // Resumed since, even if paused again: that pause does its own work.
+    const ended = () =>
+      !this.store.state.paused || this.stopped || this.resumes !== resumes;
+    if (ended()) return;
     if (this.flushable() > 0) {
       // What came before the pause still goes, so the open turn reads
       // finished. This connection sends; it never mounts the checkout.
@@ -2996,10 +3006,10 @@ export class DeltaSession {
         if (!this.sender && this.mode) {
           await this.connectNow({mount: false});
         }
-        if (this.sender && this.store.state.paused && !this.stopped) {
+        if (this.sender && !ended()) {
           // `/delta resume` ends it, so what is queued behind it runs then.
           await this.waitUntil(
-            () => this.flushable() === 0 || !this.store.state.paused,
+            () => this.flushable() === 0 || ended(),
             this.timing.pauseDrainMs,
           );
         }
@@ -3007,7 +3017,7 @@ export class DeltaSession {
         this.pauseDraining = false;
       }
     }
-    if (!this.store.state.paused || this.stopped) return; // resumed meanwhile
+    if (ended()) return;
     await this.teardownNow();
     if (this.store.state.paused && !this.stopped) this.setConn('paused');
   }
@@ -3017,6 +3027,7 @@ export class DeltaSession {
     const state = this.store.state;
     const wasPaused = state.paused;
     state.paused = false;
+    this.resumes++;
     this.pausePending = false;
     this.save();
     if (this.journalBroken) {

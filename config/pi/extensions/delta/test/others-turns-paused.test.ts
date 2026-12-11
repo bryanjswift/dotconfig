@@ -965,3 +965,54 @@ describe('a refusal from the append a pause is stopping', () => {
       }
     }));
 });
+
+describe('/delta pause run again in the same moment as /delta resume', () => {
+  it('sends what resume released on the same connection before stopping (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await drainingForReceipts(
+          fake,
+          sessions,
+        );
+        startRun(session, host);
+        runHeld(session);
+        endRun(session, host);
+        // A connection made again would start another watch.
+        const watches = fake.state().pids.watch.length;
+        assert.equal(session.resume().ok, true);
+        assert.equal(session.pause().ok, true);
+        fake.script({});
+        await waitFor(() => session.status().connection === 'paused', 'paused');
+        assert.equal(fake.state().pids.watch.length, watches, 'reconnected');
+        restThenRunTakingOver(fake, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('stops nothing while the pause waits for a run going to finish (S9.1, S9.3)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await drainingWhileWaiting(
+          fake,
+          sessions,
+        );
+        const s = inside(session);
+        // Stopped and connected again, it would start another watch.
+        const watches = fake.state().pids.watch.length;
+        assert.equal(session.resume().ok, true);
+        startRun(session, host);
+        assert.match(session.pause().message, /when the current turn/);
+        await queueRun(session);
+        assert.notEqual(s.sender, undefined, 'stopped during the run');
+        assert.equal(fake.state().pids.watch.length, watches, 'reconnected');
+        assert.equal(session.status().connection, 'connected');
+        endRun(session, host);
+        fake.script({});
+        await waitFor(() => session.status().connection === 'paused', 'paused');
+        restThenRunTakingOver(fake, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
+});
