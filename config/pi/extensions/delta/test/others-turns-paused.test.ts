@@ -405,6 +405,49 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         fake.script({});
       }
     }));
+  it('a run going when the append is started again while receipts are awaited records the rest first, also when it ends before the resume (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        // Each append answers once, then holds the rest of the receipts.
+        const {session, host, thread} = await drainingForReceipts(
+          fake,
+          sessions,
+          {receiptsHeldAfter: 1},
+        );
+        startRun(session, host);
+        runHeld(session);
+        await appendStartedAgain(session);
+        endRun(session, host);
+        assert.equal(session.resume().ok, true);
+        assert.notEqual(inside(session).settleFrom, undefined, 'receipts in');
+        fake.script({});
+        await allSent(session);
+        restThenRunTakingOver(fake, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('a run going when the append is started again, with the rest already waiting, records the rest first, also when it ends before the resume (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await drainingWhileWaiting(
+          fake,
+          sessions,
+        );
+        startRun(session, host);
+        heldAndWaiting(session);
+        await appendStartedAgain(session);
+        endRun(session, host);
+        assert.notEqual(inside(session).store.state.guardFrom, undefined);
+        waitsForTeammate(fake, thread);
+        assert.equal(session.resume().ok, true);
+        await allSent(session);
+        restThenRunTakingOver(fake, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
 });
 
 describe('a run made while paused, resumed once the pause has stopped sending', () => {
