@@ -214,6 +214,46 @@ async function titleDrainWhileWaiting(
   return {session, host, thread};
 }
 
+/**
+ * A connected session whose run's start Delta has, then a pause asked for
+ * while it runs, with Delta's receipts held: the run's reply and `idle` are
+ * handed without an answer, and the pause, taking effect as the run ends,
+ * drains for them. `answered` is how many receipts the append has printed.
+ */
+async function drainingFirstRun(fake: FakeDelta, sessions: DeltaSession[]) {
+  const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+  await connected(session);
+  const thread = session.status().threadId as string;
+  const s = inside(session);
+  const appendPid = s.sender.pid;
+  host.idle = false;
+  session.onAgentStart();
+  session.onMessageEnd({role: 'user', content: 'first prompt'});
+  await waitFor(
+    () => s.store.drained && turn(fake)?.status === 'running',
+    "pi's turn running in Delta",
+  );
+  // This append has answered every record so far, one each.
+  assert.equal(s.sender.pid, appendPid, 'append started again');
+  const answered = s.store.ackedThrough as number;
+  fake.script({receiptsHeld: true});
+  assert.equal(session.pause().ok, true);
+  session.onMessageEnd(answer('first answer'));
+  host.idle = true;
+  session.onAgentSettled({aborted: false});
+  await waitFor(() => s.pauseDraining, 'the pause draining');
+  return {session, host, thread, answered};
+}
+
+/** Where Delta recorded the message with this text, or -1. */
+function recordedAt(fake: FakeDelta, text: string): number {
+  return records(fake).findIndex(
+    (r) =>
+      r.disposition === 'recorded' &&
+      (r.update as {content?: {text?: string}[]}).content?.[0]?.text === text,
+  );
+}
+
 /** A run started now takes the thread over: the rest, then `runs` runs. */
 async function newRunLetsRestGo(
   fake: FakeDelta,
@@ -385,27 +425,11 @@ describe('a run made while paused, resumed while the pause still sends', () => {
   it('a run going when a refusal makes the session wait for receipts records the rest first, also when it ends before them (S6.5, S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
       try {
-        const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
-        await connected(session);
-        const thread = session.status().threadId as string;
-        const s = inside(session);
-        const appendPid = s.sender.pid;
-        host.idle = false;
-        session.onAgentStart();
-        session.onMessageEnd({role: 'user', content: 'first prompt'});
-        await waitFor(
-          () => s.store.drained && turn(fake)?.status === 'running',
-          "pi's turn running in Delta",
+        const {session, host, thread, answered} = await drainingFirstRun(
+          fake,
+          sessions,
         );
-        // This append has answered every record so far, one each.
-        assert.equal(s.sender.pid, appendPid, 'append started again');
-        const answered = s.store.ackedThrough;
-        fake.script({receiptsHeld: true});
-        assert.equal(session.pause().ok, true);
-        session.onMessageEnd(answer('first answer'));
-        host.idle = true;
-        session.onAgentSettled({aborted: false});
-        await waitFor(() => s.pauseDraining, 'the pause draining');
+        const s = inside(session);
         // A run made while paused, before anything waits.
         host.idle = false;
         session.onAgentStart();
@@ -425,18 +449,13 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         assert.equal(session.resume().ok, true);
         fake.script({});
         await allSent(session);
-        const recorded = (text: string) =>
-          records(fake).findIndex(
-            (r) =>
-              r.disposition === 'recorded' &&
-              (r.update as {content?: {text?: string}[]}).content?.[0]?.text ===
-                text,
-          );
         assert.deepEqual(dispositions(fake, 'first answer'), [
           'fenced',
           'recorded',
         ]);
-        assert.ok(recorded('first answer') < recorded('held answer'));
+        assert.ok(
+          recordedAt(fake, 'first answer') < recordedAt(fake, 'held answer'),
+        );
         assert.equal(teammate(fake, thread)?.status, 'superseded');
       } finally {
         fake.script({});
@@ -530,6 +549,42 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         fake.script({});
       }
     }));
+
+  it('a refusal while paused, with no run made since, leaves the rest waiting once resumed (S6.5, S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread, answered} = await drainingFirstRun(
+          fake,
+          sessions,
+        );
+        const s = inside(session);
+        // A teammate takes over pi's first turn, which Delta still runs:
+        // the reply comes back refused, and the `idle` after it is held.
+        fake.teammateTurn(thread, 'running');
+        fake.script({receiptsHeldAfter: answered + 1});
+        await waitFor(() => s.settleFrom !== undefined, 'the reply refused');
+        assert.deepEqual(dispositions(fake, 'first answer'), ['fenced']);
+        assert.equal(session.resume().ok, true);
+        assert.notEqual(s.settleFrom, undefined, 'receipts in');
+        fake.script({});
+        await receiptsIn(session);
+        assert.ok(session.status().waitingForTurn, 'released');
+        assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
+        assert.deepEqual(dispositions(fake, 'first answer'), ['fenced']);
+        // A run started now takes the thread over, so the rest goes first.
+        simpleRun(session, host, 'later prompt', 'later answer');
+        await allSent(session);
+        assert.deepEqual(dispositions(fake, 'first answer'), [
+          'fenced',
+          'recorded',
+        ]);
+        assert.ok(
+          recordedAt(fake, 'first answer') < recordedAt(fake, 'later answer'),
+        );
+      } finally {
+        fake.script({});
+      }
+    }));
 });
 
 describe('a run made while paused, resumed once the pause has stopped sending', () => {
@@ -579,13 +634,7 @@ describe('a run made while paused, resumed once the pause has stopped sending', 
         assert.deepEqual(dispositions(fake, 'answered offline'), []);
         simpleRun(session, host, 'later prompt', 'later answer');
         await allSent(session);
-        const at = (text: string) =>
-          records(fake).findIndex(
-            (r) =>
-              r.disposition === 'recorded' &&
-              (r.update as {content?: {text?: string}[]}).content?.[0]?.text ===
-                text,
-          );
+        const at = (text: string) => recordedAt(fake, text);
         assert.ok(at('answered offline') >= 0, 'the rest recorded');
         assert.ok(at('answered offline') < at('next answer'));
         assert.ok(at('next answer') < at('later answer'));
