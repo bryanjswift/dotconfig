@@ -26,7 +26,10 @@ tool's own `--help` output are fine to use.
 | `reply.ts`              | Recording the model's reply: streaming it while it is written, then the finished message.  |
 | `footer.ts`             | The footer's text, from a plain description of the session's state.                        |
 | `share.ts`              | `/delta share` and `/delta unshare` once the thread exists, and what they report.          |
-| `store.ts`              | A session's state file, journal and lock, and housekeeping across sessions.                |
+| `store.ts`              | A session's state file and journal.                                                        |
+| `lock.ts`               | The session lock: which pi process owns a session.                                         |
+| `files.ts`              | Writing files in the state directory.                                                      |
+| `housekeeping.ts`       | Across sessions: stopping leftover processes, finding leftover subagents, old journals.    |
 | `sender.ts`             | The `delta thread append` process and its receipts.                                        |
 | `watch.ts`, `inbox.ts`  | Watching the thread, and turning other people's activity into context.                     |
 | `mount.ts`, `git.ts`    | Syncing the checkout's files.                                                              |
@@ -86,9 +89,9 @@ check, following the specification's sections: `activation` (3 and 4);
 `unshare` (8); `pause` (9); `attribution` and `attribution-end` (10);
 `subagent-recording`, `subagent-runs`, `subagent-tool-calls` and
 `subagent-leftovers` (11); `footer` (12); `processes` (13). `config`,
-`records`, `store`, `inbox`, `render`, `slash` and `index` test the module of
-that name, whichever sections it serves. A requirement can have tests in more
-than one file, so search `test/` for its ID.
+`records`, `store`, `lock`, `housekeeping`, `inbox`, `render`, `slash` and
+`index` test the module of that name, whichever sections it serves. A
+requirement can have tests in more than one file, so search `test/` for its ID.
 
 ## The merge gate
 

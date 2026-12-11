@@ -59,6 +59,7 @@ import type {
   ExtensionFactory,
 } from '@earendil-works/pi-coding-agent';
 import type {DeltaConfig} from './config.ts';
+import {savedChildState, subagentLeftovers} from './housekeeping.ts';
 import {raceTimeout} from './processes.ts';
 import {deriveTitle, type PiMessage} from './records.ts';
 import {
@@ -72,7 +73,6 @@ import {
   type ToolEndEvent,
   type ToolStartEvent,
 } from './session.ts';
-import {savedChildState, subagentLeftovers} from './store.ts';
 
 /** The map `pi-shared`'s `childExtensions()` returns. */
 const REGISTRY = Symbol.for('@nicknisi/pi-shared/child-extensions');

@@ -11,13 +11,9 @@ import path from 'node:path';
 import {describe, it} from 'node:test';
 import {EditCapture} from '../capture.ts';
 import {createDeltaCli} from '../cli.ts';
+import {isDeltaChild, type ProcessOps, stopOrphans} from '../housekeeping.ts';
 import {type DeltaSession, realProcessOps} from '../session.ts';
-import {
-  type ChildRecord,
-  isDeltaChild,
-  type ProcessOps,
-  stopOrphans,
-} from '../store.ts';
+import type {ChildRecord} from '../store.ts';
 import {
   alive,
   connected,
