@@ -3,5 +3,15 @@
   "title": "Tests for three subagent differences that nothing checks yet",
   "require": {
     "covers": ["L15.11"]
+  },
+  "ack": {
+    "config/pi/extensions/delta/test/exit.test.ts": "d713fa380945df4f",
+    "config/pi/extensions/delta/test/subagent-recording.test.ts": "ca93a8687f638a8c",
+    "config/pi/extensions/delta/test/subagent-tool-calls.test.ts": "1e1b24de53fb934a"
+  },
+  "review": {
+    "head": "19a3af8c8fb9f87fd9bdfd0d3574b0a49b364309",
+    "by": "Gemini 4 Neon at high thought level, reading the code without running it; the author was Claude Opus 5.5.",
+    "summary": "The review traced each of the three tests to the line of session.ts it depends on and found that each fails when that difference is lost, that none can pass for another reason, and that none leaves a process or a timer behind: the exit test's slowed thread create is stopped by the shutdown it measures. The three test files are accepted because each only gained one test and the imports it needs. Accepted as they are: the exit test would still pass if only one half of the condition it covers were removed, because the other half becomes true a moment later in the same shutdown; and the attribution test starts its capture under the one-second limit that the other capture tests in its file also run under, which can fail on a slow machine and is noted on the issue about such tests."
   }
 }
