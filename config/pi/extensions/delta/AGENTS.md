@@ -53,6 +53,12 @@ only record in this repository of how `delta` behaves: receipts, the turn
 protocol, child threads, captures. Change it only to match what Delta has
 been seen to do, and say in the commit how that was seen.
 
+A test makes the stand-in fail or lag with switches, as in
+`fake.script({offline: true})`. `test/switches.ts` defines them all and says
+of each what Delta behaviour it stands for, or that this isn't recorded. Add
+a switch there before the stand-in reads it: the stand-in exits on one that
+isn't defined.
+
 The notes from probing Delta itself are in the project's notes folder, as
 `research/delta-cli-contract.md` and `research/pi-extension-api-for-delta.md`
 (see `~/.agents/project-notes.md` for where that folder is). Read them

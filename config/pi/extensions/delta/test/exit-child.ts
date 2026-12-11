@@ -13,6 +13,7 @@ import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {defaultConfig} from '../config.ts';
 import {startDeltaSession} from '../session.ts';
+import type {Switches} from './switches.ts';
 
 const [kind, binary, stateDir, root] = process.argv.slice(2) as [
   string,
@@ -101,7 +102,8 @@ if (kind === 'paused') {
 if (kind === 'offline') {
   // The fake keeps its script next to its `bin` directory (helpers.ts).
   const script = path.join(path.dirname(path.dirname(binary)), 'fake');
-  writeFileSync(path.join(script, 'script.json'), '{"offline":true}');
+  const offline: Switches = {offline: true};
+  writeFileSync(path.join(script, 'script.json'), JSON.stringify(offline));
   await until(() => session.status().connection === 'offline', 'offline');
   session.onAgentStart();
   session.onMessageEnd({role: 'user', content: 'a prompt while offline'});
