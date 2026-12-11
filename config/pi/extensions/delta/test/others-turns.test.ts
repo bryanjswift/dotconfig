@@ -140,6 +140,31 @@ describe('a reply in flight when pi exited', () => {
     });
   });
 
+  it('a run of its own that ends before Delta answers for what was handed also records the rest first (S6.6)', async () => {
+    await withFake(async (fake, sessions) => {
+      await cutShort(fake);
+      const thread = fake.threadOf('session-1') as string;
+      fake.teammateTurn(thread, 'running');
+      // Slow receipts keep the session waiting for Delta's answers to what
+      // the earlier pi handed over, so the whole run happens before them.
+      fake.script({receiptDelayMs: 100});
+      const {session, host} = privateSession(fake, sessions);
+      const s = inside(session);
+      await waitFor(
+        () =>
+          session.status().connection === 'connected' &&
+          s.settleFrom !== undefined,
+        'connected, waiting for receipts',
+      );
+      assert.ok(s.store.ackedThrough < s.settleFrom - 1, 'receipts awaited');
+      simpleRun(session, host, 'next prompt', 'next answer');
+      await allSent(session);
+      const keys = written(fake);
+      assert.deepEqual(keys.slice(0, EXPECTED.length), EXPECTED);
+      assert.equal(keys.length, EXPECTED.length + 2);
+    });
+  });
+
   it('records again what a teammate’s takeover refused after pi’s run had settled (S6.5, S6.6)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({receiptDelayMs: 120});

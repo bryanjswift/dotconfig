@@ -560,6 +560,13 @@ export class DeltaSession {
    * everything Delta refused can be recorded again ahead of what follows.
    */
   private settleFrom: number | undefined;
+  /**
+   * A run of its own started while `settleFrom` was set. It follows
+   * whatever those receipts lead to recording again and takes over anyway,
+   * so the wait that follows them ends (`checkGuard`), also once the run
+   * has settled. Cleared with `settleFrom`.
+   */
+  private runWhileSettling = false;
   /** This producer's turn as Delta last reported it (watch `ready`, `producer.turn`). */
   private producerTurn: ProducerTurn | null = null;
   /** The current watch has reported that no turn is running in the thread. */
@@ -933,6 +940,7 @@ export class DeltaSession {
       this.store.state.openTurn = {sequence, superseded: false};
       this.announced.clear();
       this.save();
+      if (this.settleFrom !== undefined) this.runWhileSettling = true;
       // A run of its own takes over whatever turn is running anyway, so
       // what waits to be recorded again goes ahead of it now.
       this.checkGuard();
@@ -2045,6 +2053,7 @@ export class DeltaSession {
     }
     this.idleRetried.clear();
     this.settleFrom = undefined;
+    this.runWhileSettling = false;
     // What Delta said about the old producer says nothing about the new one.
     this.readyProducer = undefined;
     this.producerTurn = null;
@@ -2113,6 +2122,7 @@ export class DeltaSession {
    */
   private prepareSending(): void {
     this.settleFrom = undefined;
+    this.runWhileSettling = false;
     const state = this.store.state;
     if (state.sentThrough <= this.store.ackedThrough) {
       this.reopenEndedTurns();
@@ -2199,7 +2209,12 @@ export class DeltaSession {
     const from = this.settleFrom;
     if (from === undefined || this.store.ackedThrough < from - 1) return;
     this.settleFrom = undefined;
-    this.reopenEndedTurns();
+    try {
+      // A run that started meanwhile releases the wait this may set.
+      this.reopenEndedTurns();
+    } finally {
+      this.runWhileSettling = false;
+    }
     this.sender?.pump();
   }
 
@@ -2343,7 +2358,8 @@ export class DeltaSession {
   /**
    * Opens the wait set by `reopenEndedTurns` or `guardBacklog` once nobody
    * else's turn can be taken over: the watch reports no turn running, or
-   * pi's own run (which takes over anyway) comes after the records waiting.
+   * pi's own run (which takes over anyway) comes after the records waiting,
+   * or started while they waited for receipts (`runWhileSettling`).
    * After a refusal only a watch started since counts: the one running then
    * may not have reported the turn that caused it yet, and is replaced.
    */
@@ -2352,7 +2368,9 @@ export class DeltaSession {
     const from = state.guardFrom;
     if (from === undefined) return;
     const open = state.openTurn;
-    const ownRun = !!open && !open.superseded && open.sequence >= from;
+    const ownRun =
+      (!!open && !open.superseded && open.sequence >= from) ||
+      this.runWhileSettling;
     if (!ownRun) {
       if (this.watch && this.watch === this.staleWatch) {
         this.refreshWatch();
@@ -3051,6 +3069,7 @@ export class DeltaSession {
     this.watch = undefined;
     this.mount = undefined;
     this.settleFrom = undefined;
+    this.runWhileSettling = false;
     this.threadIdle = false;
     this.watchLost = false;
     clearTimeout(this.watchRestartTimer);
