@@ -912,4 +912,30 @@ describe('a run made while paused, resumed while the pause still sends', () => {
       assert.deepEqual(keys.slice(0, EXPECTED.length), EXPECTED);
       assert.equal(keys.length, EXPECTED.length + 4);
     }));
+
+  it('a run that ended before the append was started again, with the rest already waiting, releases nothing once resumed (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await drainingWhileWaiting(
+          fake,
+          sessions,
+        );
+        startRun(session, host);
+        heldAndWaiting(session);
+        endRun(session, host);
+        await appendStartedAgain(session);
+        assert.equal(session.resume().ok, true);
+        assert.ok(session.status().waitingForTurn, 'released');
+        waitsForTeammate(fake, thread);
+        // A run started now takes the thread over, so the rest goes first.
+        simpleRun(session, host, 'later prompt', 'later answer');
+        await allSent(session);
+        const keys = written(fake);
+        assert.deepEqual(keys.slice(0, EXPECTED.length), EXPECTED);
+        assert.equal(keys.length, EXPECTED.length + 4);
+        assert.equal(teammate(fake, thread)?.status, 'superseded');
+      } finally {
+        fake.script({});
+      }
+    }));
 });

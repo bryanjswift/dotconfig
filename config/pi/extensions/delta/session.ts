@@ -538,9 +538,10 @@ export class DeltaSession {
   /**
    * True while a sender is up and a run held by a pause would have ended
    * the wait now set, had it not been held (`checkGuard`); `/delta resume`
-   * ends it. Decided again whenever the wait is set or lowered; dropped
-   * when sending stops, and never noted without a sender: reconnecting
-   * waits like an unheld run that ended while disconnected.
+   * ends it. Decided again whenever the wait is set or lowered and when a
+   * `thread append` starts, where only a run open then counts, as for
+   * `runWhileSettling`; dropped when sending stops, and never noted without
+   * a sender: reconnecting waits like an unheld run that ended meanwhile.
    */
   private heldEndsWait = false;
   /** This producer's turn as Delta last reported it (watch `ready`, `producer.turn`). */
@@ -2389,7 +2390,9 @@ export class DeltaSession {
             this.runWhileSettling = this.runAfterSettle();
             this.heldWhileSettling =
               !this.runWhileSettling && this.runAfterSettle(true);
+            this.heldEndsWait = false;
             this.guardBacklog(this.deltaHasThrough() + 1);
+            this.checkGuard(); // a held run open now notes it again
           }),
       },
       timing: this.timing,
