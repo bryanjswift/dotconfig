@@ -1,0 +1,8 @@
+{
+  "issue": 40,
+  "title": "File sync keeps running while a pause sends what came before it",
+  "require": {
+    "failsOnBase": true,
+    "covers": ["S9.1", "S9.3"]
+  }
+}
