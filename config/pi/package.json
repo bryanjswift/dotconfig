@@ -4,7 +4,8 @@
   "description": "Personal pi extensions, loaded as a local pi package.",
   "type": "module",
   "scripts": {
-    "check": "tsc",
+    "check": "tsc && tsc -p extensions/delta",
+    "test": "node --test 'extensions/delta/test/*.test.ts'",
     "postinstall": "patch-package --error-on-fail --error-on-warn"
   },
   "peerDependencies": {

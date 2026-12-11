@@ -1,0 +1,17 @@
+{
+  "issue": 10,
+  "title": "Split cli.ts by concern",
+  "baseTests": {
+    "waived": "The split moves what the tests import out of cli.ts and leaves no file that only re-exports, so the branch's tests can't load against the new code unchanged. The gate still requires every existing test to be present and passing, and accepts a changed test file only when nothing but its imports changed or its diff has been read."
+  },
+  "require": {
+    "maxLines": {
+      "cli.ts": 750
+    }
+  },
+  "review": {
+    "head": "ceecc25efb42bf9b79a1b7d16293496b160a3c38",
+    "by": "Claude Opus 5.5 at medium effort, in a fresh session; the author was Claude Sonnet 5.5",
+    "summary": "A pure move: the old cli.ts and the three files hold the same 38 top-level declarations, byte for byte, with no new import cycle at run time and no file that only re-exports. Leaving the one-shot command runner in cli.ts was accepted, because it shares state with close() and moving it would be a rewrite. Two low findings, both about words and fixed on the branch after the merge: a comment in session.ts still pointed at cli.ts for a note that moved, and the header of processes.ts and the file table read as if all stopping of processes lived there."
+  }
+}

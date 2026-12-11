@@ -1,0 +1,15 @@
+{
+  "issue": 23,
+  "title": "A run started right after connecting may not release records held for a teammate's turn",
+  "require": {
+    "failsOnBase": true
+  },
+  "ack": {
+    "config/pi/extensions/delta/test/others-turns.test.ts": "6300a3ec472d9181"
+  },
+  "review": {
+    "head": "6f3330b14004d18d774511260cfce394be05febd",
+    "by": "Gemini 4 Neon at high thought level, reading the code without running it, three times: two earlier heads were rejected. The author was Claude Opus 5.5.",
+    "summary": "The first review found that the note of a run made while receipts were awaited outlived a thread append that failed and was started again, that a run held by a pause set it, and that a run already going as the session connected was still left waiting. The second found that the corrected code counted a run whose start Delta already had from before the connection was lost, so that old records took over a teammate's turn once that run ended or was taken over, and that one new test passed without the fix while two could pass for the wrong reason on a slow machine. The third traced every one of these through the final code and found the wait kept wherever S6.6 requires it, nothing left waiting with no later event to release it, and the comments accurate. The test file is accepted because its one changed test swaps a fixed 300 ms sleep for a wait on the state the test is about, and everything else is added. Accepted as they are: a run taken over while still open is covered by the same condition as the tested case but has no test of its own; a rejection that restarts the sender after a counted run has ended makes the records wait for the teammate, which takes nothing over; and a run started while paused and still going at /delta resume keeps records waiting longer than S6.6 requires, which has its own issue. One new test waits for the connection to stop reading connected where it means sending has given up, which can fail on a stalled machine and cannot pass wrongly; it is corrected on the branch after the merge. Sentences in the earlier commit messages that the later commits made untrue are listed in the pull request's description."
+  }
+}

@@ -1,7 +1,8 @@
 # pi extensions
 
-A local [pi](https://pi.dev) package with personal extensions. pi loads every
-`.ts` file in `extensions/`, so a new extension only needs to be added there.
+A local [pi](https://pi.dev) package with personal extensions. pi loads each
+`.ts` file directly in `extensions/`, and the `index.ts` of a folder one level
+down, so a new extension only needs to be added there.
 
 The examples below assume this repository is checked out at
 `~/Documents/code/dotconfig`. Adjust the path if yours differs.
@@ -23,6 +24,10 @@ The examples below assume this repository is checked out at
   whose bundled `claude` binary the provider runs. The lookup runs in the
   background, and a failed or slow lookup shows nothing. Its header comment
   explains why it compares with npm and not with the `claude` on `$PATH`.
+- `delta/` records each session into a [Delta](https://delta.dev) thread
+  that teammates can read and continue, and adds the `/delta` command. It's
+  on by default; see [Delta](#delta). `SPEC.md` in its folder says what it
+  records and what it doesn't.
 - `lmstudio.ts` adds the `lmstudio` provider for LM Studio on
   `ncase.home.arpa:1234`, listing the models currently loaded there. Its
   header comment explains the host name and the request settings it relies
@@ -168,6 +173,251 @@ ln -s ~/Documents/code/dotconfig/config/pi/pi-exa.json \
   ~/.pi/agent/pi-exa.json
 ```
 
+## Delta
+
+[`extensions/delta/SPEC.md`](extensions/delta/SPEC.md) is the specification:
+what the extension is expected to do, the order of its priorities, and its
+known limits. A change to its behaviour updates that file in the same commit.
+
+`extensions/delta/` needs the `delta` command-line tool, installed and signed
+in:
+
+```sh
+delta auth login
+```
+
+It's on unless it's turned off, either with `PI_DELTA=0` in the environment
+or with this in `~/.pi/agent/delta.json`:
+
+```json
+{ "enabled": false }
+```
+
+`PI_DELTA=1` turns it on even when the file turns it off. It stays inactive
+in a `--no-session` session, and in a session that another running pi process
+is already syncing. On a computer where `delta` isn't installed it sends
+nothing and says nothing, not even at exit about what wasn't sent, and
+records no subagents: the footer shows `Δ○`, and `/delta status` says
+that `delta` can't be run. The session's own records are still journalled.
+
+It sends nothing on its own. A session is uploaded when its checkout's
+`.delta/settings.json` chooses a syncing [mode](#modes), or when you run
+`/delta share` in it. The upload holds the conversation
+(messages, thinking, tool calls with their inputs and outputs, images) and
+the checkout's files, including uncommitted and untracked ones, but not
+Git-ignored files. A reply and its thinking appear while the model writes
+them, updated about once a second (`streamIntervalMs`), and less often as
+they grow.
+
+File sync is two-way. When a thread is shared, a teammate's edits in it change
+the files in your working tree.
+
+The extension also tells Delta when each tool call runs, so that `delta blame`
+can name the call that changed a line. This covers every tool except pi's
+read-only `read`, `grep`, `find` and `ls`, and only while the checkout's files
+are syncing. With it on, pi waits for one short `delta` command (tens of
+milliseconds) before each tool call that can write files, and for no longer
+than a second: after that the tool runs, and that call may go unattributed.
+When several tool calls that can write files run at once, Delta credits each
+of them with the others' edits too. If telling Delta that a call ended fails,
+pi tells it again whenever a run ends and when it reconnects, and until then
+edits are credited to that call too and `/delta status` says so. If the
+command fails or times out three times in a row, the session stops
+attributing edits and says so once. `"attributeEdits": false` in `delta.json`
+turns this off.
+
+Other participants' messages appear in the transcript as a Delta block and are
+added to the agent's context, but don't start a turn. Those that arrive while
+the agent is working are added when it finishes, with a notice that they're
+waiting. If someone takes over the turn in Delta, pi stops.
+
+### Modes
+
+| Mode           | What a session does                      |
+| -------------- | ---------------------------------------- |
+| `manual`       | Sends nothing until `/delta share`.      |
+| `private`      | Syncs, and only you can see it.          |
+| `organization` | Syncs, and your organization can see it. |
+
+Each repository chooses in `.delta/settings.json` at the checkout root. The
+extension reads that file and never writes it:
+
+```json
+{ "threads": { "mode": "organization", "organization": "ORGANIZATION_ID" } }
+```
+
+Both keys are optional. Without the file, or when it names no mode, the mode
+is `manual`, so a repository syncs only once its file says `private` or
+`organization`. `defaultMode` in `~/.pi/agent/delta.json` changes that for
+every checkout on this computer. Outside a Git checkout with a remote the
+mode is `manual`, whatever either file says. An invalid file also means
+`manual`, with a warning.
+
+The setting applies to new sessions. A session that has a thread keeps
+syncing, unless it's paused, whatever its repository's setting says: one
+started before the setting became `manual` or invalid, and one shared with
+`/delta share` in a `manual` repository. `/delta status` then says the
+repository's setting is manual and that this session is still syncing because
+it already has a thread, and a one-time notice says the same. `/delta pause`
+stops it.
+
+### Footer
+
+The footer shows `Δ` and one symbol, and `/delta status` has the detail:
+
+| Footer | Meaning                                                                                                                                                         |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Δ●`   | Connected. The conversation and the checkout's files are syncing.                                                                                               |
+| `Δ◐`   | Connected, but only the conversation is syncing: the session is in a Git checkout with a remote that couldn't be mounted. A notice gives the reason once.       |
+| `Δ◉`   | Connected, and your organization can see the thread, as far as the session knows: a share made in the Delta app shows once `/delta status` has asked Delta.     |
+| `Δ◌`   | Connecting.                                                                                                                                                     |
+| `Δ○`   | Not connected: the mode is `manual`, nothing has been sent yet, Delta can't be reached, `delta` isn't installed, or another pi process is syncing this session. |
+| `Δ‖`   | Paused.                                                                                                                                                         |
+| `Δ!`   | Signed out, the `delta` version doesn't fit, or an error.                                                                                                       |
+
+A number after the symbol counts the records waiting to be sent. Connected,
+it appears from 10 up.
+
+When Delta can't be reached, the footer shows `Δ○` from the first command
+that fails, and pi keeps trying to reconnect for as long as the session
+runs, waiting longer each time, up to a minute. It sends what is queued once
+it's back; nothing is needed from you, and `/delta resume` tries at once.
+Only a problem that can't pass by itself, such as being signed out, shows
+`Δ!`.
+
+With `"footer": "words"` in `~/.pi/agent/delta.json` the state is spelled out
+after the `Δ`: `Δ synced`, `Δ synced (org)`, `Δ synced, no file sync`,
+`Δ connecting`,
+`Δ not shared`, `Δ offline`, `Δ paused (3 queued)`, `Δ signed out` and so on.
+
+### Commands
+
+| Command                                    | What it does                                                                                                                                                                                                              |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/delta` or `/delta status`                | Shows the mode, the thread's link and visibility, upload and file sync state, whether edits are attributed, subagents' threads, queued records and any error.                                                             |
+| `/delta share`                             | Asks whether only you or your organization should see the session, and confirms before sharing with the organization.                                                                                                     |
+| `/delta share org`                         | Shares with your organization, after confirming.                                                                                                                                                                          |
+| `/delta share private`                     | Syncs the session for you only. If the thread may already be visible to your organization, waits up to about 10 seconds for Delta to finish uploading it, then makes it private, and says so if it couldn't confirm that. |
+| `/delta share a@example.com b@example.com` | Invites those people, after confirming, and says which addresses Delta invited and which it refused.                                                                                                                      |
+| `/delta unshare`                           | Makes the thread private again, as `/delta share private` does. Invited people keep access, and syncing continues.                                                                                                        |
+| `/delta pause`                             | Stops sending and file sync. What is said while paused stays on this computer, also across restarts, until `/delta resume`.                                                                                               |
+| `/delta resume`                            | Starts again and sends what was held back. Also retries after an error, and reconnects at once while Delta can't be reached.                                                                                              |
+
+Without a UI, as in `pi -p`, `/delta share` needs `org`, `private` or
+addresses, and doesn't ask for confirmation.
+
+### Subagents
+
+A subagent that `dispatch` starts is recorded as a child thread of the
+session's thread, named after its task, with its own conversation and tool
+calls as for a session. Delta shows it under the session's thread.
+
+Whether a subagent is recorded is decided when it starts, and doesn't change
+while it runs:
+
+- If the session is syncing then, the subagent is recorded until it
+  finishes. `/delta pause` doesn't stop it, but its file edits, which go
+  through the session's mounted checkout, wait for `/delta resume` like the
+  session's own, and aren't attributed to it.
+- If the session is paused then, or is a `manual` session that hasn't been
+  shared, nothing of the subagent is kept: no journal, and no thread later
+  when the session is shared or resumed.
+
+A child thread has the same audience as the session's thread: sharing the
+session shares its subagents, and making it private makes them private. The
+extension never shares or unshares a child thread itself.
+
+A subagent working in the session's checkout has its tool calls attributed
+in `delta blame` to its own thread, and the session's `dispatch` call isn't
+captured, so the session isn't credited with the subagent's edits. A
+subagent's thread is set up when it starts, so a tool call of its that can
+write files may wait for that, up to five seconds in all. A
+subagent started with `worktree: true` edits a separate checkout, which
+Delta doesn't see: its edits reach Delta only once its patch is applied in
+the session's checkout, and are then not attributed to it.
+
+A subagent shows no footer, takes no part in other participants' messages,
+and doesn't stop the session if its thread has a problem. The session shows
+one notice for the first such problem. If someone takes over a subagent's
+turn in Delta, the subagent stops. When the session exits, it closes its
+subagents' turns and waits for their records as for its own, within the same
+`shutdownFlushMs`; what is left is sent the next time the session starts.
+
+`/delta status` says how many subagent threads the session has recorded and
+how many subagents are recording now. A subagent whose thread Delta couldn't
+create is counted apart, with the number of its records waiting. A subagent's own session file, opened with
+`pi --session`, isn't recorded: `/delta status` there says it is a
+subagent's session. `"recordSubagents": false` in `delta.json` turns
+this off; the session's `dispatch` calls are then attributed like any other
+tool call.
+
+### Local state
+
+Conversation records are journalled under `~/.pi/agent/delta/` before they're
+sent, in every mode and while paused, so that being offline or a crash
+doesn't lose them. Durability across a power loss isn't promised. The
+journals are plain text. Those of sessions that never got a thread are
+deleted after `journalRetentionDays` (30 by default) without changes, except
+a subagent's that still holds records to send.
+
+When pi exits, it waits up to `shutdownFlushMs` for Delta to acknowledge
+what's queued, and stops waiting early when waiting can't help (signed out,
+offline, paused, sending not allowed, or a refusal from Delta that can't be
+noted in the journal); then pi exits at once. Records
+still unsent are reported in one line on stderr (unless `delta` can't be
+run) and sent when the session is resumed. If pi exited partway through a turn and Delta has ended that turn
+since, Delta refuses the rest of it, so the rest is recorded again as a new
+turn, with the same messages and tool calls. That includes what pi handed to
+Delta without hearing back: Delta answers a record sent twice the same way
+whether it stored or refused it, so pi records it again, and what Delta
+already has stays as it was; the notice then says that pi can't tell
+whether Delta had it. A tool call whose start Delta stored in a turn
+that ended before its result arrived shows without its result, because
+Delta refuses the result in every later turn. Starting a turn takes over
+whichever turn is running in the thread, so that new turn, any turn an
+earlier pi left unsent, and any turn pi handed to Delta without hearing back
+before the connection was lost, waits until nobody else is running one, or
+until pi starts a run of its own; `/delta status` says when records wait
+for this. What reaches Delta
+after someone else took over a turn while pi was running it isn't recorded,
+as Delta intends, and a notice says so; the pi session still has it.
+
+### Settings
+
+`~/.pi/agent/delta.json` takes these keys, all optional:
+
+| Key                    | Default     | Meaning                                                                                       |
+| ---------------------- | ----------- | --------------------------------------------------------------------------------------------- |
+| `enabled`              | `true`      | `false` turns the extension off.                                                              |
+| `defaultMode`          | `"manual"`  | The mode for a checkout with a remote whose settings name none. `"manual"` or `"private"`.    |
+| `remoteActivity`       | `"context"` | `"off"` keeps other participants' activity out of the agent's context.                        |
+| `toolOutputLimit`      | `100000`    | Bytes of output sent per tool call.                                                           |
+| `footer`               | `"symbol"`  | `"words"` spells the footer's state out after the `Δ`.                                        |
+| `attributeEdits`       | `true`      | Lets `delta blame` name the tool call behind an edit. pi waits briefly before such calls.     |
+| `recordSubagents`      | `true`      | Records each subagent as a child thread of the session's thread. See [Subagents](#subagents). |
+| `streamIntervalMs`     | `1000`      | How often a reply is sent while it streams, at most. 0 sends it only when it ends.            |
+| `participateName`      | `"pi"`      | The name collaborators see for this session.                                                  |
+| `deltaBinary`          | `"delta"`   | The `delta` executable to run, or a wrapper script that runs it.                              |
+| `stateDir`             | `"delta"`   | Where journals and state go, relative to `~/.pi/agent`.                                       |
+| `shutdownFlushMs`      | `15000`     | How long exiting pi waits for queued records to be acknowledged. 0 to 300000.                 |
+| `journalRetentionDays` | `30`        | Days without changes after which a never-shared session's journal is deleted. At least 1.     |
+
+`extensions/delta/config.ts` has the rest.
+
+### Known gaps
+
+- `!` and `!!` shell commands, compaction and branch summaries, and other
+  extensions' messages aren't recorded.
+- A tool call appears in Delta once the model has written it, not while its
+  input streams. A reply's text after a tool call in the same message appears
+  only when the message ends. Once a reply passes 65,536 characters it stops
+  updating: what was already shown stays until the finished message replaces
+  it. A reply streams only while nothing else is waiting to be sent.
+- A subagent started with `worktree: true` isn't credited in `delta blame`
+  with its edits, which reach Delta only when its patch is applied.
+- Anything said before the extension was turned on isn't sent.
+- pi can't join a thread that somebody else started.
+
 ## OpenRouter key
 
 `../../scripts/rotate-openrouter-key` replaces the OpenRouter API key in
@@ -193,6 +443,13 @@ pi runs the TypeScript directly, so this is only for development. After
 npm run check
 ```
 
+This checks every extension, then checks `extensions/delta/` again with its
+own `tsconfig.json`. That one also rejects TypeScript that Node can't run by
+removing the types, such as `enum`, because the tests there run under Node
+without a compile step. The rule isn't on for the whole package because
+`@nicknisi/pi-subagents`, which `extensions/subagents.ts` imports as
+TypeScript source, uses such syntax.
+
 The pi packages are pinned in `devDependencies` to the installed pi version,
 so they provide the matching types. Update those pins when pi is upgraded.
 They are also `peerDependencies` with `"*"`: pi supplies them at runtime, and
@@ -202,3 +459,12 @@ listing them in `dependencies` would load a second copy. `pi-tui` and
 `@nicknisi/pi-subagents` is pinned to an exact version because the patch
 fits only that version. [`patches/README.md`](patches/README.md) describes
 how to update it.
+
+## Tests
+
+Only `extensions/delta/` has tests. They run against a fake `delta`, so they
+need neither Delta nor an account:
+
+```sh
+npm test
+```

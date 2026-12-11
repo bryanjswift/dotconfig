@@ -1,0 +1,613 @@
+# Delta extension: specification
+
+This says what the extension must do, as seen by the person using pi, by
+their teammates in Delta, and by Delta itself. It doesn't say how the code does
+it; the header comments of `index.ts` and `session.ts` do that. The
+[README](../../README.md#delta) is the user's guide: it has the settings table
+and the command reference, which this document doesn't repeat.
+
+Each statement has an ID so that tests, reviews and commit messages can cite
+it. "Must" marks a requirement. Sections 14 to 16 list what is deliberately
+left out, what is limited by Delta or pi, and where the code doesn't yet meet
+this document.
+
+Written against pi 1.8.0 and `delta` 0.32.0 (recording contract 8).
+
+## Keeping this current
+
+This is a living document: it is the record of what the extension is expected
+to do, in which order its priorities apply, and what it can't do.
+
+- A change to the extension's behaviour changes this document in the same
+  commit: a new or altered requirement, an item moved into or out of scope, or
+  a limit found or removed.
+- A decision about behaviour is recorded here, as a requirement or a priority,
+  not only in a commit message or a conversation.
+- A defect that is known and not yet fixed is listed in section 16 against the
+  requirement it breaks, and removed by the commit that fixes it. A behaviour
+  that turns out to be impossible moves to section 15 instead.
+- Section 17 is updated whenever something is checked against Delta itself.
+- IDs are never reused. A withdrawn requirement keeps its ID and says that it
+  was withdrawn.
+
+## 1. Purpose
+
+Delta keeps an agent's conversation and its checkout's files in a _thread_
+that teammates can read and continue. The extension makes a pi session appear
+in Delta as such a thread, by running the `delta` command-line tool.
+
+Terms used below:
+
+- **Session**: one pi session, identified by its pi session ID.
+- **Thread**: the Delta thread a session is recorded in. A session has at most
+  one at a time.
+- **Record**: one item sent to the thread: a message, a thinking block, a tool
+  call or its result, or a marker that a turn started or ended.
+- **Turn**: one run of the agent, from the prompt to the point where pi is
+  idle again. Delta allows one running turn per thread.
+- **Syncing**: the session has a thread, and its records are being sent.
+- **Checkout**: the Git working tree the session runs in.
+
+## 2. Priorities
+
+When requirements conflict, the earlier one wins.
+
+- **P1. Nothing leaves the computer unasked.** Conversation and files are
+  uploaded only where the user or the repository has chosen that.
+- **P2. Nothing wider than private happens without an explicit, confirmed
+  choice** in an interactive session.
+- **P3. The user is never told something untrue** about what was sent, who can
+  see it, or who was invited. When the extension can't know, it says so.
+- **P4. pi keeps working.** No failure of Delta, the network or the extension
+  may stop, block or crash a pi session, or change what the agent does, except
+  where this document says so (S7.4, S9.3).
+- **P5. The thread matches the session.** Every recordable message and tool
+  call of a syncing session appears in its thread once, in order.
+
+## 3. Turning it on and off
+
+- **S3.1** The extension is loaded in every pi session unless `enabled` is
+  `false` in `~/.pi/agent/delta.json` or `PI_DELTA=0` is in the environment.
+  `PI_DELTA=1` overrides the file. Turned off, it adds no command, shows
+  nothing, writes nothing and runs nothing.
+- **S3.2** Loaded is not syncing. A loaded extension sends nothing until the
+  session's mode (section 4) or the user says so.
+- **S3.3** A session without a session file (`--no-session`) is never
+  recorded, journalled or synced. `/delta` says why.
+- **S3.4** When two pi processes have the same session open, only the first
+  syncs it. The second does nothing and `/delta` there says which process
+  owns the session.
+- **S3.5** Where `delta` isn't installed, the extension sends nothing and
+  shows no error or notice, and pi prints nothing about unsent records when
+  it exits, also in a repository that opted in to syncing. The session's
+  records are still journalled (S6.1); its subagents aren't recorded or
+  journalled (limit: L15.17). The footer shows the not-connected state, and
+  `/delta status` says that `delta` can't be run.
+- **S3.6** A malformed `delta.json`, or a bad value in it, produces one
+  warning naming the problem, and the default is used for that value.
+
+## 4. Modes: what decides whether a session syncs
+
+- **S4.1** Every session has one of three modes:
+  - `manual`: nothing is sent until the user runs `/delta share`.
+  - `private`: the session syncs, and only the user can see the thread.
+  - `organization`: the session syncs, and the user's organization can see
+    the thread.
+- **S4.2** A repository chooses its mode in `.delta/settings.json` at the
+  checkout root (`threads.mode`, and optionally `threads.organization`). The
+  extension reads this file and must never create or change it.
+- **S4.3** Without that file, or when it names no mode, the mode is `manual`.
+  `defaultMode` in `~/.pi/agent/delta.json` can make it `private` for every
+  checkout on the computer. It can't make it `organization`.
+- **S4.4** Outside a Git checkout that has a remote, the mode is `manual`
+  whatever either file says.
+- **S4.5** An invalid `.delta/settings.json` means `manual`, with a warning
+  that says what is wrong.
+- **S4.6** The mode is decided when a session starts and applies to new
+  sessions. A session that already has a thread keeps syncing when its
+  repository's setting later becomes `manual` or invalid. `/delta status` and
+  a one-time notice must say that this is happening and that `/delta pause`
+  stops it.
+
+## 5. What is sent
+
+- **S5.1** For a syncing session the thread receives, in the order they
+  happened: the user's prompts, the model's thinking and replies, each tool
+  call with its input, and each tool result with its output, including
+  images.
+- **S5.2** Tool output beyond `toolOutputLimit` bytes per call is cut off, and
+  the record says that it was.
+- **S5.3** A reply's thinking and text appear in the thread while the model
+  writes them, updated at most every `streamIntervalMs` and less often as the
+  reply grows. `streamIntervalMs: 0` turns this off. Whether or not any
+  update got through, the thread must end up showing exactly the finished
+  message.
+- **S5.4** A session that starts syncing partway through (a `manual` session
+  shared later) sends its earlier conversation too, from the point the
+  extension was first loaded in it (S6.1, S14.4).
+- **S5.5** With a syncing session in a Git checkout that has a remote, the
+  checkout's files sync with the thread in both directions: tracked,
+  uncommitted and untracked files, but not Git-ignored ones. A teammate's edit
+  in the thread changes the files in the working tree.
+- **S5.6** When the checkout can't be synced, the conversation still is, and
+  the footer and one notice say that files aren't. Where the cause can pass
+  by itself (S6.2), syncing the checkout is tried again as reconnecting is,
+  and the notice says so; while the session is shown as not connected it
+  gives no notice of its own.
+- **S5.7** Nothing else is sent: not pi's settings, credentials or
+  environment, and not files outside the checkout.
+
+## 6. Not losing anything, not sending anything twice
+
+- **S6.1** Every record is written to a journal on this computer before it is
+  sent, in every mode, also while paused or offline. Journals are plain text
+  under `~/.pi/agent/delta/`.
+- **S6.2** Being offline, signed out, or without the Delta app must not lose
+  records. They are sent, in order, when the connection returns. A failure
+  that can pass by itself (Delta can't be reached, `thread watch` or
+  `thread append` exiting, an error Delta marks as retryable) never ends in
+  a state that needs the user: the session keeps trying to reconnect for as
+  long as it runs, waiting longer after each try up to one minute, also
+  when nothing is queued, and sends what is queued once it succeeds. Only a
+  failure that can't pass by itself (signed out, an unsuitable `delta`
+  version, a refusal Delta marks as not retryable) needs the user.
+- **S6.3** A pi process that is killed at any moment must not cause a record
+  to be lost from the thread or to appear in it twice once the session is
+  resumed. Two crashes in a row must not either. (Limits: L15.1, L15.2.)
+- **S6.4** When pi exits, it waits up to `shutdownFlushMs` for Delta to
+  acknowledge what is queued, and not at all when waiting can't help
+  (offline, signed out, paused, not syncing, or a refusal can't be noted in
+  the journal); nor for a subagent's records when the session that started
+  it can't send for one of these reasons. Anything still unsent is
+  reported in one line on stderr, except where `delta` can't be run
+  (S3.5), and sent when the session is resumed.
+- **S6.5** If Delta ended a turn while pi was gone and therefore refuses the
+  rest of it, the rest is recorded again as a new turn, with the same messages
+  and tool calls. The user is told once, and told that Delta ended the turn
+  early only when pi knows it: Delta refused part of the turn, or part of it
+  was never handed to Delta. Otherwise the notice says that what Delta may
+  not have had is recorded again. This includes agent output that was
+  handed to Delta before pi exited and whose answer pi never read: Delta
+  answers a record sent twice the same way whether it stored or refused it,
+  so such output is recorded again, and whatever Delta already had stays as
+  it was (a message replaces itself; an update to a tool call it has is
+  refused and dropped). (Limit: L15.1.)
+- **S6.6** Recording old content again must not interrupt a turn that
+  somebody else is running in the thread, and neither may anything Delta
+  hasn't acknowledged that is sent after the connection to Delta was lost
+  and regained, by the same pi process or by a later one that opens the
+  session: a turn an earlier pi process left unsent, and records that were
+  handed to a `thread append` that then failed or was stopped (handing a
+  record over isn't sending it). It waits until no turn is running, or until
+  the user starts a new run in pi, which takes the thread over anyway. The
+  session's own turn that is still running in Delta isn't somebody else's.
+  After a refusal, only a view of the thread taken after it counts.
+  `/delta status` says when records wait for this. (Limit: L15.3.)
+- **S6.7** If the session's local state and Delta disagree in a way that can't
+  be repaired in place, the session continues in a new thread and the user is
+  told. Nothing unsent is dropped.
+- **S6.8** The journal of a session that never got a thread is deleted after
+  `journalRetentionDays` without changes. Nothing in Delta is ever deleted by
+  the extension, and the journal of a session that has a thread is never
+  deleted by this rule, nor are the files of a recorded subagent while its
+  journal holds records that weren't sent (S11.8), thread or not, for as
+  long as the files of the session that started it are kept.
+- **S6.9** Durability across a power failure or a full disk isn't promised. A
+  journal that can't be written is reported as an error.
+
+## 7. Working with other people
+
+- **S7.1** What other participants say in the thread appears in pi's
+  transcript as a Delta block and is added to the agent's context.
+- **S7.2** Other people's activity never starts a run of the agent. Whoever
+  sends a prompt in Delta runs it with their own agent.
+- **S7.3** Activity that arrives while the agent is working is held, with a
+  notice, and added when the run finishes. It doesn't steer the run.
+- **S7.4** When someone else takes over the turn in Delta, pi's run stops.
+  Output pi produces after that point isn't in the thread, as Delta intends,
+  and a notice says so. The pi session keeps it.
+- **S7.5** Each item of others' activity is delivered to the agent once, also
+  across reconnects and restarts.
+- **S7.6** `remoteActivity: "off"` keeps others' activity out of the agent's
+  context entirely.
+- **S7.7** The session's own records never come back to it as others'
+  activity.
+
+## 8. Sharing
+
+- **S8.1** `/delta share` in an interactive session asks who should see the
+  session, with "only me" first. Sharing with the organization and inviting
+  people each need a confirmation whose default answer is no, however the
+  target was given. Declining changes nothing.
+- **S8.2** Without a UI, as in `pi -p`, `/delta share` needs its target as an
+  argument and doesn't ask for confirmation.
+- **S8.3** Before confirming, the user is told what the audience will see:
+  the conversation, and the checkout's files only where files sync.
+- **S8.4** `/delta share` in a `manual` session creates the thread and starts
+  syncing. `/delta share private` does so without making it visible to anyone
+  else.
+- **S8.5** `/delta unshare` and `/delta share private` make the thread
+  private. They must report success only when Delta has confirmed that the
+  thread is private now, including when it was shared from the Delta app or
+  another session. Confirmed means that Delta reports the thread private;
+  that Delta accepted the unshare and then doesn't report it visible to the
+  organization; or that a thread this session created private has no Cloud
+  record yet, so nobody can have shared it. When that can't be confirmed,
+  whatever the reason (including pi shutting down meanwhile), they say that
+  the thread may still be visible to the organization.
+- **S8.6** After an invitation the user is told, address by address, who was
+  invited and who wasn't, with Delta's reason. If nobody was invited, the
+  command is reported as failed.
+- **S8.7** Unsharing doesn't stop syncing and doesn't remove invited people.
+  The command's message says both.
+- **S8.8** `/delta status` shows the thread's link and who can see it, as
+  Delta reports it at that moment.
+- **S8.9** `/delta share` and `/delta unshare` are about the thread the
+  session had when the command started. If the session continues in a new
+  thread (S6.7) before the command finishes, the command sends Delta
+  nothing more about the earlier thread, not even a retry, and nothing
+  Delta says about the earlier thread is taken as the new thread's link or
+  audience, by the command or by `/delta status`. The command then reports
+  failure with no link or visibility of its own. Its message says what
+  Delta had already reported about the earlier thread, with that thread's
+  link where it is known: shared with the organization, or that it could
+  not be shared and why; each address's result of an invitation, or that
+  the invitation could not be sent and why; confirmed private, or not
+  confirmed, so that it may still be visible to the organization. It then
+  says that the session has since continued in a new thread, for an
+  invitation to run `/delta share` again to invite the same people to the
+  new thread, and that `/delta status` says who can see the new thread.
+  This holds also when pi is shutting down meanwhile.
+
+## 9. Pausing
+
+- **S9.1** `/delta pause` stops sending and file sync for the session it is
+  run in. While paused, nothing said in that session reaches Delta by any
+  path.
+- **S9.2** What is said while paused is kept on this computer, across
+  restarts, and is sent when the user runs `/delta resume`. Pausing is
+  therefore a delay, not a way to keep something out of the thread
+  (S14.6).
+- **S9.3** A pause requested while the agent is working takes effect when the
+  run finishes, so the thread doesn't end in the middle of a turn. The command
+  says so.
+- **S9.4** `/delta resume` also retries after an error, and tries to
+  reconnect at once while Delta can't be reached.
+
+## 10. Attributing file edits
+
+- **S10.1** With `attributeEdits` on, `delta blame` on a file of a synced
+  checkout names the pi tool call that made each edit.
+- **S10.2** This applies to every tool call except pi's read-only `read`,
+  `grep`, `find` and `ls`.
+- **S10.3** Attribution needs Delta to be told before the tool runs, so pi
+  waits for one `delta` command before each such tool call: tens of
+  milliseconds normally, never more than one second. After that the tool runs
+  anyway and that call may go unattributed. (A subagent's first tool call can
+  wait longer: S11.7.)
+- **S10.4** A tool call is never delayed when attribution can't work: the
+  setting is off, the session isn't syncing, is paused, or the checkout's
+  files aren't syncing.
+- **S10.5** Repeated failures turn attribution off for the rest of the session
+  with one notice. `/delta status` says whether edits are being attributed.
+- **S10.6** No edit may be attributed to a tool call that had already ended.
+  When Delta can't be told that a call ended, it is told again, with the
+  time the call ended, until it can be: a reconnect while it is being told
+  tells it again. Until then the user has been told once, and `/delta
+  status` doesn't say attribution is on, and says so if it has been turned
+  off after errors meanwhile. (Limit: L15.15.)
+
+## 11. Subagents
+
+- **S11.1** With `recordSubagents` on, each subagent that a syncing session
+  starts is recorded as a child thread of the session's thread: its prompt,
+  thinking, replies, tool calls and results. Two sessions in one pi process
+  each record their own subagents.
+- **S11.2** Whether a subagent is recorded is decided when it starts and never
+  changes. Started while its parent session is syncing and not paused, it
+  records until it finishes, whatever the parent does afterwards, including
+  `/delta pause`: a subagent's thread is a separate conversation. Started
+  while the parent is paused or not syncing, it records nothing, keeps no
+  journal, and gets no thread later.
+- **S11.3** A child thread is visible to whoever can see its parent. The
+  extension never shares or unshares a child on its own.
+- **S11.4** Edits a subagent makes in the parent's checkout sync through the
+  parent, and are attributed to the subagent's tool call, not to the parent's
+  call that started it.
+- **S11.5** Every subagent's turn is ended in Delta however the subagent
+  ends: finished, aborted, failed, or cut off by pi exiting. A subagent run
+  that pi resumes continues the same child thread, and so does a prompt
+  that reaches a subagent while its recording is closing (a retry right
+  after its run). What a subagent said is sent also after the directory it
+  worked in is gone (a cancelled `worktree: true` subagent).
+- **S11.6** Recording subagents changes nothing in how they are set up or
+  run. A failure to record one never stops it or changes what it does, and
+  produces at most one notice per session. A subagent whose prompt pi
+  refuses before it runs leaves nothing behind.
+- **S11.7** A subagent's thread is set up when the subagent starts, and its
+  first tool call often comes before that is done. So that the call's edits
+  can be attributed (S11.4), a tool call that could write files waits for the
+  setup (the connection, and the session's worktree being attached to the
+  subagent's thread), and then runs whether or not it finished. The whole
+  wait for one tool call, the setup and telling Delta that the call started
+  together, is at most five seconds. Tool calls of a subagent that isn't
+  recorded, or whose edits can't be attributed (pi's read-only tools,
+  `attributeEdits` off, its edits don't sync), never wait for the setup, and
+  a waiting call stops waiting once the session's files no longer sync
+  (`/delta pause`). No call is told to Delta as started after it ended.
+  (Limit: L15.18.)
+- **S11.8** What a subagent said that wasn't sent before pi exited is sent
+  the next time its parent session is opened. pi reports the number in one
+  line on stderr when it exits, except where `delta` can't be run (S3.5);
+  records Delta refuses for good are reported as not going to be sent. Such
+  a subagent's recording closes as soon as nothing of it is left to send,
+  also when Delta had already ended its turn or had everything it left: no
+  `delta` process stays for it, and `/delta status` doesn't count it as
+  recording.
+- **S11.9** A subagent's session file opened directly as a pi session isn't
+  recorded as a thread of its own, whether or not the subagent was recorded,
+  and `/delta` says that it is a subagent's session. A subagent's session is
+  recognised by the state its recording left, or by its file being in the
+  subagents package's sessions directory (under `PI_SUBAGENTS_DIR`). Opening
+  it changes nothing in that state. (Limit: L15.16.)
+- **S11.10** When the session continues in a new thread (S6.7), a subagent
+  that already has a child thread keeps recording into it, under the
+  session's earlier thread; subagents started afterwards are children of
+  the new one. A subagent's identity belongs to one parent thread in Delta
+  for good.
+
+## 12. What the user sees
+
+- **S12.1** The footer shows `Δ` followed by the session's state, as one
+  symbol or in words (`footer`). It distinguishes: syncing; syncing without
+  files; syncing with the thread visible to the organization; connecting; not
+  connected; paused; and a problem that needs the user (signed out, an
+  unsuitable `delta` version, an error that can't pass by itself). While
+  Delta can't be reached it shows not connected, from the first command or
+  connection that fails and while it tries to reconnect. It is redrawn as
+  soon as what it shows changes, including who can see the thread after
+  `/delta share`, `/delta unshare` or anything that asks Delta, and when
+  the connection is back after Delta couldn't be reached. From the moment
+  the user confirms sharing with the organization it shows the thread as
+  visible to the organization, before Delta has answered; if the share
+  fails it shows what Delta then reports, or stays that way until Delta can
+  be asked.
+- **S12.2** `/delta status` gives, in words: the mode and why, whether the
+  session is syncing, the thread's link and audience, the state of file sync
+  and edit attribution, subagent threads, the number of records waiting, and
+  any error with what to do about it. While Delta can't be reached it says
+  that the session isn't connected, and that what is queued is sent when it
+  reconnects. A subagent counts as having a thread only once its thread
+  exists, and as recording only while it is running or has something to
+  send; subagents whose thread Delta couldn't create are counted apart,
+  with the number of their records waiting.
+- **S12.3** A notice is shown once per cause, not once per occurrence. Delta
+  being out of reach brings at most one notice per outage.
+- **S12.4** Every error message names what failed and, where there is one, the
+  action that fixes it.
+
+## 13. Not getting in the way
+
+- **S13.1** No pi event waits on Delta, with three exceptions: a tool call
+  may wait up to one second (S10.3), a subagent's tool call may wait up to
+  five seconds while its thread is set up (S11.7), and exiting may wait up to
+  `shutdownFlushMs` (S6.4).
+- **S13.2** A session that isn't syncing exits as fast as one without the
+  extension. A syncing one adds no more than the wait in S6.4.
+- **S13.3** No `delta` process started by a session outlives it. Processes
+  left behind by a pi that was killed are cleaned up by the next pi that
+  opens any session, those of the session it opens before it connects, and
+  only processes this extension started are ever stopped. A command that is
+  stopped is stopped with whatever it started, so a `deltaBinary` may be a
+  wrapper script (limit: L15.19).
+- **S13.4** `/reload`, `/new`, `/resume` and `/fork` leave exactly one set of
+  `delta` processes for the session that is then current.
+- **S13.5** No error in the extension may reach pi as an uncaught error.
+
+## 14. Out of scope
+
+These are deliberate, not defects.
+
+- **S14.1** pi's `!` and `!!` shell commands, compaction and branch
+  summaries, and other extensions' custom messages aren't recorded.
+- **S14.2** Tool calls made from inside another tool aren't recorded
+  separately.
+- **S14.3** pi can't join a thread that somebody else started, and a session
+  can't be attached to an existing thread.
+- **S14.4** Anything said in a session before the extension was first loaded
+  in it isn't sent.
+- **S14.5** The extension doesn't write `.delta/settings.json` or register
+  itself with `delta integration`.
+- **S14.6** There is no way to drop what was said while paused. Resuming sends
+  it.
+- **S14.7** Other people's messages in a subagent's thread are ignored.
+- **S14.8** The extension never deletes or archives a thread.
+
+## 15. Limits
+
+These follow from how Delta or pi work. The extension can't remove them, only
+say that they exist.
+
+- **L15.1** Delta refuses an update to a tool call once a turn that has ended
+  stored the call, in every later turn. If a turn ends between a tool call's
+  start reaching Delta and its result doing so (pi killed in between, pi
+  exiting while Delta can't be reached, or a teammate taking the turn over
+  while it was being recorded again), the thread shows the call as cancelled,
+  without its result. The pi session still has it.
+  Recording again what Delta may already have (S6.5) can add a turn that
+  shows nothing new.
+- **L15.2** A streamed update that was sent just before a crash stays in the
+  thread although pi never stored that message.
+- **L15.3** Delta has no way to start a turn only if none is running. A
+  teammate who starts a turn in the instant after the extension saw the thread
+  idle can have it taken over by content recorded again under S6.5.
+- **L15.4** If a later turn had already been handed to Delta before pi
+  exited, content recorded again under S6.5 appears after it, out of order.
+- **L15.5** Delta credits an edit to every tool call that was running when it
+  was made. When several tool calls that can write files run at once, each is
+  named for the others' edits.
+- **L15.6** Text of a reply that follows a tool call in the same message, and
+  tool calls themselves, appear when the message ends, not while they stream.
+  A reply stops updating once it passes 65,536 characters: what was already
+  shown stays until the finished message replaces it. Streaming also pauses while other records are waiting to be
+  sent.
+- **L15.7** The footer's audience is what the session last learned. A share
+  made in the Delta app shows after the next command that asks Delta.
+- **L15.8** Delta has no command that lists who was invited, so `/delta
+  status` can't show it.
+- **L15.9** A checkout is bound to the first Delta worktree it was synced
+  with. Two sessions in one checkout share it.
+- **L15.10** Edits by a subagent that works in its own worktree reach Delta
+  only when its changes are applied to the parent's checkout, and aren't
+  attributed to its tool calls.
+- **L15.11** After `/delta pause` in the parent, a subagent that is already
+  running keeps recording its conversation (S11.2), but its file edits wait
+  for `/delta resume`, because file sync belongs to the parent, and those
+  edits aren't attributed.
+- **L15.12** While it runs, each recorded subagent adds two `delta`
+  processes.
+- **L15.13** With subagents recorded, the parent's tool call that starts them
+  isn't named for their edits (S11.4). An edit a subagent makes while its own
+  tool call couldn't be registered with Delta is then attributed to no tool
+  call.
+- **L15.14** A subagent started while its parent session has no thread and
+  can't get one (offline throughout) is sent only after the session has been
+  closed and opened again.
+- **L15.15** While Delta can't be told that a tool call ended (S10.6), edits
+  made in the checkout are credited to that call, until Delta can be told or
+  pi exits.
+- **L15.16** pi marks a subagent's session file only by where it is: its
+  header names a parent session as pi's own forks do. A subagent that was
+  never recorded is therefore recognised (S11.9) only while
+  `PI_SUBAGENTS_DIR` is set, as `extensions/subagents.ts` sets it, and only
+  in that directory; a copy of its file opened from elsewhere is recorded
+  like any session.
+- **L15.17** Whether `delta` can be run is learnt from the session's first
+  try to reach Delta. A subagent started before that try fails is recorded
+  into its journal, and kept like any subagent's unsent records (S6.8),
+  though nothing about it is printed at exit (S3.5).
+- **L15.18** A subagent's thread can't be set up before the session knows
+  whether it syncs, which it learns by examining the checkout in the moment
+  after pi starts. A subagent's tool call made in that moment doesn't wait
+  (S11.7) and its edits are attributed to no tool call. A subagent starts
+  only from a reply of the session's model, which comes later than that, so
+  this isn't expected to happen.
+- **L15.19** pi finds what a `deltaBinary` wrapper script started only when
+  it stops the wrapper. After pi was killed, the next pi recognises a
+  process it left only while that process is the wrapper itself, run by
+  `sh`, `bash`, `dash`, `zsh`, `ksh` or `mksh` as a `#!` line runs it. A
+  `delta` whose wrapper has already exited, or whose wrapper is in another
+  language, can't then be told apart from one somebody else runs, so it is
+  left running.
+
+## 16. Where the code doesn't yet meet this document
+
+Kept current until empty. As of 2026-12-11:
+
+- **S6.2, S12.1** When only `thread append` keeps failing while everything
+  else about Delta works, the session reconnects, fails and starts over
+  about every half minute: the tries don't spread out to one a minute, and
+  the footer shows the session as syncing for an instant each time. Seen
+  only with a stand-in that fails that one command.
+- **S11.1, S12.2** Subagents are recorded only if something else has made
+  the subagents package set up the list of extensions it gives a subagent
+  before the session starts. In this repository's pi setup the subagent
+  telemetry extension does that as it loads. Without it no subagent is
+  recorded, and `/delta status` says the subagents package isn't loaded
+  when it is.
+
+## 17. What has been checked against Delta itself
+
+Everything above is covered by tests that run against a stand-in for `delta`.
+Against the real service, through pi, as of 2026-12-11:
+
+- **Checked:**
+  - On pi 1.9.1, on 2026-12-11, in a short run: a turn with a tool call,
+    recorded once each and in order, and finished; the footer going from
+    not connected through connecting to syncing (S12.1); resuming the
+    session, and `/reload`, each followed by a turn in the same thread with
+    nothing recorded twice, `/reload` leaving one set of `delta` processes
+    in place of the old one (S13.4); one `dispatch` subagent recorded as a
+    private child thread, under the private session thread, with its prompt
+    and answer, with the `dispatch` call in the session's thread (part of
+    S11.1; the private case of S11.3); and pi exiting within a second while
+    syncing (the syncing case of S13.2) with none of its `delta` processes
+    left running (S13.3). `subagent-telemetry.ts` wasn't loaded. With
+    nothing creating the subagents package's registry of child extensions,
+    `/delta status` said subagents weren't recorded, so the session was
+    resumed with a stand-in that creates the registry as pi loads its
+    extensions, and the rest of the run, including the one subagent, had it
+    loaded. The tool-call turn, the footer going to syncing and the first
+    exit ran without it. No subagent was run without it. Everything else in
+    this list was checked on pi 1.8.0, and only the parts named in this
+    entry were done again on 1.9.1.
+  - Recording, resume, crash recovery, takeover, others' activity, pause,
+    the session lock, `/reload`, `/new`, file sync, and exit times with and
+    without syncing (S13.2).
+  - A repository that hasn't opted in (section 4), organization mode from
+    `.delta/settings.json`, and running without `delta` (S3.5).
+  - Streaming a reply, and clearing a streamed block that the finished
+    message empties or replaces (S5.3).
+  - Recording again what Delta refused or may have refused, with nothing
+    shown twice (S6.5, L15.1), and continuing in a new thread (S6.7).
+  - Waiting for a teammate's turn (S6.6) after a fresh refusal, for records
+    never handed to Delta, and for records handed to a `thread append` that
+    then failed or was left behind by a killed pi; and that a run the user
+    starts in pi isn't held back.
+  - Sharing with the organization, unsharing as S8.5 confirms it (also a
+    thread shared from outside the session and one not yet uploaded), the
+    confirmations declining by default (S8.1), and invitations with their
+    result per address (S8.6).
+  - Edit attribution through pi, for a session and for a subagent (section
+    10, S11.4), and a "tool call ended" message told again (S10.6).
+  - Subagents: several at once, one cut off by pi being killed, a cancelled
+    `worktree: true` one (S11.5), one started while paused or in a
+    repository that hasn't opted in (S11.2), unsent records (S11.8), and a
+    subagent's session file opened directly (S11.9). Setting up a subagent's
+    thread took about one second (0.85 to 1.25 s in eight runs), which is
+    about when its first tool call comes; a call that had to wait waited as
+    S11.7 says.
+  - Stopping a killed pi's `thread append` before a new one starts, and
+    stopping everything that a `sh` or `bash` wrapper script named `delta`
+    started, when pi exits normally and from the next pi after one was
+    killed, while leaving alone a `thread watch` run by hand (S13.3).
+  - The footer being redrawn after `/delta share`, `/delta share private`,
+    `/delta unshare`, a status read that learns of a share made elsewhere,
+    and a pause cancelled before its run ended, in symbols and in words
+    (S12.1).
+  - The subagent counts of `/delta status`, with subagent threads that
+    couldn't be created and with one that was (S12.2), and both notices
+    after recording again (S6.5).
+- **Checked only with a stand-in that makes `delta` fail on request:** being
+  signed out, an unsuitable `delta` version, and being offline, including
+  reconnecting without the user after more than three minutes, with records
+  queued and with none, after which the records arrive once and file sync
+  and edit attribution work again (S6.2, S9.4, S12.1); only `thread append`
+  failing (see section 16); and the warning that a thread may still be
+  visible when an unshare fails before, at or after `thread unshare` (S8.5).
+  Real network loss, a stopped Delta app and a real sign-out weren't tried.
+- **Checked only with a stand-in that holds `delta`'s answer back:** a
+  sharing command that finds the session has continued in a new thread
+  (S8.9). Against Delta the two would have to coincide by chance.
+- **Not yet checked:** the footer after an idle session's `thread append`
+  is running again, the message of a share that fails, and `/delta status`
+  not naming a teammate's turn while offline (all three fixed after the
+  runs on pi 1.8.0, and not tried in the run on 1.9.1); clearing the
+  streamed text of a run that failed, streamed thinking (S5.3); unsharing a
+  thread that was shared from the Delta app (it was shared with the `delta`
+  tool instead), unsharing where Delta has the thread but answers that it
+  isn't shared, the S8.5 warning when Delta hasn't finished uploading the
+  thread or when pi is shutting down; a wrapper given as `deltaBinary` in
+  `delta.json` (it was put on `PATH` as `delta`), stopping a wrapper's
+  processes when pi exits without shutting down, a wrapper in `dash`,
+  `zsh`, `ksh` or `mksh`; file sync being started again while the session
+  stays connected (S5.6); and, on pi 1.9, whatever the 1.9.1 entry above
+  doesn't name.
+- **Seen once and not explained:** attaching the checkout to the new thread
+  of S6.7 failed straight after the thread was created (Delta answered that
+  remote synchronization wasn't enabled). The session carried on without
+  file sync as S5.6 says, and opening it again attached the checkout. Two
+  repeats didn't show it.
+- **Can't be checked with one account:** what an invited person or another
+  member of the organization sees, and a real second person taking over a
+  turn (simulated with a second producer on the same account).

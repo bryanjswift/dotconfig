@@ -1,0 +1,20 @@
+{
+  "issue": 9,
+  "title": "Split store.ts by concern",
+  "baseTests": {
+    "waived": "The split moves what the tests import out of store.ts and leaves no file that only re-exports, so the branch's tests can't load against the new code unchanged. The gate still requires every existing test to be present and passing, and accepts a changed test file only when nothing but its imports changed or its diff has been read."
+  },
+  "require": {
+    "maxLines": {
+      "store.ts": 950
+    }
+  },
+  "ack": {
+    "config/pi/extensions/delta/test/store.test.ts": "aafe5f4b968e5c39"
+  },
+  "review": {
+    "head": "a9ddbe62b9e752177c1958e303c580981a4def2f",
+    "by": "Gemini 4 Neon at high thought level; the author was Claude Sonnet 5.5. An earlier head was reviewed by Codex (gpt-6.2-sol).",
+    "summary": "A pure move of the source: all 52 top-level declarations of the old store.ts appear once, byte for byte, in store.ts, lock.ts, housekeeping.ts and files.ts, with no run-time import cycle and no file that only re-exports. The first review rejected an earlier head because test/store.test.ts had not been split as the issue asks; it now is. The accepted change to test/store.test.ts: the lock and housekeeping tests moved literally to test/lock.test.ts and test/housekeeping.test.ts with their setup repeated, and in two tests that load the lock in a child process the path 'store.ts' became 'lock.ts' and the variable storeUrl became lockUrl. Two notes without consequence: the new test files keep the temporary folder prefix pi-delta-store-, and PS_ENV is now exported."
+  }
+}

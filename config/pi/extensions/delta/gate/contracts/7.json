@@ -1,0 +1,9 @@
+{
+  "issue": 7,
+  "title": "Move the narrow parts out of session.ts",
+  "review": {
+    "head": "7870a7eccbad83d9e598a9e3b5d5f66bd92e57a5",
+    "by": "Codex (gpt-6.2-sol, high reasoning effort); the author was Claude Opus 5.5",
+    "summary": "No change in what the footer shows, how a reply is recorded or how sharing behaves. Three differences were accepted: FOOTER_MARK and describeInvite are no longer exported from session.ts, which nothing imported from there, and the promises share() and unshare() return settle a few microtasks later."
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "issue": 18,
+  "title": "An answer about the old thread is applied after the session moves to a new one",
+  "require": {
+    "failsOnBase": true,
+    "defectGone": ["S12.2, S6.7"]
+  },
+  "ack": {
+    "config/pi/extensions/delta/test/sharing.test.ts": "c382bda8697b92e2",
+    "config/pi/extensions/delta/test/unshare.test.ts": "b9d618b2e15fd6fc"
+  },
+  "review": {
+    "head": "4c496837d3f63d29b92bbe457d51b60995c67c58",
+    "by": "Gemini 4 Hydrogen at high thought level, reading the code without running it; the author was Claude Opus 5.5. An earlier head was reviewed by Codex (gpt-6.2-sol), which ran its scenarios against the stand-in.",
+    "summary": "The first review rejected the earlier head for four faults it reproduced: a status refresh could overwrite the new thread's link and audience; a command could still act on the old thread after the move; the message after a move left out what Delta had reported; a shutdown could hide the move. The second review traced each and found it gone on every path, found no change for a session that doesn't move, and found S8.9 accurate. The test files are accepted because both only gained tests: no existing line changed. Accepted as they are: after a move, a command waiting out a retry delay returns only when the delay ends; and a thread confirmed private that someone shares again from the Delta app during the wait for its link is still reported as confirmed private. A duplicated comment above call() in session.ts is removed on the branch after the merge. The review listed paths with no test of their own, kept on the issue for requirements without tests."
+  }
+}
