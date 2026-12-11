@@ -4,6 +4,8 @@
 // 6.6) goes ahead of it, and nothing is released while paused (section 9.1).
 
 import assert from 'node:assert/strict';
+import {appendFileSync, readFileSync, writeFileSync} from 'node:fs';
+import path from 'node:path';
 import {describe, it} from 'node:test';
 import type {DeltaSession} from '../session.ts';
 import {
@@ -16,7 +18,9 @@ import {
   FAST_TIMING,
   type FakeDelta,
   inside,
+  newSession,
   privateSession,
+  REPO_CHECKOUT,
   type RecordingHost,
   records,
   simpleRun,
@@ -129,6 +133,84 @@ async function stoppedWhileWaiting(fake: FakeDelta, sessions: DeltaSession[]) {
   assert.equal(session.pause().ok, true);
   await waitFor(() => session.status().connection === 'paused', 'paused');
   assert.equal(s.sender, undefined, 'still sending');
+  return {session, host, thread};
+}
+
+/**
+ * An earlier pi left a title it hadn't handed to Delta and, after it, a whole
+ * turn it journalled while offline, while a teammate's turn runs. Once the
+ * watch has reported that turn, only the title can be sent, and the turn
+ * waits; Delta's receipts are held, so a pause's drain stays open until the
+ * test lets the title's receipt through. No record is refused on the way.
+ */
+async function titleDrainWhileWaiting(
+  fake: FakeDelta,
+  sessions: DeltaSession[],
+) {
+  const a = newSession(fake, {
+    checkout: REPO_CHECKOUT(fake.root),
+    pid: 3_999_960,
+  });
+  try {
+    await connected(a.session);
+  } finally {
+    await a.session.shutdown();
+  }
+  const thread = fake.threadOf('session-1') as string;
+  const statePath = path.join(fake.stateDir, 'session-1.json');
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  const n = state.nextSequence as number;
+  const lines = [
+    {
+      sequence: n,
+      update: {sessionUpdate: 'session_info_update', title: 'Left title'},
+    },
+    {
+      sequence: n + 1,
+      turnSequence: n + 1,
+      update: {sessionUpdate: 'state_update', state: 'running'},
+    },
+    {
+      sequence: n + 2,
+      turnSequence: n + 1,
+      update: {
+        sessionUpdate: 'agent_message',
+        messageId: 'pi-m71',
+        content: [{type: 'text', text: 'answered offline'}],
+      },
+    },
+    {
+      sequence: n + 3,
+      turnSequence: n + 1,
+      update: {
+        sessionUpdate: 'state_update',
+        state: 'idle',
+        stopReason: 'end_turn',
+      },
+    },
+  ];
+  appendFileSync(
+    path.join(fake.stateDir, 'session-1.journal.jsonl'),
+    lines.map((l) => `${JSON.stringify({schemaVersion: 1, ...l})}\n`).join(''),
+  );
+  state.nextSequence = n + 4;
+  writeFileSync(statePath, JSON.stringify(state));
+  fake.teammateTurn(thread, 'running');
+  fake.script({receiptsHeld: true});
+  const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+  const s = inside(session);
+  await waitFor(
+    () =>
+      session.status().waitingForTurn &&
+      s.store.state.sentThrough >= n &&
+      s.threadSeen &&
+      !s.threadIdle,
+    'the title handed, and the turn waiting for the teammate’s',
+  );
+  assert.equal(s.store.state.guardFrom, n + 1);
+  assert.ok(s.store.ackedThrough < n, 'the title acknowledged already');
+  assert.equal(session.pause().ok, true);
+  await waitFor(() => s.pauseDraining, 'the pause draining');
   return {session, host, thread};
 }
 
@@ -468,6 +550,45 @@ describe('a run made while paused, resumed once the pause has stopped sending', 
         await waitFor(() => session.status().waitingForTurn, 'waiting again');
         waitsForTeammate(fake, thread);
         await newRunLetsRestGo(fake, session, host, 2);
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('a run made while the pause still sent leaves the rest waiting at resume once the pause has stopped sending (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await titleDrainWhileWaiting(
+          fake,
+          sessions,
+        );
+        const s = inside(session);
+        startRun(session, host);
+        heldAndWaiting(session);
+        endRun(session, host);
+        // The title's receipt leaves nothing that can be sent: the drain
+        // ends with it, and the pause stops the session's processes.
+        fake.script({});
+        await waitFor(() => session.status().connection === 'paused', 'paused');
+        assert.equal(s.sender, undefined, 'still sending');
+        assert.notEqual(s.store.state.guardFrom, undefined, 'not waiting');
+        assert.equal(session.resume().ok, true);
+        assert.notEqual(s.store.state.guardFrom, undefined, 'released');
+        await waitFor(() => session.status().waitingForTurn, 'waiting again');
+        assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
+        assert.deepEqual(dispositions(fake, 'answered offline'), []);
+        simpleRun(session, host, 'later prompt', 'later answer');
+        await allSent(session);
+        const at = (text: string) =>
+          records(fake).findIndex(
+            (r) =>
+              r.disposition === 'recorded' &&
+              (r.update as {content?: {text?: string}[]}).content?.[0]?.text ===
+                text,
+          );
+        assert.ok(at('answered offline') >= 0, 'the rest recorded');
+        assert.ok(at('answered offline') < at('next answer'));
+        assert.ok(at('next answer') < at('later answer'));
       } finally {
         fake.script({});
       }
