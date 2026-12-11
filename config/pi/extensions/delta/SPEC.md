@@ -522,15 +522,16 @@ Against the real service, through pi, as of 2026-12-11:
     session, and `/reload`, each followed by a turn in the same thread with
     nothing recorded twice, `/reload` leaving one set of `delta` processes
     in place of the old one (S13.4); one `dispatch` subagent recorded as a
-    child thread with its prompt and answer, with the `dispatch` call in the
-    session's thread (S11.1); and pi exiting within a second with nothing it
-    started left running (S13.2, S13.3). `subagent-telemetry.ts` wasn't
-    loaded, and the subagent was recorded only after a stand-in for it
-    created the subagents package's registry of child extensions as pi
-    loaded its extensions. Before that, with nothing creating the registry,
-    `/delta status` said subagents weren't recorded; no subagent was
-    recorded in this run without the stand-in. The rest of this list was
-    checked on pi 1.8.0 and wasn't repeated on 1.9.1.
+    private child thread, under the private session thread, with its prompt
+    and answer, with the `dispatch` call in the session's thread (S11.1,
+    S11.3); and pi exiting within a second while syncing (the syncing case
+    of S13.2) with nothing it started left running (S13.3).
+    `subagent-telemetry.ts` wasn't loaded. With nothing creating the
+    subagents package's registry of child extensions, `/delta status` said
+    subagents weren't recorded, so the one subagent was run with a stand-in
+    that creates the registry as pi loads its extensions. No subagent was
+    run without it. Everything else in this list was checked on pi 1.8.0,
+    and only the parts named in this entry were done again on 1.9.1.
   - Recording, resume, crash recovery, takeover, others' activity, pause,
     the session lock, `/reload`, `/new`, file sync, and exit times with and
     without syncing (S13.2).
@@ -582,7 +583,7 @@ Against the real service, through pi, as of 2026-12-11:
 - **Not yet checked:** the footer after an idle session's `thread append`
   is running again, the message of a share that fails, and `/delta status`
   not naming a teammate's turn while offline (all three fixed after the
-  last run against Delta); clearing the streamed text of a run that failed,
+  runs on pi 1.8.0, and not tried in the run on 1.9.1); clearing the streamed text of a run that failed,
   streamed thinking (S5.3); unsharing a thread that was shared from the
   Delta app (it was shared with the `delta` tool instead), unsharing where
   Delta has the thread but answers that it isn't shared, the S8.5 warning
