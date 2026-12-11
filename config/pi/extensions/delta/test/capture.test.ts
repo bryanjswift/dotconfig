@@ -363,6 +363,9 @@ describe('capture that is slow or failing', () => {
       const {session} = await mounted(fake, sessions);
       const waiting = session.onToolCall(call('a'));
       session.onToolEnd(ended('a'));
+      // The start takes half a second from when Delta logs it; the call
+      // has ended already, and its stop must not have run meanwhile.
+      await waitFor(() => commands(fake).length > 0, 'the start');
       await sleep(100);
       assert.deepEqual(commands(fake), ['start a']);
       await waiting;
