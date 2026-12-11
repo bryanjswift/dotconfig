@@ -95,12 +95,12 @@ describe('session lock', () => {
     const dir = mkdtempSync(path.join(tmp, 'race-'));
     const file = path.join(dir, 's.lock');
     writeFileSync(file, JSON.stringify({pid: 999_999}));
-    const storeUrl = pathToFileURL(
+    const lockUrl = pathToFileURL(
       path.join(import.meta.dirname, '..', 'lock.ts'),
     ).href;
     const at = Date.now() + 600;
     const code = `
-      const {acquireLockFile, pidAlive} = await import(${JSON.stringify(storeUrl)});
+      const {acquireLockFile, pidAlive} = await import(${JSON.stringify(lockUrl)});
       const [file, at] = process.argv.slice(1);
       while (Date.now() < Number(at)) {}
       const r = acquireLockFile(file, process.pid, {isAlive: pidAlive, startTime: () => undefined});
@@ -155,14 +155,14 @@ describe('session lock', () => {
   }, async () => {
     const dir = mkdtempSync(path.join(tmp, 'exec-'));
     const file = path.join(dir, 's.lock');
-    const storeUrl = pathToFileURL(
+    const lockUrl = pathToFileURL(
       path.join(import.meta.dirname, '..', 'lock.ts'),
     ).href;
     const sessionUrl = pathToFileURL(
       path.join(import.meta.dirname, '..', 'session.ts'),
     ).href;
     const code = `
-      const {acquireLockFile} = await import(${JSON.stringify(storeUrl)});
+      const {acquireLockFile} = await import(${JSON.stringify(lockUrl)});
       const {realProcessOps} = await import(${JSON.stringify(sessionUrl)});
       const r = acquireLockFile(process.argv[1], process.pid, realProcessOps);
       process.stdout.write(r.ok ? 'held' : 'refused');
