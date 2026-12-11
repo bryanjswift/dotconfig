@@ -694,6 +694,8 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         session.onMessageEnd(answer('held answer'));
         host.idle = true;
         session.onAgentSettled({aborted: false});
+        // Answered again before resume hands both runs to the append.
+        fake.script({watchTurnHeld: true});
         assert.equal(session.resume().ok, true);
         assert.equal(s.store.state.guardFrom, undefined, 'still waiting');
         fake.script({});
