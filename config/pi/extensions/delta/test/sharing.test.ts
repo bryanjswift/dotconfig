@@ -9,10 +9,8 @@ import type {DeltaSession} from '../session.ts';
 import {
   connected,
   type FakeDelta,
-  holdCli,
   inside,
   journalLines,
-  moveToNewThread,
   NO_CHECKOUT,
   newSession,
   privateSession,
@@ -23,6 +21,7 @@ import {
   waitFor,
   withFake,
 } from './helpers.ts';
+import {holdCli, moveToNewThread} from './new-thread.ts';
 
 describe('sharing', () => {
   it('journals without sending in manual mode, then drains on share (S5.4, S8.4, S8.6)', async () => {

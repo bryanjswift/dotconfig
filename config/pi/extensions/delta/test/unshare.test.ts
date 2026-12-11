@@ -10,9 +10,7 @@ import type {DeltaSession} from '../session.ts';
 import {
   FAST_TIMING,
   type FakeDelta,
-  holdCli,
   inside,
-  moveToNewThread,
   privateSession,
   repoSettings,
   simpleRun,
@@ -20,6 +18,7 @@ import {
   waitFor,
   withFake,
 } from './helpers.ts';
+import {holdCli, moveToNewThread} from './new-thread.ts';
 
 const MAY_BE_VISIBLE = /may still be visible to your organization/;
 
