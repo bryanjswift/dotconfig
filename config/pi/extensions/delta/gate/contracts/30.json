@@ -7,7 +7,8 @@
   },
   "waive": {
     "tests": {
-      "which subagents are recorded > does nothing without the subagents package’s registry (S11.6)": "It required that no recorder start and no registry be made where the subagents package hasn't made one yet. That is the cause of the defect this issue removes, so the fix has to break it. Its replacement in the same place checks the opposite: the registry is made, and the status says no subagents package was found."
+      "which subagents are recorded > does nothing without the subagents package’s registry (S11.6)": "It required that no recorder start and no registry be made where the subagents package hasn't made one yet. That is the cause of the defect this issue removes, so the fix has to break it. Its replacement in the same place checks the opposite: the registry is made, and the status says no subagents package was found.",
+      "formatStatus > counts subagent threads, or says why there are none (S12.2)": "One of its assertions pins the status text that blames the subagents package for not being loaded. After the fix that text is shown only where recording didn't start for another reason, so it is still the false statement the defect names and has to change. The test stays; only that assertion's expected text may change."
     }
   }
 }
