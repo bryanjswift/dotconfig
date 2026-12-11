@@ -1415,11 +1415,7 @@ export class DeltaSession {
     const mount = options.mount !== false;
     if (this.stopped) return false;
     if (this.conn === 'connected' && this.sender?.canSend) {
-      // Not while paused: a pause that a resume ended leaves the connection
-      // it made only to send up for the pause run since (S9.1).
-      if (mount && !this.mount && this.sendingAllowed()) {
-        this.startMountInBackground();
-      }
+      if (mount && !this.mount) this.startMountInBackground();
       return true;
     }
     if (!this.mode || !this.sendingAllowed()) {
@@ -2744,7 +2740,9 @@ export class DeltaSession {
   private async startMount(): Promise<void> {
     const threadId = this.store.state.threadId;
     const checkout = this.checkout;
-    if (!threadId || !checkout || this.mount || this.stopped) return;
+    // Whoever asks, never while the session may not send: a connection can
+    // be up while paused, between one pause's sending and the next (S9.1).
+    if (!threadId || !checkout || this.mount || !this.sendingAllowed()) return;
     const mount = new MountManager({
       cli: this.cli,
       checkout,

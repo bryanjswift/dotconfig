@@ -138,4 +138,47 @@ describe('/delta pause run again in the same moment as /delta resume', () => {
         fake.script({});
       }
     }));
+
+  it('restarts no failed mount while paused, and mounts again once resumed (S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        fake.script({receiptsHeld: true});
+        const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+        simpleRun(session, host, 'before pause', 'answer');
+        await waitFor(
+          () => session.status().mount.state === 'mounted',
+          'mounted',
+        );
+        assert.equal(session.pause().ok, true);
+        const s = inside(session);
+        await waitFor(() => s.pauseDraining, 'the pause sending');
+        // The mount fails for good in a way that can pass, so its restart
+        // is queued behind the pause's sending.
+        const failed = s.mount;
+        fake.script({receiptsHeld: true, mountFailTimes: 1000});
+        process.kill(fake.state().pids.mount.at(-1) as number, 'SIGKILL');
+        await waitFor(
+          () =>
+            failed.state === 'failed' &&
+            s.mountRestarts > 0 &&
+            s.mountRestartTimer === undefined,
+          'the restart queued',
+        );
+        assert.equal(session.resume().ok, true);
+        const connecting = s.opChain;
+        assert.equal(session.pause().ok, true);
+        await connecting;
+        assert.equal(s.mount, undefined, 'mounted while paused');
+        // Resumed while the second pause sends, on the same connection.
+        fake.script({receiptsHeld: true});
+        assert.equal(session.resume().ok, true);
+        await waitFor(
+          () => session.status().mount.state === 'mounted',
+          'mounted again',
+        );
+        assert.notEqual(s.mount, failed);
+      } finally {
+        fake.script({});
+      }
+    }));
 });
