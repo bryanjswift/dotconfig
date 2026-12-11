@@ -54,13 +54,21 @@ before changing how the extension talks to `delta`, when they are available.
 From `config/pi`:
 
 ```sh
-npm run check   # tsc
+npm run check   # tsc, then tsc again for this folder alone
 npm test        # the tests in test/, against the stand-in
 biome check extensions/delta README.md
 ```
 
 All three are clean before a commit. A test that fails once and passes when
 run again is a finding: find the cause before moving on.
+
+Node runs the tests by removing the type annotations from each file, without
+compiling it. So this folder can use only TypeScript that leaves working
+JavaScript once the types are removed: no `enum`, no `namespace` holding
+values, and no constructor parameter that declares a field
+(`constructor(private x: T)`). The folder's `tsconfig.json` turns on
+`erasableSyntaxOnly`, which makes the type check, and an editor, report any
+of these.
 
 Each test's title ends with the requirement or limit of `SPEC.md` that it
 checks, such as `(S6.5)` or `(S6.5, L15.1)`, and a new test says which one it

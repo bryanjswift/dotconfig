@@ -443,6 +443,13 @@ pi runs the TypeScript directly, so this is only for development. After
 npm run check
 ```
 
+This checks every extension, then checks `extensions/delta/` again with its
+own `tsconfig.json`. That one also rejects TypeScript that Node can't run by
+removing the types, such as `enum`, because the tests there run under Node
+without a compile step. The rule isn't on for the whole package because
+`@nicknisi/pi-subagents`, which `extensions/subagents.ts` imports as
+TypeScript source, uses such syntax.
+
 The pi packages are pinned in `devDependencies` to the installed pi version,
 so they provide the matching types. Update those pins when pi is upgraded.
 They are also `peerDependencies` with `"*"`: pi supplies them at runtime, and
