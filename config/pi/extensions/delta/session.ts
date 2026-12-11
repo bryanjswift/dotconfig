@@ -3070,6 +3070,9 @@ export class DeltaSession {
     const broken =
       (this.sender !== undefined && !this.sender.canSend) || this.linkDown();
     if (broken) this.queueTeardown();
+    // A connection that is kept isn't made again, and making one is what
+    // retries the `stop`s owed for tool calls (S10.6): retried here instead.
+    else if (this.conn === 'connected') void this.capture.retryOwed();
     if (
       (broken || !(this.conn === 'connected' && this.sender?.canSend)) &&
       this.conn !== 'connecting'
