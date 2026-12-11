@@ -228,7 +228,8 @@ async function titleDrainWhileWaiting(
  * A connected session whose run's start Delta has, then a pause asked for
  * while it runs, with Delta's receipts held: the run's reply and `idle` are
  * handed without an answer, and the pause, taking effect as the run ends,
- * drains for them. `answered` is how many receipts the append has printed.
+ * drains for them. `answered` is how many receipts the append has printed,
+ * and `appendPid` is its process ID.
  */
 async function drainingFirstRun(fake: FakeDelta, sessions: DeltaSession[]) {
   const paused = await firstRunPaused(fake, sessions, LONG_DRAIN);
@@ -265,7 +266,7 @@ async function firstRunPaused(
   session.onMessageEnd(answer('first answer'));
   host.idle = true;
   session.onAgentSettled({aborted: false});
-  return {session, host, thread, answered};
+  return {session, host, thread, answered, appendPid};
 }
 
 /**
@@ -751,7 +752,7 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         heldAndWaiting(session);
         endRun(session, host);
         assert.equal(session.resume().ok, true);
-        // Still saved as waiting, so status and exit say so until reconnected.
+        // Still saved as waiting, so the line at exit says so until reconnected.
         assert.notEqual(s.store.state.guardFrom, undefined, 'released');
         fake.script({});
         // A connection the held run asked for while the pause still sent
@@ -860,7 +861,7 @@ describe('a run made while paused, resumed once the pause has stopped sending', 
         runHeld(session);
         endRun(session, host);
         assert.equal(session.resume().ok, true);
-        // Still saved as waiting, so status and exit say so until reconnected.
+        // Still saved as waiting, so the line at exit says so until reconnected.
         assert.notEqual(s.store.state.guardFrom, undefined, 'released');
         await waitFor(() => session.status().waitingForTurn, 'waiting again');
         waitsForTeammate(fake, thread);
@@ -930,13 +931,9 @@ describe('a refusal from the append a pause is stopping', () => {
   it('notes nothing about a run made while paused (S6.5, S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
       try {
-        const {session, host, thread, answered} = await firstRunPaused(
-          fake,
-          sessions,
-          SLOW_STOP,
-        );
+        const {session, host, thread, answered, appendPid} =
+          await firstRunPaused(fake, sessions, SLOW_STOP);
         const s = inside(session);
-        const append = s.sender.pid as number;
         // A teammate takes over pi's first turn, which Delta still runs.
         fake.teammateTurn(thread, 'running');
         await waitFor(() => s.sender === undefined, 'the append stopping');
@@ -950,7 +947,7 @@ describe('a refusal from the append a pause is stopping', () => {
           'the reply refused',
         );
         assert.deepEqual(dispositions(fake, 'first answer'), ['fenced']);
-        process.kill(append, 'SIGKILL');
+        process.kill(appendPid as number, 'SIGKILL');
         await waitFor(() => session.status().connection === 'paused', 'paused');
         assert.equal(s.settleFrom, undefined, 'waiting for receipts');
         assert.equal(s.heldWhileSettling, false, 'the run noted');
