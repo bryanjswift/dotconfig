@@ -91,6 +91,7 @@ import {
   resolveMode,
   SUBAGENT_TOOL,
 } from './config.ts';
+import {footerText} from './footer.ts';
 import {type CheckoutInfo, detectCheckout} from './git.ts';
 import {
   CONTEXT_MESSAGE_TYPE,
@@ -450,65 +451,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** What a streamed block is shown as. */
 type StreamKind = 'agent_message' | 'agent_thought';
-
-/** What the footer can say. See `statusLine`. */
-type FooterState =
-  | 'synced'
-  | 'conversationOnly'
-  | 'syncedOrganization'
-  | 'conversationOnlyOrganization'
-  | 'connecting'
-  | 'manual'
-  | 'idle'
-  | 'offline'
-  | 'notInstalled'
-  | 'elsewhere'
-  | 'pausing'
-  | 'paused'
-  | 'signedOut'
-  | 'incompatible'
-  | 'error';
-
-export const FOOTER_MARK = 'Δ';
-
-/** The `footer: "symbol"` setting: one symbol, several states share one. */
-const FOOTER_SYMBOL: Record<FooterState, string> = {
-  synced: '●',
-  conversationOnly: '◐',
-  // Who can see the thread matters more than which half of it is syncing.
-  syncedOrganization: '◉',
-  conversationOnlyOrganization: '◉',
-  connecting: '◌',
-  manual: '○',
-  idle: '○',
-  offline: '○',
-  notInstalled: '○',
-  elsewhere: '○',
-  pausing: '‖',
-  paused: '‖',
-  signedOut: '!',
-  incompatible: '!',
-  error: '!',
-};
-
-/** The `footer: "words"` setting. */
-const FOOTER_WORDS: Record<FooterState, string> = {
-  synced: 'synced',
-  conversationOnly: 'synced, no file sync',
-  syncedOrganization: 'synced (org)',
-  conversationOnlyOrganization: 'synced, no file sync (org)',
-  connecting: 'connecting',
-  manual: 'not shared',
-  idle: 'on',
-  offline: 'offline',
-  notInstalled: 'not installed',
-  elsewhere: 'in use by another pi',
-  pausing: 'pausing',
-  paused: 'paused',
-  signedOut: 'signed out',
-  incompatible: 'update needed',
-  error: 'error',
-};
 
 // ---------------------------------------------------------------------------
 
@@ -3698,68 +3640,22 @@ export class DeltaSession {
     };
   }
 
-  /** A short string for the footer indicator. */
   /**
-   * The footer text: the mark, then the state as one symbol or in words (the
-   * `footer` setting), then the count of records waiting to be sent when
-   * that is worth showing. `/delta status` has the detail.
+   * A short string for the footer indicator (`footer.ts`), or undefined
+   * once stopped.
    */
   statusLine(): string | undefined {
     if (this.stopped) return undefined;
-    const queued = this.store.queued;
-    let state: FooterState;
-    let waiting = 0;
-    if (this.ownerPid !== undefined) state = 'elsewhere';
-    else if (this.store.state.paused) {
-      state = this.pausePending ? 'pausing' : 'paused';
-      if (!this.pausePending) waiting = queued;
-    } else {
-      switch (this.shownConn()) {
-        case 'manual':
-          state = 'manual';
-          break;
-        case 'idle':
-          state = 'idle';
-          break;
-        case 'not_installed':
-          state = 'notInstalled';
-          break;
-        case 'connecting':
-          state = 'connecting';
-          break;
-        case 'connected':
-          // `audience` is what the session last learned: it also turns to
-          // organization when a share is only under way, and misses a
-          // share made elsewhere until Delta is next asked.
-          if (this.store.state.audience === 'organization') {
-            state = this.fileSyncOff()
-              ? 'conversationOnlyOrganization'
-              : 'syncedOrganization';
-          } else state = this.fileSyncOff() ? 'conversationOnly' : 'synced';
-          if (queued >= 10) waiting = queued;
-          break;
-        case 'offline':
-          state = 'offline';
-          waiting = queued;
-          break;
-        case 'signed_out':
-          state = 'signedOut';
-          break;
-        case 'incompatible':
-          state = 'incompatible';
-          break;
-        case 'error':
-          state = 'error';
-          break;
-        default:
-          return undefined;
-      }
-    }
-    if (this.config.footer === 'words') {
-      const count = waiting > 0 ? ` (${waiting} queued)` : '';
-      return `${FOOTER_MARK} ${FOOTER_WORDS[state]}${count}`;
-    }
-    return FOOTER_MARK + FOOTER_SYMBOL[state] + (waiting > 0 ? waiting : '');
+    return footerText({
+      footer: this.config.footer,
+      ownedElsewhere: this.ownerPid !== undefined,
+      paused: this.store.state.paused,
+      pausePending: this.pausePending,
+      connection: this.shownConn(),
+      audience: this.store.state.audience,
+      fileSyncOff: this.fileSyncOff(),
+      queued: this.store.queued,
+    });
   }
 
   private inactiveResult(): ActionResult {

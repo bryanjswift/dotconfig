@@ -23,6 +23,7 @@ tool's own `--help` output are fine to use.
 | ----------------------- | ------------------------------------------------------------------------------------------ |
 | `index.ts`              | Wiring only: pi events in, calls to the controller out.                                    |
 | `session.ts`            | The controller for one session: connecting, the thread, sending, sharing, pausing, status. |
+| `footer.ts`             | The footer's text, from a plain description of the session's state.                        |
 | `store.ts`              | A session's state file, journal and lock, and housekeeping across sessions.                |
 | `sender.ts`             | The `delta thread append` process and its receipts.                                        |
 | `watch.ts`, `inbox.ts`  | Watching the thread, and turning other people's activity into context.                     |
