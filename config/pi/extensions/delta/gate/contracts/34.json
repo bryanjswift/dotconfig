@@ -1,0 +1,16 @@
+{
+  "issue": 34,
+  "title": "pi can wait at exit for records it is holding for a teammate's turn",
+  "require": {
+    "failsOnBase": true,
+    "covers": ["S6.4"],
+    "maxLines": {
+      "session.ts": 3400
+    }
+  },
+  "waive": {
+    "spec": {
+      "S6.4": "The owner decided on issue 34 that exit waits only briefly for the thread's state when records are held for a teammate's turn and that state isn't known yet. S6.4 gains that case. Nothing it says now may be taken away, and the review reads the new wording against the decision."
+    }
+  }
+}
