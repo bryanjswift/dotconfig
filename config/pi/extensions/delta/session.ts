@@ -43,6 +43,8 @@
 // pause takes effect, every record journalled is marked `held` in the
 // journal itself, so the mark survives a restart and renumbering into a new
 // generation; the sender refuses held records, and resume removes the marks.
+// A run held so takes nothing over; once resumed, it counts as it would have
+// unheld for what waits until nobody else is running a turn (`checkGuard`).
 // A pause that has to connect to send what came before it connects the
 // thread, watch and sender, never the mount.
 //
@@ -529,16 +531,22 @@ export class DeltaSession {
    */
   private runWhileSettling = false;
   /**
-   * The same for a run held by a pause, also one open when a refusal sets
-   * `settleFrom` (`onFenced`). `/delta resume` makes it `runWhileSettling`;
-   * receipts in while still paused carry it into `heldEndsWait` first.
+   * The same for a run held by a pause, which takes nothing over until
+   * `/delta resume` releases it: true while `settleFrom` is set and such a
+   * run started, was open when this `thread append` started, or was open
+   * when a refusal began the wait for receipts (`onFenced`). Resume makes
+   * it `runWhileSettling`; receipts that arrive while still paused carry
+   * it into `heldEndsWait` (`finishSettle`, `reopenEndedTurns`,
+   * `checkGuard`) before it is cleared with `runWhileSettling`.
    */
   private heldWhileSettling = false;
   /**
-   * True while a sender is up and a run held by a pause would, unheld, have
-   * ended the wait now set (`checkGuard`); `/delta resume` ends it. Decided
-   * again when the wait is set or lowered and when a `thread append` starts
-   * (only a run open then counts); dropped when sending stops.
+   * True while a sender is up and a run held by a pause would have ended
+   * the wait now set, had it not been held (`checkGuard`); `/delta resume`
+   * ends it. Decided again whenever the wait is set or lowered and when a
+   * `thread append` starts, where only a run open then counts, as for
+   * `runWhileSettling`; dropped when sending stops, and never noted without
+   * a sender: reconnecting waits like an unheld run that ended meanwhile.
    */
   private heldEndsWait = false;
   /** This producer's turn as Delta last reported it (watch `ready`, `producer.turn`). */
@@ -2090,7 +2098,10 @@ export class DeltaSession {
     this.refreshStatusLine();
   }
 
-  /** pi's run now, if it will be sent (or `held`): open, not taken over. */
+  /**
+   * pi's run now, if it will be sent: open, not taken over, and not held,
+   * unless `held` lets in one a pause holds until `/delta resume`.
+   */
   private sendableRun(held = false): number | undefined {
     const open = this.store.state.openTurn;
     if (!open || open.superseded) return;
@@ -2110,9 +2121,10 @@ export class DeltaSession {
    * pi's own run (which takes over anyway) comes after the records waiting,
    * or started while they waited for receipts, or was open after them when
    * a `thread append` started (`runWhileSettling`). A run held by a pause
-   * takes nothing over until `/delta resume` ends the wait for it (`released`).
-   * After a refusal only a watch started since counts: the one running then
-   * may not have reported the turn that caused it yet, and is replaced.
+   * takes nothing over until `/delta resume` releases it, which then ends
+   * the wait it would have ended (`released`, `heldEndsWait`). After a
+   * refusal only a watch started since counts: the one running then may not
+   * have reported the turn that caused it yet, and is replaced.
    */
   private checkGuard(released = false): void {
     const state = this.store.state;
@@ -2122,9 +2134,11 @@ export class DeltaSession {
     const ownRun =
       released || (run !== undefined && run >= from) || this.runWhileSettling;
     if (!ownRun) {
-      const after = (this.sendableRun(true) ?? -1) >= from;
-      if (this.sender && (after || this.heldWhileSettling))
+      const held = this.sendableRun(true);
+      const after = held !== undefined && held >= from;
+      if (this.sender && (after || this.heldWhileSettling)) {
         this.heldEndsWait = true;
+      }
       if (this.watch && this.watch === this.staleWatch) {
         this.refreshWatch();
         return;
@@ -2608,7 +2622,8 @@ export class DeltaSession {
     // ahead of what follows.
     if (!this.openLive()) {
       this.settleFrom = Math.max(this.settleFrom ?? 0, until);
-      // An unheld run open and unsent now already counts, or ended the wait.
+      // An unheld run open now already counts (`runWhileSettling`): it would
+      // have been handed unless that, or a wait it ends, kept it back.
       if (this.runAfterSettle(true) && !this.runAfterSettle()) {
         this.heldWhileSettling = true;
       }
@@ -3010,8 +3025,9 @@ export class DeltaSession {
           `${this.error?.message ?? 'The Delta journal cannot be written'}. ${this.error?.fix ?? ''}`.trim(),
       };
     }
-    // A run made while paused will be sent now, and counts as it would have
-    // unheld (S6.6), also once ended: what waits goes ahead of it.
+    // A run made while paused is now one that will be sent, and counts as it
+    // would have unheld (S6.6), also once it has ended: what waits for
+    // nobody else to be running a turn goes ahead of it.
     if (this.heldWhileSettling) this.runWhileSettling = true;
     const released = this.heldEndsWait;
     this.heldWhileSettling = this.heldEndsWait = false;
