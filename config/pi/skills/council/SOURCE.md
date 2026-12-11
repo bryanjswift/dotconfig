@@ -6,6 +6,11 @@
 `SKILL.md` doesn't link to this file, so agents using the skill don't read
 it.
 
+## Intent
+
+Independent advice from three providers on a design decision, which the user
+then makes. Code review happens separately.
+
 ## Kept and changed
 
 - **Kept from `council`:** three delegates, one strong model from each of
