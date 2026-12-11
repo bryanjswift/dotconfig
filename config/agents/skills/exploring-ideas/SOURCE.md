@@ -8,11 +8,7 @@ loaded together without contradicting each other.
 `SKILL.md` doesn't link to this file, so agents using the skill don't read
 it.
 
-## Keeping up with upstream
-
-To bring over later refinements, compare `grilling` at that commit with its
-current version and copy the changes that fit exploring, then update the
-commit above.
+## Kept and changed
 
 - **Kept from `grilling`:** working through a frontier of questions whose
   prerequisites are answered; looking facts up instead of asking, using a

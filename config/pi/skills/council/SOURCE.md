@@ -6,11 +6,7 @@
 `SKILL.md` doesn't link to this file, so agents using the skill don't read
 it.
 
-## Keeping up with upstream
-
-To bring over later refinements, compare `council` at that commit with its
-current version and copy the changes that fit design advice, then update the
-commit above.
+## Kept and changed
 
 - **Kept from `council`:** three delegates, one strong model from each of
   three providers at high thinking; using members the user names; reporting

@@ -2,6 +2,7 @@
 .agents/skills/*
 !.agents/skills/pi-subagents-patch
 !.agents/skills/pi-subagent-telemetry
+!.agents/skills/update-adapted-skills
 # The skills CLI links those skills here for Claude Code.
 /.claude/skills/
 

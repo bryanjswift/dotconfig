@@ -2,7 +2,8 @@
 
 What has carried across adapting skills from other repositories to this
 setup. Each adapted skill's `SOURCE.md` records what was decided for that
-skill.
+skill. To check adapted skills for upstream changes, the user runs
+`/skill:update-adapted-skills`.
 
 ## What has mattered
 
@@ -33,9 +34,10 @@ and the details stay in `SKILL.md`. It holds:
   with them. An upstream change that touches nothing adapted is judged
   against it;
 - every upstream file the skill draws on, as a GitHub link pinned to a full
-  commit SHA (`https://github.com/<owner>/<repo>/blob/<sha>/<path>`). When a
-  skill folds in another upstream skill, name both and say which parts came
-  from which;
+  commit SHA (`https://github.com/<owner>/<repo>/blob/<sha>/<path>`), which
+  `update-adapted-skills` reads. A pin means upstream was compared up to that
+  commit, whether or not its changes were brought in. When a skill folds in
+  another upstream skill, name both and say which parts came from which;
 - the changes to preserve, each with its reason;
 - the reason for any choice a later reader might "fix", such as
   `review-loop` using different models from `council`;

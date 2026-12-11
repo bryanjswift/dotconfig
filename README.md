@@ -234,8 +234,9 @@ reads `config.env`. Claude Code reads it too, through the
 
 Skills that agents use when working in this repository live in
 `.agents/skills/`, separate from the shared skills in
-`config/agents/skills`. `pi-subagents-patch` belongs to this repository
-and is committed. The rest come from other repositories through the
+`config/agents/skills`. `pi-subagents-patch`, `pi-subagent-telemetry` and
+`update-adapted-skills` belong to this repository and are committed. The
+rest come from other repositories through the
 [`skills`](https://skills.sh) CLI: `skills-lock.json` lists them and pins
 each one to a source commit and content hash, and the installed copies
 are gitignored.

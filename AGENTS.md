@@ -6,4 +6,5 @@ Before planning commits or writing a commit message, read
 # Adapted skills
 
 Before adapting a skill from another repository, read
-`config/agents/skill-adaptation-notes.md`.
+`config/agents/skill-adaptation-notes.md`. To update adapted skills from
+upstream, ask the user to run `/skill:update-adapted-skills`.
