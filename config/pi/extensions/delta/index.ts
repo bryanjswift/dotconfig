@@ -26,8 +26,8 @@
 //
 // Subagents started by `dispatch` (`@nicknisi/pi-subagents`, loaded by
 // `extensions/subagents.ts`) don't load this file. `subagents.ts` here adds a
-// factory to that package's registry of extensions for children, found on
-// `globalThis` without importing it.
+// factory to that package's registry of extensions for children, found or
+// made on `globalThis` without importing the package.
 //
 // Only two event handlers wait on `delta`: `tool_call`, for a tool that can
 // write files (`capture.ts`), and `session_shutdown`, for queued records to
@@ -148,6 +148,7 @@ export default function delta(pi: ExtensionAPI): void {
             sessionFile,
             cwd: ctx.cwd,
             notify: (message) => host.notify(message, 'warning'),
+            commands: () => pi.getCommands(),
           });
         } catch (err) {
           console.error(`Delta: recording subagents failed to start: ${err}`);

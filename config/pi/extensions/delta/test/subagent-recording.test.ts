@@ -307,7 +307,7 @@ describe('which subagents are recorded', () => {
     });
   });
 
-  it('does nothing without the subagents package’s registry (S11.6)', async () => {
+  it('makes the registry where there is none, and says no subagents package was found (S11.6)', async () => {
     await withFake(async (fake, sessions) => {
       const {session} = newSession(fake, {sessionFile: PARENT_FILE});
       sessions.push(session);
@@ -315,20 +315,27 @@ describe('which subagents are recorded', () => {
       const symbol = Symbol.for('@nicknisi/pi-shared/child-extensions');
       const saved = g[symbol];
       delete g[symbol];
+      let recorder: ReturnType<typeof startSubagentRecorder>;
       try {
-        const recorder = startSubagentRecorder({
+        recorder = startSubagentRecorder({
           parent: session,
           config: testConfig(fake),
           sessionId: 'session-1',
           sessionFile: PARENT_FILE,
           cwd: fake.root,
           notify: () => {},
+          commands: () => [],
         });
-        assert.equal(recorder, undefined);
-        assert.equal(g[symbol], undefined, 'no registry created');
-        assert.deepEqual(session.status().subagents, {state: 'unavailable'});
+        assert.ok(recorder);
+        assert.ok(g[symbol] instanceof Map, 'registry created');
+        assert.deepEqual(session.status().subagents, {state: 'no_package'});
       } finally {
-        if (saved !== undefined) g[symbol] = saved;
+        try {
+          await recorder?.shutdown();
+        } finally {
+          if (saved === undefined) delete g[symbol];
+          else g[symbol] = saved;
+        }
       }
     });
   });
