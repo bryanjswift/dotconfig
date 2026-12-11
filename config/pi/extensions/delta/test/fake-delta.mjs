@@ -25,6 +25,9 @@
 //   gapAt: n                      answer record n with sequence_gap (once)
 //   mountError: {...}             worktree mount prints this error, exit 2
 //   receiptDelayMs: n             wait before each receipt
+//   silentReceipts: true          `thread append` stores what it reads but
+//                                 prints no receipt, as when receipts are
+//                                 lost on the way (live report, case b1)
 //   firstReceiptDelayMs: n        wait before a thread's first receipt ever
 //                                 (Delta waits for the thread's first upload)
 //   noVisibility: true            thread status never reports a visibility
@@ -1195,7 +1198,7 @@ async function append() {
     if (delay) await sleep(delay);
     const result = appendOne(line, source, externalId, threadId);
     if (result.error) fail(result.error);
-    out(result.receipt);
+    if (!script().silentReceipts) out(result.receipt);
   }
   clearInterval(gone);
 }

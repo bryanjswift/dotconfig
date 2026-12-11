@@ -488,3 +488,75 @@ describe('a reply in flight when pi exited (part 1)', () => {
     });
   });
 });
+
+describe('the notice after recording again (R5-7)', () => {
+  it("doesn't say Delta ended a turn early when it can't tell", async () => {
+    // The live case b1: Delta stored the whole turn, but its receipts were
+    // lost and pi was killed. Delta answers `duplicate` to what it has and
+    // to what it refused alike.
+    await withFake(async (fake, sessions) => {
+      const a = newSession(fake, {
+        checkout: REPO_CHECKOUT(fake.root),
+        pid: 3_999_953,
+      });
+      simpleRun(a.session, a.host, 'hello', 'hi');
+      await waitFor(
+        () => a.session.status().connection === 'connected',
+        'connected',
+      );
+      fake.script({silentReceipts: true});
+      simpleRun(a.session, a.host, 'a question', 'the reply');
+      await waitFor(
+        () =>
+          fake.producer('session-1')?.turn?.status === 'finished' &&
+          (fake.producer('session-1')?.records.length ?? 0) >=
+            // biome-ignore lint/suspicious/noExplicitAny: the journal's state
+            (a.session as any).store.state.sentThrough,
+        'the turn stored without receipts',
+      );
+      // biome-ignore lint/suspicious/noExplicitAny: simulating pi killed
+      const s = a.session as any;
+      assert.ok(s.store.state.sentThrough > s.store.ackedThrough);
+      s.store.freeze();
+      s.journalBroken = true;
+      s.markStopped();
+      fake.crash();
+      fake.script({});
+      const {session, host} = privateSession(fake, sessions);
+      await drained(session);
+      const notes = host.notes.map((n) => n.message);
+      assert.ok(
+        notes.some((m) => /may not have reached Delta/.test(m)),
+        JSON.stringify(notes),
+      );
+      assert.ok(
+        !notes.some((m) => /Delta had ended a turn/.test(m)),
+        JSON.stringify(notes),
+      );
+    });
+  });
+
+  it('says Delta ended a turn early when Delta refused part of it', async () => {
+    await withFake(async (fake, sessions) => {
+      await cutShort(fake);
+      const {session, host} = privateSession(fake, sessions);
+      await drained(session);
+      assert.ok(
+        host.notes.some((n) => /Delta had ended a turn/.test(n.message)),
+        JSON.stringify(host.notes),
+      );
+    });
+  });
+
+  it('says Delta ended a turn early when part of it was never handed', async () => {
+    await withFake(async (fake, sessions) => {
+      await cutShort(fake, false);
+      const {session, host} = privateSession(fake, sessions);
+      await drained(session);
+      assert.ok(
+        host.notes.some((n) => /Delta had ended a turn/.test(n.message)),
+        JSON.stringify(host.notes),
+      );
+    });
+  });
+});

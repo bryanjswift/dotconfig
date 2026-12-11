@@ -369,7 +369,8 @@ since, Delta refuses the rest of it, so the rest is recorded again as a new
 turn, with the same messages and tool calls. That includes what pi handed to
 Delta without hearing back: Delta answers a record sent twice the same way
 whether it stored or refused it, so pi records it again, and what Delta
-already has stays as it was. A tool call whose start Delta stored in a turn
+already has stays as it was; the notice then says that pi can't tell
+whether Delta had it. A tool call whose start Delta stored in a turn
 that ended before its result arrived shows without its result, because
 Delta refuses the result in every later turn. Starting a turn takes over
 whichever turn is running in the thread, so that new turn, any turn an

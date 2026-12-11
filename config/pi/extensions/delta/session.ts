@@ -656,6 +656,12 @@ export class DeltaSession {
   private readonly maybeKnown = new Map<number, number>();
   /** Per turn, the highest sequence Delta recorded in it, this process. */
   private readonly recordedIn = new Map<number, number>();
+  /**
+   * Records Delta answered `fenced`, this process: Delta certainly lacks
+   * them. One marked for recording again and answered `duplicate` may be
+   * stored or refused (`prepareSending`).
+   */
+  private readonly refusedSeen = new Set<number>();
   /** Stops the children an earlier, dead process left; connecting waits for it. */
   private ownOrphansStopped: Promise<void> = Promise.resolve();
   /**
@@ -2192,6 +2198,7 @@ export class DeltaSession {
     this.markRetryTimer = undefined;
     this.maybeKnown.clear();
     this.recordedIn.clear();
+    this.refusedSeen.clear();
     this.inbox.setDelivered(this.store.state.delivered);
     this.notifyOnce(
       `generation-${this.store.state.generation}`,
@@ -2438,6 +2445,14 @@ export class DeltaSession {
       keepTurns: keep,
     });
     const restarted = [...ended].some((t) => withContent.has(t));
+    // Delta certainly lacks a record it refused, or one never handed to it.
+    const lacked = moved.some(
+      (r) =>
+        r.turnSequence !== undefined &&
+        ended.has(r.turnSequence) &&
+        !isIdleRecord(r) &&
+        (r.sequence >= from || this.refusedSeen.has(r.sequence)),
+    );
     if (restarted) {
       // Saved before the rewrite, so the fresh turn is never sent unguarded.
       state.guardFrom = Math.min(state.guardFrom ?? from, from);
@@ -2452,10 +2467,14 @@ export class DeltaSession {
       state.openTurn = {sequence: renumbered.openTurn, superseded: false};
     }
     this.save();
+    // The sequences recorded again are new ones now.
+    this.refusedSeen.clear();
     if (restarted) {
       this.notifyOnce(
         `reopened-${from}`,
-        'Delta: Delta had ended a turn before all of it was recorded, so the rest is recorded as a new turn.',
+        lacked
+          ? 'Delta: Delta had ended a turn before all of it was recorded, so the rest is recorded as a new turn.'
+          : "Delta: part of a turn that has ended may not have reached Delta (pi can't tell), so it is recorded again as a new turn.",
         'info',
       );
     }
@@ -2811,6 +2830,7 @@ export class DeltaSession {
    */
   private onReceipt(receipt: Receipt): void {
     const sequence = receipt.sequence;
+    if (receipt.disposition === 'fenced') this.refusedSeen.add(sequence);
     if (!this.unmarked.has(sequence)) this.onFenced(receipt);
     const turn = receipt.turnSequence;
     if (receipt.disposition === 'recorded' && turn !== null) {

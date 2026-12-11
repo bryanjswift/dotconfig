@@ -163,7 +163,10 @@ When requirements conflict, the earlier one wins.
   (S3.5), and sent when the session is resumed.
 - **S6.5** If Delta ended a turn while pi was gone and therefore refuses the
   rest of it, the rest is recorded again as a new turn, with the same messages
-  and tool calls. The user is told once. This includes agent output that was
+  and tool calls. The user is told once, and told that Delta ended the turn
+  early only when pi knows it: Delta refused part of the turn, or part of it
+  was never handed to Delta. Otherwise the notice says that what Delta may
+  not have had is recorded again. This includes agent output that was
   handed to Delta before pi exited and whose answer pi never read: Delta
   answers a record sent twice the same way whether it stored or refused it,
   so such output is recorded again, and whatever Delta already had stays as
