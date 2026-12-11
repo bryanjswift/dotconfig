@@ -230,7 +230,10 @@ function describeSubagents({subagents}: StatusSnapshot): string {
       return 'not recorded (the subagents package is not loaded)';
     case 'on': {
       const n = subagents.recorded;
-      return `${n} thread${n === 1 ? '' : 's'} recorded in this session, ${subagents.recording} recording now`;
+      const line = `${n} thread${n === 1 ? '' : 's'} recorded in this session, ${subagents.recording} recording now`;
+      const {failed, waiting} = subagents;
+      if (failed === 0) return line;
+      return `${line}; ${failed} subagent${failed === 1 ? "'s thread" : "s' threads"} could not be created, ${waiting} record${waiting === 1 ? '' : 's'} waiting`;
     }
   }
 }

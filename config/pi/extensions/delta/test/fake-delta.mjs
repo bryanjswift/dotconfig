@@ -46,6 +46,8 @@
 //   watchExitAfterReady: true     thread watch exits right after `ready`
 //   watchIgnoreTerm: true         thread watch ignores SIGTERM
 //   watchReadyDelayMs: n          thread watch waits n ms before `ready`
+//   childCreateError: {...}       thread create --parent prints this error,
+//                                 exit 1 (live report, case d7)
 //   childAttachError: {...}       worktree attach to a child thread prints
 //                                 this error, exit 1 (the attach is made)
 //   delays: {"<group> <command>": n}  one-shot commands wait n ms first;
@@ -386,6 +388,8 @@ async function main() {
     const shared = bool('--shared-worktrees');
     const isolated = bool('--isolated-worktrees');
     if (parentGiven !== undefined) {
+      const childError = script().childCreateError;
+      if (childError) fail(childError);
       if (organization !== undefined) {
         usage(
           "the argument '--parent <THREAD>' cannot be used with '--organization <ORG_ID>'",

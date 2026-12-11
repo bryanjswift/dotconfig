@@ -38,7 +38,7 @@ function snapshot(over: Partial<StatusSnapshot> = {}): StatusSnapshot {
     mount: {state: 'mounted', reason: undefined, reference: 'wt-1'},
     hasCheckout: true,
     attribution: {state: 'on'},
-    subagents: {state: 'on', recorded: 0, recording: 0},
+    subagents: {state: 'on', recorded: 0, recording: 0, failed: 0, waiting: 0},
     paused: false,
     pausePending: false,
     openTurn: undefined,
@@ -211,12 +211,16 @@ describe('formatStatus', () => {
         .split('\n')
         .find((l) => l.startsWith('Subagents:'));
     assert.equal(
-      line({state: 'on', recorded: 2, recording: 1}),
+      line({state: 'on', recorded: 2, recording: 1, failed: 0, waiting: 0}),
       'Subagents: 2 threads recorded in this session, 1 recording now',
     );
     assert.equal(
-      line({state: 'on', recorded: 1, recording: 0}),
+      line({state: 'on', recorded: 1, recording: 0, failed: 0, waiting: 0}),
       'Subagents: 1 thread recorded in this session, 0 recording now',
+    );
+    assert.equal(
+      line({state: 'on', recorded: 0, recording: 0, failed: 1, waiting: 1}),
+      "Subagents: 0 threads recorded in this session, 0 recording now; 1 subagent's thread could not be created, 1 record waiting",
     );
     assert.equal(
       line({state: 'off_by_setting'}),

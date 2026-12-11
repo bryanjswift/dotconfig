@@ -620,6 +620,8 @@ describe('a subagent is not harmed (R4-8, R4-10, R4-13)', () => {
         state: 'on',
         recorded: 0,
         recording: 0,
+        failed: 0,
+        waiting: 0,
       });
       // The prompt still names the thread once the run starts.
       child.start('A prompt with no model');

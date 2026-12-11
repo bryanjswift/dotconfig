@@ -168,8 +168,8 @@ export class SubagentRecorder {
   private modeKnown = false;
   private closed = false;
   private noticed = false;
-  /** Recorded since this session started. */
-  private readonly recorded = new Set<string>();
+  /** Recorded since this session started, once their thread exists. */
+  private readonly withThread = new Set<string>();
   readonly factory: ExtensionFactory;
 
   private readonly backstop = () => {
@@ -205,12 +205,41 @@ export class SubagentRecorder {
     this.resumeLeftovers();
   }
 
+  /**
+   * A controller is shut down once its run settled and Delta has everything,
+   * so one that is up is running or has something to send: it is counted
+   * as recording, unless Delta couldn't create its thread.
+   */
   status(): SubagentStatus {
     let recording = 0;
+    let failed = 0;
+    let waiting = 0;
     for (const entry of this.entries.values()) {
-      if (entry.session || entry.closing) recording++;
+      const session = entry.session;
+      if (!session) continue;
+      const thread = this.noteThread(entry, session);
+      if (thread === 'failed') {
+        failed++;
+        waiting += session.queued;
+      } else recording++;
     }
-    return {state: 'on', recorded: this.recorded.size, recording};
+    return {
+      state: 'on',
+      recorded: this.withThread.size,
+      recording,
+      failed,
+      waiting,
+    };
+  }
+
+  /** Remembers that the subagent's thread exists, for `status`. */
+  private noteThread(
+    entry: Entry,
+    session: DeltaSession,
+  ): DeltaSession['childThread'] {
+    const thread = session.childThread;
+    if (thread === 'exists') this.withThread.add(entry.sessionId);
+    return thread;
   }
 
   /**
@@ -492,7 +521,6 @@ export class SubagentRecorder {
     });
     if (!session) return undefined;
     entry.session = session;
-    this.recorded.add(entry.sessionId);
     return session;
   }
 
@@ -545,6 +573,7 @@ export class SubagentRecorder {
     if (entry.closing) return entry.closing;
     const session = entry.session;
     if (!session) return undefined;
+    this.noteThread(entry, session);
     const closing = session
       .shutdown()
       .catch((err) => this.problem(String(err)))

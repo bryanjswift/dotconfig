@@ -102,6 +102,8 @@ describe('subagents', () => {
         state: 'on',
         recorded: 1,
         recording: 0,
+        failed: 0,
+        waiting: 0,
       });
       assert.deepEqual(parent.notes, []);
       assert.deepEqual(parent.host.notes, []);
@@ -204,6 +206,8 @@ describe('subagents', () => {
         state: 'on',
         recorded: 4,
         recording: 0,
+        failed: 0,
+        waiting: 0,
       });
       await shutdown(parent);
       for (const kind of ['watch', 'append', 'mount'] as const) {
@@ -231,6 +235,8 @@ describe('subagents', () => {
         state: 'on',
         recorded: 0,
         recording: 0,
+        failed: 0,
+        waiting: 0,
       });
       await shutdown(parent);
     });
@@ -445,6 +451,8 @@ describe('subagents', () => {
         state: 'on',
         recorded: 1,
         recording: 0,
+        failed: 0,
+        waiting: 0,
       });
       await shutdown(b);
     });

@@ -184,10 +184,14 @@ export type SubagentStatus =
   | {state: 'unavailable'}
   | {
       state: 'on';
-      /** Subagents this session has recorded since it started. */
+      /** Subagents' threads that exist, of those recorded since it started. */
       recorded: number;
-      /** Those still running or still sending. */
+      /** Subagents still running or still sending, with a thread or about to. */
       recording: number;
+      /** Subagents whose thread Delta couldn't create when last tried. */
+      failed: number;
+      /** Their records, waiting for their threads. */
+      waiting: number;
     };
 
 /**
@@ -534,6 +538,8 @@ export class DeltaSession {
   private attaching = false;
   /** Delta refused this subagent's thread for good (`identity_mismatch`). */
   private refusedForGood = false;
+  /** The last try to create this subagent's thread failed. */
+  private childCreateFailed = false;
   /**
    * Threads of subagents that finished before this session's worktree was
    * attached: they get it once it is (`attachFinishedChildren`).
@@ -1415,6 +1421,15 @@ export class DeltaSession {
     return this.inert;
   }
 
+  /**
+   * A subagent's thread: whether it exists, or whether the last try to
+   * create it failed (it is tried again as any connection is).
+   */
+  get childThread(): 'exists' | 'failed' | 'none' {
+    if (this.store.state.threadId !== undefined) return 'exists';
+    return this.childCreateFailed ? 'failed' : 'none';
+  }
+
   /** A run is open: between `agent_start` and `agent_settled`. */
   get running(): boolean {
     return this.runActive;
@@ -1970,6 +1985,7 @@ export class DeltaSession {
           sharedWorktrees: info.shared,
         }),
       );
+      this.childCreateFailed = !created.ok;
       if (!created.ok) {
         if (created.error.reason === 'identity_mismatch') {
           // A child's identity belongs to one parent for good.

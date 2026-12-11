@@ -356,7 +356,10 @@ When requirements conflict, the earlier one wins.
   and edit attribution, subagent threads, the number of records waiting, and
   any error with what to do about it. While Delta can't be reached it says
   that the session isn't connected, and that what is queued is sent when it
-  reconnects.
+  reconnects. A subagent counts as having a thread only once its thread
+  exists, and as recording only while it is running or has something to
+  send; subagents whose thread Delta couldn't create are counted apart,
+  with the number of their records waiting.
 - **S12.3** A notice is shown once per cause, not once per occurrence. Delta
   being out of reach brings at most one notice per outage.
 - **S12.4** Every error message names what failed and, where there is one, the
@@ -477,8 +480,6 @@ Delta described in section 17:
 - **S13.3** With a `deltaBinary` that is a wrapper script, the `delta thread
   watch` it started outlives pi, and the next pi doesn't stop it either.
   Commands that time out are stopped with what they started.
-- **S12.2** `/delta status` counts a subagent as having a thread, and as
-  recording, when its thread could not be created.
 
 ## 17. What has been checked against Delta itself
 
