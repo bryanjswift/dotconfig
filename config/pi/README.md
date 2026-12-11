@@ -381,7 +381,9 @@ whichever turn is running in the thread, so that new turn, any turn an
 earlier pi left unsent, and any turn pi handed to Delta without hearing back
 before the connection was lost, waits until nobody else is running one, or
 until pi starts a run of its own; `/delta status` says when records wait
-for this. What reaches Delta
+for this. At exit, pi doesn't wait for such records while Delta reports a
+turn running, nor while Delta still hasn't reported whether one is two
+seconds after pi started waiting. What reaches Delta
 after someone else took over a turn while pi was running it isn't recorded,
 as Delta intends, and a notice says so; the pi session still has it.
 

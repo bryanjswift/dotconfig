@@ -160,7 +160,17 @@ When requirements conflict, the earlier one wins.
   the journal); nor for a subagent's records when the session that started
   it can't send for one of these reasons. Anything still unsent is
   reported in one line on stderr, except where `delta` can't be run
-  (S3.5), and sent when the session is resumed.
+  (S3.5), and sent when the session is resumed. Records that wait until
+  nobody else is running a turn (S6.6) aren't waited for while Delta
+  reports a turn running in the thread. When pi exits before Delta has
+  reported whether one is running, it waits for that report for up to two
+  seconds from when its wait begins, within `shutdownFlushMs`, and after
+  that doesn't wait for those records while no report has come. A report
+  that nobody is running a turn, whenever it comes while pi is still
+  waiting, lets them be sent, and they are then waited for like the rest.
+  The other records queued are waited for all the same. When records are
+  left unsent because a turn is running or no report came, the line on
+  stderr says that they are sent once nobody else is running a turn.
 - **S6.5** If Delta ended a turn while pi was gone and therefore refuses the
   rest of it, the rest is recorded again as a new turn, with the same messages
   and tool calls. The user is told once, and told that Delta ended the turn
@@ -595,8 +605,10 @@ Against the real service, through pi, as of 2026-12-11:
   `delta.json` (it was put on `PATH` as `delta`), stopping a wrapper's
   processes when pi exits without shutting down, a wrapper in `dash`,
   `zsh`, `ksh` or `mksh`; file sync being started again while the session
-  stays connected (S5.6); and, on pi 1.9, whatever the 1.9.1 entry above
-  doesn't name.
+  stays connected (S5.6); how long Delta takes to report whether a turn is
+  running in the thread once the watch has started, which decides how long
+  pi's exit waits for that report (S6.4); and, on pi 1.9,
+  whatever the 1.9.1 entry above doesn't name.
 - **Seen once and not explained:** attaching the checkout to the new thread
   of S6.7 failed straight after the thread was created (Delta answered that
   remote synchronization wasn't enabled). The session carried on without

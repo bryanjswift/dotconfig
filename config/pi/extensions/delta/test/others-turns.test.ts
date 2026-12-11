@@ -109,8 +109,10 @@ describe('a reply in flight when pi exited', () => {
           !readFileSync(
             path.join(fake.stateDir, 'session-1.journal.jsonl'),
             'utf8',
-          ).includes('"fenced"'),
-        'the new turn journalled',
+          ).includes('"fenced"') &&
+          session.status().waitingForTurn &&
+          inside(session).threadSeen,
+        'the new turn journalled, and the teammate’s turn reported',
       );
       const started = Date.now();
       await session.shutdown();
