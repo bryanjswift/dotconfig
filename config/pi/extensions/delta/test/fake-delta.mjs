@@ -1153,6 +1153,7 @@ async function append() {
     if (script().offline) fail(disconnected);
   }, 25);
   const rl = createInterface({input: process.stdin});
+  let answered = 0;
   for await (const line of rl) {
     if (script().offline || lineFails()) fail(disconnected);
     if (firstDelay) {
@@ -1173,9 +1174,13 @@ async function append() {
     }
     if (delay) await sleep(delay);
     await whileHeld('receiptsHeld');
+    if (answered >= (script().receiptsHeldAfter ?? Infinity)) {
+      await whileHeld('receiptsHeldAfter');
+    }
     const result = appendOne(line, source, externalId, threadId);
     if (result.error) fail(result.error);
     if (!script().silentReceipts) out(result.receipt);
+    answered++;
   }
   clearInterval(gone);
 }

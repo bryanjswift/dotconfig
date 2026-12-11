@@ -131,6 +131,16 @@ export interface Switches {
   receiptsHeld?: boolean;
 
   /**
+   * Each `thread append` stores and answers the first n records it reads,
+   * then holds the rest as `receiptsHeld` does, until a script without this
+   * replaces this one. n is at least 1.
+   *
+   * Observed: not recorded. It lets a test choose when Delta answers, while
+   * a restarted append still answers once.
+   */
+  receiptsHeldAfter?: number;
+
+  /**
    * `thread append` stores what it reads but prints no receipt.
    *
    * Observed: not recorded. It stands for receipts lost on the way.
@@ -409,6 +419,7 @@ const NAMES: Names<Switches> = {
   receiptDelayMs: true,
   firstReceiptDelayMs: true,
   receiptsHeld: true,
+  receiptsHeldAfter: true,
   silentReceipts: true,
   watchReadyDelayMs: true,
   watchTurnHeld: true,
@@ -453,11 +464,19 @@ function unknownPaths(value: unknown, names: unknown, at: string): string[] {
   });
 }
 
-/** Throws, naming them, when `script` has anything that isn't a switch. */
+/**
+ * Throws, naming them, when `script` has anything that isn't a switch, and
+ * when `receiptsHeldAfter` is below 1, which would hold nothing.
+ */
 export function checkSwitches(script: unknown): void {
   const unknown = unknownPaths(script, NAMES, '');
-  if (unknown.length === 0) return;
-  throw new Error(
-    `fake delta: unknown switch ${unknown.map((u) => `\`${u}\``).join(', ')} (test/switches.ts defines the switches)`,
-  );
+  if (unknown.length > 0) {
+    throw new Error(
+      `fake delta: unknown switch ${unknown.map((u) => `\`${u}\``).join(', ')} (test/switches.ts defines the switches)`,
+    );
+  }
+  const after = (script as Switches | null)?.receiptsHeldAfter;
+  if (after !== undefined && !(after >= 1)) {
+    throw new Error('fake delta: `receiptsHeldAfter` is at least 1');
+  }
 }
