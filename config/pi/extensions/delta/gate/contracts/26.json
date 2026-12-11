@@ -1,0 +1,11 @@
+{
+  "issue": 26,
+  "title": "After resuming during a pause's drain, a run going on doesn't release records waiting for a teammate's turn",
+  "require": {
+    "failsOnBase": true,
+    "covers": ["S6.6"],
+    "maxLines": {
+      "session.ts": 3400
+    }
+  }
+}
