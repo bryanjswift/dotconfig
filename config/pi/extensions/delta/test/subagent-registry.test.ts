@@ -277,6 +277,33 @@ describe('a session where no subagents package is found', () => {
     ));
 });
 
+describe('a session whose recording of subagents never starts', () => {
+  it('says only that they are not recorded, with the package loaded (S12.2)', () =>
+    withGlobalRegistry(undefined, () =>
+      withFake(async (fake, sessions) => {
+        const notDirectory = path.join(fake.root, 'not-a-directory');
+        writeFileSync(notDirectory, '');
+        const config = {stateDir: path.join(notDirectory, 'state')};
+        const {session} = newSession(fake, {sessionFile: PARENT_FILE, config});
+        sessions.push(session);
+        const recorder = startSubagentRecorder({
+          parent: session,
+          config: testConfig(fake, config),
+          sessionId: 'session-1',
+          sessionFile: PARENT_FILE,
+          cwd: fake.root,
+          notify: () => {},
+          commands: packageCommands,
+        });
+        assert.equal(recorder, undefined);
+        assert.equal(
+          subagentsLine(formatStatus(session.status())),
+          'Subagents: not recorded in this session',
+        );
+      }),
+    ));
+});
+
 /**
  * Loads the entry file with a stub `pi` whose `getCommands` is `getCommands`
  * (undefined: it has none), starts a session, runs `/delta status` and shuts

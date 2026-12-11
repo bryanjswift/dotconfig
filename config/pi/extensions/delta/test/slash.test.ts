@@ -228,7 +228,7 @@ describe('formatStatus', () => {
     );
     assert.equal(
       line({state: 'unavailable'}),
-      'Subagents: not recorded (the subagents package is not loaded)',
+      'Subagents: not recorded in this session',
     );
   });
 
