@@ -521,14 +521,16 @@ Against the real service, through pi, as of 2026-12-11:
     not connected through connecting to syncing (S12.1); resuming the
     session, and `/reload`, each followed by a turn in the same thread with
     nothing recorded twice, `/reload` leaving one set of `delta` processes
-    in place of the old one; one `dispatch` subagent recorded as a private
+    in place of the old one (S13.4); one `dispatch` subagent recorded as a
     child thread with its prompt and answer, with the `dispatch` call in the
     session's thread (S11.1); and pi exiting within a second with nothing it
-    started left running (S13.2, S13.3). The subagent was checked with the
-    subagents package's registry of child extensions created as pi loaded
-    its extensions, as `subagent-telemetry.ts` does, which wasn't loaded.
-    The rest of this list was checked on pi 1.8.0 and wasn't repeated on
-    1.9.1.
+    started left running (S13.2, S13.3). `subagent-telemetry.ts` wasn't
+    loaded, and the subagent was recorded only after a stand-in for it
+    created the subagents package's registry of child extensions as pi
+    loaded its extensions. Before that, with nothing creating the registry,
+    `/delta status` said subagents weren't recorded; no subagent was
+    recorded in this run without the stand-in. The rest of this list was
+    checked on pi 1.8.0 and wasn't repeated on 1.9.1.
   - Recording, resume, crash recovery, takeover, others' activity, pause,
     the session lock, `/reload`, `/new`, file sync, and exit times with and
     without syncing (S13.2).
