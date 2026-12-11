@@ -23,6 +23,9 @@ tool's own `--help` output are fine to use.
 | ----------------------- | ------------------------------------------------------------------------------------------ |
 | `index.ts`              | Wiring only: pi events in, calls to the controller out.                                    |
 | `session.ts`            | The controller for one session: connecting, the thread, sending, sharing, pausing, status. |
+| `role.ts`               | What differs between a session's controller and a subagent's, asked wherever they differ.  |
+| `role-session.ts`       | That difference for a pi session's own controller.                                         |
+| `role-subagent.ts`      | That difference for a recorded subagent's controller: its child thread and its setup.      |
 | `reply.ts`              | Recording the model's reply: streaming it while it is written, then the finished message.  |
 | `footer.ts`             | The footer's text, from a plain description of the session's state.                        |
 | `share.ts`              | `/delta share` and `/delta unshare` once the thread exists, and what they report.          |
@@ -36,6 +39,7 @@ tool's own `--help` output are fine to use.
 | `capture.ts`            | Telling Delta which tool call made an edit.                                                |
 | `records.ts`            | Turning pi messages into Delta records.                                                    |
 | `subagents.ts`          | Recording subagents as child threads.                                                      |
+| `subagent-link.ts`      | A session's side of its subagents' recording: what their controllers may read and ask.     |
 | `cli.ts`                | Running `delta`: its commands, and stopping the one-shot ones at their time limits.        |
 | `delta-output.ts`       | Reading what `delta` prints, including its errors.                                         |
 | `processes.ts`          | Long-lived children, stopping a process with whatever it started, and timers.              |
