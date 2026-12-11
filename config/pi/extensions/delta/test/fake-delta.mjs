@@ -4,64 +4,8 @@
 // $FAKE_DELTA_DIR/script.json. Output shapes follow the Delta CLI contract
 // reference. Every invocation's arguments are logged to calls.jsonl.
 //
-// script.json keys (all optional):
-//   contract: {min, max}
-//   signedOut: true
-//   failFirst: {"<command>": n}   first n runs print a retryable
-//                                 `disconnected` error and exit 1
-//                                 (commands: watch, append, status, create, auth)
-//   offline: true                 Delta can't be reached: every command
-//                                 prints a retryable `disconnected` error
-//                                 and exits 1 (`worktree` ones 2), and a
-//                                 running `thread watch` or `thread append`
-//                                 prints it and exits within 25 ms, without
-//                                 a receipt for what it was given. A running
-//                                 `worktree mount` keeps the checkout.
-//   appendFailLines: n            the next n lines any `thread append`
-//                                 reads are answered with `disconnected`,
-//                                 which ends the process: nothing of them is
-//                                 stored (contract 2.4)
-//   reject: [{sequence, error, times}]  reject that record (exit 1)
-//   gapAt: n                      answer record n with sequence_gap (once)
-//   mountError: {...}             worktree mount prints this error, exit 2
-//   receiptDelayMs: n             wait before each receipt
-//   silentReceipts: true          `thread append` stores what it reads but
-//                                 prints no receipt, as when receipts are
-//                                 lost on the way
-//   firstReceiptDelayMs: n        wait before a thread's first receipt ever
-//                                 (Delta waits for the thread's first upload)
-//   noVisibility: true            thread status never reports a visibility
-//   linkDelayMs: n                a thread's URL exists only n ms after it
-//                                 was created
-//   uploadDelayMs: n              a thread counts as uploaded (status
-//                                 `uploaded`, a URL and a visibility) only n ms
-//                                 after its first append, share or invite;
-//                                 until then `unshare` is refused as Delta
-//                                 refuses it, with `not_shared`
-//   mountFailTimes: n             the next n worktree mounts print a
-//                                 retryable `disconnected` error, exit 2
-//   mountDelayMs: n               worktree mount waits n ms before binding
-//   mountHang: true               worktree mount never gets ready and
-//                                 ignores SIGTERM
-//   watchExitAfterReady: true     thread watch exits right after `ready`
-//   watchIgnoreTerm: true         thread watch ignores SIGTERM
-//   watchReadyDelayMs: n          thread watch waits n ms before `ready`
-//   childCreateError: {...}       thread create --parent prints this error,
-//                                 exit 1
-//   childAttachError: {...}       worktree attach to a child thread prints
-//                                 this error, exit 1 (the attach is made)
-//   delays: {"<group> <command>": n}  one-shot commands wait n ms first;
-//                                 their PIDs go to oneshot-pids.jsonl
-//   capture: {                    `thread capture`; its PIDs go to
-//     startDelayMs, stopDelayMs   oneshot-pids.jsonl. Wait before doing
-//                                 anything,
-//     startReplyDelayMs           or after recording the start, before exiting
-//     startError, stopError       print this error object, exit 1
-//     stopErrorTimes: n           stopError for the next n stops only
-//     unknownCommand: true        as a `delta` without the command: usage on
-//                                 stderr, exit 2
-//     ignoreTerm: true            ignore SIGTERM
-//   }
+// The switches in script.json, all optional, are defined and documented in
+// `switches.ts`. The fake exits with an error on one it doesn't define.
 //
 // `thread capture` follows the contract reference: only the `claude-code` and
 // `pi` sources, and a `stop` may run before its `start`, which then captures
@@ -115,8 +59,14 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs';
+import {enableCompileCache} from 'node:module';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
+
+// Removing the types from `switches.ts` would add about 25 ms to every start
+// of the fake; the compile cache keeps the result from one start to the next.
+enableCompileCache();
+const {checkSwitches} = await import('./switches.ts');
 
 const dir = process.env.FAKE_DELTA_DIR;
 if (!dir) {
@@ -190,11 +140,14 @@ function norm(state) {
 }
 
 function script() {
+  let switches;
   try {
-    return JSON.parse(readFileSync(scriptFile, 'utf8'));
+    switches = JSON.parse(readFileSync(scriptFile, 'utf8'));
   } catch {
     return {};
   }
+  checkSwitches(switches);
+  return switches;
 }
 
 // Synchronous writes: on macOS, pipe writes are asynchronous and would be

@@ -27,6 +27,7 @@ import {
   type SessionOptions,
   startDeltaSession,
 } from '../session.ts';
+import {checkSwitches, type Switches} from './switches.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeScript = path.join(here, 'fake-delta.mjs');
@@ -143,7 +144,9 @@ export class FakeDelta {
     return file;
   }
 
-  script(value: Record<string, unknown>): void {
+  /** Replaces the fake's switches; `{}` turns all of them off. */
+  script(value: Switches): void {
+    checkSwitches(value);
     writeFileSync(path.join(this.dir, 'script.json'), JSON.stringify(value));
   }
 
