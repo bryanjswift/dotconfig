@@ -1,7 +1,9 @@
 // What ends a pause's sending of what came before it: `/delta resume` does,
 // and a `/delta pause` run again in the same moment does its own work. It
 // sends what the resume released before it stops (SPEC.md section 9.1), and
-// stops nothing while it waits for a run to finish (section 9.3).
+// stops nothing while it waits for a run to finish (section 9.3). Between
+// the two pauses the first one's connection may still be up, but nothing
+// mounts the checkout on it (section 9.1).
 
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
@@ -109,6 +111,8 @@ describe('/delta pause run again in the same moment as /delta resume', () => {
         fake.script({receiptsHeld: true});
         const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
         await waitFor(() => session.status().mode === 'private', 'mode');
+        // In the same turn: the connect `simpleRun` queues then finds the
+        // session paused and stops, so the pause makes the connection.
         simpleRun(session, host, 'before pause', 'answer');
         assert.equal(session.pause().ok, true);
         const s = inside(session);
