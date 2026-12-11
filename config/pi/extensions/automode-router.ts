@@ -71,6 +71,11 @@ const FAST_MODEL_CANDIDATES: Record<string, readonly CandidateSpec[]> = {
     ['openrouter', 'openrouter/auto-code'],
     ['openrouter', 'openrouter/auto'],
   ],
+  radius: [
+    ['radius', 'gpt-6-luna'],
+    ['radius', 'gemini-4-hydrogen'],
+    ['radius', 'claude-sonnet-5-5'],
+  ],
 };
 
 /** Preferred fallback models only when no active or previous physical model exists. */
