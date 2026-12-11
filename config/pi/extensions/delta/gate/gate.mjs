@@ -909,7 +909,7 @@ function land(options) {
   if (stamp.gate !== gateTree(base))
     stale.push('the gate has changed since it was checked');
   if (pr.state !== 'OPEN') stale.push(`the pull request is ${pr.state}`);
-  if (git('status', '--porcelain') !== '')
+  if (git('status', '--porcelain', '--untracked-files=no') !== '')
     stale.push('this checkout has uncommitted changes');
   if (git('rev-parse', 'HEAD') !== base)
     stale.push(`this checkout is not at origin/${BASE_BRANCH}`);
