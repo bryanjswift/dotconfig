@@ -563,6 +563,7 @@ describe('the tool_call handler in index.ts', () => {
         registerCommand() {},
         registerMessageRenderer() {},
         getSessionName: () => undefined,
+        getCommands: () => [],
         sendMessage() {},
       } as unknown as ExtensionAPI);
       const ctx = {

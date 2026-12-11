@@ -7,9 +7,15 @@
 // extensions registered in a map on `globalThis` (what `pi-shared`'s
 // `childExtensions()` returns). This registers one there when the session
 // starts, under a key of the session's own, and removes it when it shuts
-// down. Nothing here imports the
-// package: where the map doesn't exist, nothing is registered and nothing
-// else happens.
+// down. Nothing here imports the package.
+//
+// `pi-shared` makes the map only when something first asks for it, which can
+// be as late as the moment it loads the first subagent's extensions. So the
+// map can't be waited for: when it isn't there and the package is loaded,
+// which the slash commands the package adds tell, it is made here the way
+// `pi-shared` makes it, and `pi-shared` then uses this one. Where there is
+// neither the map nor the package, nothing is registered and nothing else
+// happens.
 //
 // A subagent belongs to this session when its session's header names this
 // session's file as `parentSession`; others are ignored. Whether it is
@@ -78,6 +84,11 @@ import {
 const REGISTRY = Symbol.for('@nicknisi/pi-shared/child-extensions');
 /** The start of this extension's keys in it. */
 export const REGISTRY_KEY = 'dotconfig-delta';
+/**
+ * Slash commands the subagents package adds as it loads. Its tools don't tell
+ * as much: `--tools` can leave them out while `&` still starts subagents.
+ */
+const PACKAGE_COMMANDS = ['fleet', 'patches'];
 
 /**
  * The key a session's recorder registers under: one per session, so two
@@ -87,10 +98,13 @@ export function registryKey(sessionId: string): string {
   return `${REGISTRY_KEY}:${sessionId}`;
 }
 
-export function childExtensionRegistry():
-  | Map<string, ExtensionFactory>
-  | undefined {
-  const value = (globalThis as Record<symbol, unknown>)[REGISTRY];
+/** The map, made first if `create` is set and there is none. */
+export function childExtensionRegistry(
+  create: boolean,
+): Map<string, ExtensionFactory> | undefined {
+  const g = globalThis as Record<symbol, unknown>;
+  if (create) g[REGISTRY] ??= new Map<string, ExtensionFactory>();
+  const value = g[REGISTRY];
   return value instanceof Map
     ? (value as Map<string, ExtensionFactory>)
     : undefined;
@@ -115,8 +129,10 @@ export interface SubagentRecorderOptions {
   stderr?: (line: string) => void;
   /** Passed to every subagent's controller (tests). */
   childOptions?: Partial<SessionOptions>;
-  /** Defaults to `childExtensionRegistry()`. */
+  /** Defaults to the map on `globalThis`; see `childExtensionRegistry`. */
   registry?: Map<string, ExtensionFactory>;
+  /** pi's slash commands; without them the package counts as not loaded. */
+  commands?: () => readonly {name: string; source: string}[];
   pid?: number;
 }
 
@@ -139,20 +155,28 @@ interface Entry {
   ctx: ChildContext | undefined;
 }
 
+function packageLoaded(commands: SubagentRecorderOptions['commands']): boolean {
+  const names = (commands?.() ?? [])
+    .filter((command) => command.source === 'extension')
+    .map((command) => command.name);
+  return PACKAGE_COMMANDS.every((name) => names.includes(name));
+}
+
 /**
  * Registers the child extension and owns the subagents' controllers.
- * Returns undefined, having done nothing, when the subagents package's
- * registry isn't there.
+ * Returns undefined, having done nothing, when this session records no
+ * subagents or when there is neither the subagents package nor its registry.
  */
 export function startSubagentRecorder(
   options: SubagentRecorderOptions,
 ): SubagentRecorder | undefined {
-  const registry = options.registry ?? childExtensionRegistry();
-  if (!registry) return undefined;
   // Another pi process syncs this session, and records its subagents; or
   // this one can't (its state directory can't be used, or it is itself a
   // subagent's session).
   if (options.parent.dormant) return undefined;
+  const registry =
+    options.registry ?? childExtensionRegistry(packageLoaded(options.commands));
+  if (!registry) return undefined;
   const recorder = new SubagentRecorder(options, registry);
   recorder.start();
   return recorder;
