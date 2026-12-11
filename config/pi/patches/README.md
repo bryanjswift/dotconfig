@@ -37,7 +37,7 @@ pi runs it as TypeScript, so `dist/` doesn't need patching.
    the options object `subagents(pi, options)` takes. A function is called
    again for every child, so paths are looked up when the child starts.
 3. Give every newly spawned child the operator's list in place of its own
-   `extensionPaths`. In 0.8.5, every spawn (foreground and background
+   `extensionPaths`. In 0.8.6, every spawn (foreground and background
    `dispatch`, inline `&` tasks and `/again`) builds its options in
    `toSpawnOptions()`, so the patch changes that function's return value.
 4. Give interrupted runs that are resumed on `session_start` the current
