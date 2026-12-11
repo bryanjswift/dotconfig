@@ -607,6 +607,38 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         fake.script({});
       }
     }));
+
+  it('a run made once the append has stopped by itself leaves the rest waiting at resume (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await drainingWhileWaiting(
+          fake,
+          sessions,
+        );
+        const s = inside(session);
+        // Each append started again fails, until the sender gives up. Its
+        // teardown waits behind the pause's sending.
+        fake.script({watchTurnHeld: true, failFirst: {append: 100}});
+        process.kill(s.sender.pid as number, 'SIGTERM');
+        await waitFor(
+          () => s.sender !== undefined && !s.sender.canSend,
+          'the append stopped by itself',
+        );
+        fake.script({watchTurnHeld: true});
+        startRun(session, host);
+        heldAndWaiting(session);
+        endRun(session, host);
+        assert.equal(session.resume().ok, true);
+        // Still saved as waiting, so status and exit say so until reconnected.
+        assert.notEqual(s.store.state.guardFrom, undefined, 'released');
+        fake.script({});
+        await waitFor(() => session.status().waitingForTurn, 'waiting again');
+        waitsForTeammate(fake, thread);
+        await newRunLetsRestGo(fake, session, host, 2);
+      } finally {
+        fake.script({});
+      }
+    }));
 });
 
 describe('a run made while paused, resumed once the pause has stopped sending', () => {

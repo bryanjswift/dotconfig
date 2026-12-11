@@ -546,7 +546,9 @@ export class DeltaSession {
    * ends it. Decided again whenever the wait is set or lowered and when a
    * `thread append` starts, where only a run open then counts, as for
    * `runWhileSettling`; dropped when sending stops, and never noted without
-   * a sender: reconnecting waits like an unheld run that ended meanwhile.
+   * a sender that can send (one that stopped by itself stays until the
+   * teardown queued for it): reconnecting waits like an unheld run that
+   * ended meanwhile.
    */
   private heldEndsWait = false;
   /** This producer's turn as Delta last reported it (watch `ready`, `producer.turn`). */
@@ -2136,7 +2138,7 @@ export class DeltaSession {
     if (!ownRun) {
       const held = this.sendableRun(true);
       const after = held !== undefined && held >= from;
-      if (this.sender && (after || this.heldWhileSettling)) {
+      if (this.sender?.canSend && (after || this.heldWhileSettling)) {
         this.heldEndsWait = true;
       }
       if (this.watch && this.watch === this.staleWatch) {
