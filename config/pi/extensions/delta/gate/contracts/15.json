@@ -1,4 +1,9 @@
 {
   "issue": 15,
-  "title": "Check the Delta extension on pi 1.9 or later"
+  "title": "Check the Delta extension on pi 1.9 or later",
+  "review": {
+    "head": "06fc9821eca7c6c088683206a2c471d05fade253",
+    "by": "Claude Sonnet 5.5 at high effort, in four separate reviews, each a new reviewer reading the run's saved output and the transcript of the session that did the run; the author was Claude Opus 5.5.",
+    "summary": "The change edits only section 17 of the specification. The first two reviews rejected it: the first for claims with no saved output behind them, the second for a commit message saying the subagent thread's visibility had never been read, which was false and came from a wrong instruction of the integrator's. The third review checked every claim of the entry against the transcript, compared the six saved outputs with it character for character, and found each claim supported but four worded more broadly than what was seen. The fourth review found those four narrowed correctly and nothing else changed. Accepted as they are: two sentences in the messages of the second commit are untrue and can't be rewritten, so the pull request description lists them and the merge commit carries the correction; the last commit's message says the subagent had no thinking where it produced none with thinking switched on; and the items in the list that date from pi 1.8.0 rest on the earlier record, not on this run."
+  }
 }
