@@ -122,11 +122,7 @@ import {SessionRole} from './role-session.ts';
 import {SubagentRole} from './role-subagent.ts';
 import {backoff, type Receipt, Sender} from './sender.ts';
 import {type ShareHost, shareThread, unshareThread} from './share.ts';
-import {
-  type ChildRecord,
-  type ChildThreadState,
-  SessionStore,
-} from './store.ts';
+import {type ChildRecord, SessionStore} from './store.ts';
 import {SubagentLink} from './subagent-link.ts';
 import {ThreadWatch, type WatchEvent} from './watch.ts';
 
@@ -433,12 +429,10 @@ export class DeltaSession {
   private readonly role: Role;
   /** This session's side of recording its subagents (`subagent-link.ts`). */
   private readonly link: SubagentLink;
-  /** A subagent's `worktree attach` is running. */
-  private attaching = false;
-  /** Delta refused this subagent's thread for good (`identity_mismatch`). */
-  private refusedForGood = false;
-  /** The last try to create this subagent's thread failed. */
-  private childCreateFailed = false;
+  /** A subagent's `worktree attach` is running (`Role.attaching`). */
+  private get attaching(): boolean {
+    return this.role.attaching;
+  }
   /** Called once the connection is no longer being made. */
   private readonly connWaiters = new Set<() => void>();
 
@@ -585,10 +579,6 @@ export class DeltaSession {
   private ackWaiters: {done: () => boolean; resolve: (ok: boolean) => void}[] =
     [];
 
-  /** Asks the parent's controller to look again (`onParentChanged`). */
-  private readonly parentChanged = () =>
-    this.guard(() => this.onParentChanged());
-
   private readonly exitBackstop = () => {
     // With whatever each started (a wrapper script's `delta`), listed with
     // `ps` only for a child still there.
@@ -631,9 +621,49 @@ export class DeltaSession {
     // The one place that tells a subagent's controller from a session's.
     const child = options.child;
     this.role = child
-      ? new SubagentRole({store: () => this.store}, child.parent.link)
+      ? new SubagentRole(
+          {
+            store: () => this.store,
+            cli: () => this.cli,
+            stopped: () => this.stopped,
+            closing: () => this.closing,
+            running: () => this.runActive,
+            journalBroken: () => this.journalBroken,
+            externalId: () => this.externalId(),
+            setMode: (mode) => {
+              this.mode = mode;
+              this.resolveModeReady();
+            },
+            setConn: (conn, error) => this.setConn(conn, error),
+            failConnect: (error, step) => this.failConnect(error, step),
+            stopConnecting: () => {
+              this.nextConnectAt = Number.POSITIVE_INFINITY;
+            },
+            call: (fn) => this.call(fn),
+            applyThreadStatus: (threadId, status) =>
+              this.applyThreadStatus(threadId, status),
+            serverAhead: (serverNext) => this.serverAhead(serverNext),
+            newGenerationNow: (reason) => this.newGenerationNow(reason),
+            maybeConnect: () => this.maybeConnect(),
+            refreshStatusLine: () => this.refreshStatusLine(),
+            save: () => this.save(),
+            notifyOnce: (key, message, level) =>
+              this.notifyOnce(key, message, level),
+            reportError: (context, err) => this.reportError(context, err),
+            guard: (fn) => this.guard(fn),
+            wakeWaiters: () => this.wakeWaiters(),
+            releaseWaiters: () => this.releaseConnWaiters(),
+          },
+          child.parent.link,
+          child,
+        )
       : new SessionRole(
-          {exitBackstop: this.exitBackstop},
+          {
+            exitBackstop: this.exitBackstop,
+            initSession: () =>
+              this.init(options.detectCheckout ?? detectCheckout),
+            ensureSessionThread: () => this.ensureSessionThread(),
+          },
           {
             stateDir: this.config.stateDir,
             sessionId: options.sessionId,
@@ -755,14 +785,7 @@ export class DeltaSession {
       this.notifyOnce(problem, `Delta: ${problem}`, 'warning');
     }
     const state = this.store.state;
-    if (this.child) {
-      const parentSessionId = this.child.parent.link.sessionId();
-      const known = state.child;
-      state.child = known
-        ? {...known, name: known.name || this.child.name}
-        : {parentSessionId, name: this.child.name, shared: this.child.shared};
-      this.child.parent.link.listen(this.parentChanged);
-    }
+    this.role.adopt();
     // Children of an earlier process stay listed until each is verified gone.
     const previous = state.owner;
     state.orphans = [
@@ -791,19 +814,15 @@ export class DeltaSession {
     if (this.sessionName) this.recordTitle(this.sessionName);
     this.refreshStatusLine();
 
-    this.init(options.detectCheckout ?? detectCheckout).catch((err) =>
-      this.reportError('Delta setup failed', err),
-    );
+    this.role
+      .start()
+      .catch((err) => this.reportError('Delta setup failed', err));
   }
 
   // -------------------------------------------------------------------------
   // Background setup
 
   private async init(detect: (cwd: string) => Promise<CheckoutInfo>) {
-    if (this.child) {
-      await this.initChild();
-      return;
-    }
     let checkout: CheckoutInfo;
     try {
       checkout = await detect(this.cwd);
@@ -827,25 +846,6 @@ export class DeltaSession {
     else this.setConn(this.sendingAllowed() ? 'idle' : 'manual');
     this.maybeConnect();
     if (!this.closing) await this.cleanup();
-  }
-
-  /**
-   * A subagent's controller has no checkout and no mode of its own: it was
-   * started because its parent syncs, and syncs until it is done.
-   */
-  private async initChild(): Promise<void> {
-    this.mode = {mode: 'private', reason: 'a subagent of a session that syncs'};
-    this.resolveModeReady();
-    if (this.journalBroken) this.refreshStatusLine();
-    else this.setConn('idle');
-    // Records left by a pi that was killed, which Delta turned out to have
-    // already: nothing to send, so it closes without connecting. A
-    // subagent's own run starts in the same pi event that started this
-    // controller, so this never closes one that is about to run.
-    this.maybeDrained();
-    this.maybeConnect();
-    // Other sessions' leftovers are the parent's to stop (`cleanup`); its
-    // own were stopped from the constructor.
   }
 
   /** The one-time notice about the repository's setting. */
@@ -1160,7 +1160,7 @@ export class DeltaSession {
       this.inbox.runSettled();
       if (this.pausePending) this.pauseTakesEffect();
       this.refreshStatusLine();
-      this.maybeDrained();
+      this.role.maybeDone();
     });
   }
 
@@ -1228,8 +1228,7 @@ export class DeltaSession {
    */
   unsentOutlook(): 'resend' | 'never' | 'quiet' {
     if (this.journalBroken || this.deltaMissing) return 'quiet';
-    if (this.child?.parent.link.deltaMissing()) return 'quiet';
-    return this.refusedForGood ? 'never' : 'resend';
+    return this.role.unsentOutlook();
   }
 
   /**
@@ -1247,7 +1246,7 @@ export class DeltaSession {
    */
   get childThread(): 'exists' | 'failed' | 'none' {
     if (this.store.state.threadId !== undefined) return 'exists';
-    return this.childCreateFailed ? 'failed' : 'none';
+    return this.role.createFailed() ? 'failed' : 'none';
   }
 
   /** A run is open: between `agent_start` and `agent_settled`. */
@@ -1487,7 +1486,7 @@ export class DeltaSession {
       if (this.stopped) return false;
       if (this.sender) await this.teardownNow(); // can't send: start afresh
       for (let attempt = 0; attempt < 3; attempt++) {
-        if (!(await this.ensureThread())) return false;
+        if (!(await this.role.ensureThread())) return false;
         if (this.stopped || !this.sendingAllowed()) {
           this.settleIdleState();
           return false;
@@ -1529,7 +1528,7 @@ export class DeltaSession {
         if (mount) this.startMountInBackground();
         // A subagent left over from a pi that was killed may have nothing
         // left to send once Delta's own end of its turn is known.
-        this.maybeDrained();
+        this.role.maybeDone();
         return true;
       }
       this.setConn('error', {message: 'Could not settle on a Delta thread'});
@@ -1685,8 +1684,7 @@ export class DeltaSession {
   }
 
   /** Contract, sign-in, organization, thread, lost-state check. */
-  private async ensureThread(): Promise<boolean> {
-    if (this.child) return this.ensureChildThread(this.child);
+  private async ensureSessionThread(): Promise<boolean> {
     if (!this.compatChecked) {
       const contract = await this.call(() => this.cli.contract());
       if (!contract.ok) {
@@ -1779,130 +1777,6 @@ export class DeltaSession {
     return false;
   }
 
-  /**
-   * A subagent's thread: a child of the parent's thread, created once the
-   * parent has one, with no audience of its own (it follows the parent's).
-   * A subagent working in the parent's checkout shares the parent's
-   * worktree: copied at creation if the parent had attached it by then,
-   * attached afterwards otherwise. Contract and sign-in were checked by the
-   * parent, in this process, before it had a thread.
-   */
-  private async ensureChildThread(child: ChildOptions): Promise<boolean> {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (this.stopped) return false;
-      const info = this.store.state.child as ChildThreadState;
-      // A child stays under the thread it was created under, also after
-      // the parent moved to a new thread (a new generation): Delta binds a
-      // child's identity to one parent for good.
-      const parentThread = info.parentThread ?? child.parent.link.threadId();
-      if (!parentThread) {
-        this.setConn('idle'); // connects when the parent's thread exists
-        return false;
-      }
-      const externalId = this.externalId();
-      const worktree = child.parent.link.worktree();
-      const created = await this.call(() =>
-        this.cli.threadCreate({
-          externalId,
-          parent: parentThread,
-          name: info.name || 'Subagent',
-          sharedWorktrees: info.shared,
-        }),
-      );
-      this.childCreateFailed = !created.ok;
-      if (!created.ok) {
-        if (created.error.reason === 'identity_mismatch') {
-          // A child's identity belongs to one parent for good.
-          this.refusedForGood = true;
-          this.setConn('error', {
-            message: `Delta refused the subagent's thread: ${created.error.message}`,
-          });
-          this.nextConnectAt = Number.POSITIVE_INFINITY;
-          return false;
-        }
-        this.failConnect(created.error, 'thread create');
-        return false;
-      }
-      if (this.stopped) return false;
-      // The reference, as Delta's docs say, for everything but `show` and
-      // `tree`. Its text can change between creations; both keep working.
-      const target = created.value.reference ?? created.value.threadId;
-      this.store.state.threadId = target;
-      info.id = created.value.threadId;
-      info.parentThread = parentThread;
-      if (created.value.created && info.shared && worktree) {
-        info.worktree = worktree;
-      }
-      this.save();
-      // Before the connection is up: a tool call waiting for it is then
-      // captured against a thread that sees the checkout.
-      if (info.shared && info.worktree === undefined) {
-        await this.attachParentWorktree();
-      }
-      const status = await this.call(() =>
-        this.cli.threadStatus(target, externalId),
-      );
-      if (status.ok) {
-        this.applyThreadStatus(target, status.value);
-        const serverNext = status.value.producer?.nextSequence;
-        if (serverNext !== undefined && this.serverAhead(serverNext)) {
-          await this.newGenerationNow('its saved sequence state was lost');
-          continue;
-        }
-      }
-      return true;
-    }
-    this.setConn('error', {message: 'Could not settle on a Delta thread'});
-    return false;
-  }
-
-  /**
-   * Gives a subagent's thread the parent's worktree when it was created
-   * before the parent attached it (`--shared-worktrees` copies only what
-   * the parent has at that moment). Once, when both are known.
-   */
-  private async attachParentWorktree(): Promise<void> {
-    const info = this.store.state.child;
-    const target = this.store.state.threadId;
-    if (!this.child || !info?.shared || info.worktree !== undefined) return;
-    if (!target || this.attaching || this.stopped || this.closing) return;
-    const reference = this.child.parent.link.worktree();
-    if (!reference) return; // again when the parent attaches it
-    this.attaching = true;
-    try {
-      const attached = await this.call(() =>
-        this.cli.worktreeAttach(reference, target),
-      );
-      if (this.stopped || this.store.state.threadId !== target) return;
-      if (attached.ok) {
-        info.worktree = reference;
-        this.save();
-      } else {
-        this.notifyOnce(
-          'child-attach',
-          `Delta: a subagent's thread could not get the session's worktree (${attached.error.message}), so its file edits are not attributed to it.`,
-          'warning',
-        );
-      }
-    } catch (err) {
-      this.reportError('Delta worktree attach failed', err);
-    } finally {
-      this.attaching = false;
-      this.wakeWaiters();
-      this.maybeDrained();
-    }
-  }
-
-  /** The parent got a thread, attached its worktree, or paused. */
-  private onParentChanged(): void {
-    // A tool call waiting for this thread's setup waits for nothing once the
-    // parent's files no longer sync.
-    if (!this.child?.parent.link.filesSyncing()) this.releaseConnWaiters();
-    if (this.stopped || this.closing) return;
-    if (this.store.state.threadId) void this.attachParentWorktree();
-    else this.maybeConnect();
-  }
-
   /** The worktree attached to this session's thread, when it is known to be. */
   private parentWorktree(): string | undefined {
     const threadId = this.store.state.threadId;
@@ -1910,25 +1784,6 @@ export class DeltaSession {
     if (this.mount?.attached) return this.mount.attached;
     const saved = this.store.state.worktree;
     return saved?.attachedTo.includes(threadId) ? saved.reference : undefined;
-  }
-
-  /**
-   * A subagent's controller is done once its run has settled and Delta has
-   * everything it journalled, `idle` included.
-   */
-  private maybeDrained(): void {
-    const child = this.child;
-    if (!child || this.runActive || this.closing || this.stopped) return;
-    const target = this.store.state.threadId;
-    // Shutting down would kill a running `worktree attach`; it calls again.
-    if (!target || this.store.queued > 0 || this.attaching) return;
-    const info = this.store.state.child;
-    if (info?.shared && info.worktree === undefined) {
-      // Created before the parent attached its worktree, which may still
-      // come: the parent attaches it then.
-      child.parent.link.attachLater(target);
-    }
-    child.onDrained();
   }
 
   /**
@@ -2703,7 +2558,7 @@ export class DeltaSession {
       return false;
     });
     this.refreshStatusLine();
-    this.maybeDrained();
+    this.role.maybeDone();
   }
 
   /** Writes the marks that failed before, in order; keeps trying until they are written. */
@@ -3251,7 +3106,7 @@ export class DeltaSession {
       if (state.paused) {
         await this.serial(
           'Delta thread creation failed',
-          () => this.ensureThread(),
+          () => this.role.ensureThread(),
           false,
         );
       } else await this.connect();
@@ -3401,7 +3256,6 @@ export class DeltaSession {
       for (const w of this.ackWaiters) w.resolve(false);
       this.ackWaiters = [];
       this.role.close();
-      this.child?.parent.link.unlisten(this.parentChanged);
       this.withHost((host) => host.setStatus(undefined));
       this.host = undefined;
     }

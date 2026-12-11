@@ -7,6 +7,8 @@
 export interface Role {
   /** Where this controller runs `delta`. */
   readonly commandCwd: string;
+  /** A subagent's `worktree attach` is running. */
+  readonly attaching: boolean;
   /**
    * A subagent's session opened on its own, which isn't recorded (S11.9).
    * Asked before the lock or the state is touched.
@@ -18,6 +20,28 @@ export interface Role {
    * pi exits.
    */
   guardExit(): void;
+  /**
+   * Called once the state is loaded, before leftover processes are listed:
+   * takes this controller's place in it.
+   */
+  adopt(): void;
+  /**
+   * The setup that runs after the constructor: finding the mode, then
+   * connecting when there is something to send. Never throws before its
+   * first `await`.
+   */
+  start(): Promise<void>;
+  /** Creates this controller's thread, or finds it; false when it can't now. */
+  ensureThread(): Promise<boolean>;
+  /** Shuts a subagent's controller down once it has nothing left to do. */
+  maybeDone(): void;
+  /**
+   * What resuming does for the records still unsent, once the journal and
+   * `delta` itself are known to be usable (`DeltaSession.unsentOutlook`).
+   */
+  unsentOutlook(): 'resend' | 'never' | 'quiet';
+  /** The last try to create a subagent's thread failed. */
+  createFailed(): boolean;
   /** The producer a prompt comes from, or undefined for the user's own. */
   promptSender(): string | undefined;
   /**

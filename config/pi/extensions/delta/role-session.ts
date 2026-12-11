@@ -13,6 +13,10 @@ export interface SessionRoleHost {
    * so that it can be removed from `process` again.
    */
   readonly exitBackstop: () => void;
+  /** Finds the checkout and the mode, then connects if the mode syncs. */
+  initSession(): Promise<void>;
+  /** Contract, sign-in, organization, thread, lost-state check. */
+  ensureSessionThread(): Promise<boolean>;
 }
 
 /** What tells whether a session is a subagent's. */
@@ -23,6 +27,7 @@ export type SessionIdentity = Pick<
 
 export class SessionRole implements Role {
   readonly commandCwd: string;
+  readonly attaching = false;
   private readonly host: SessionRoleHost;
   private readonly identity: SessionIdentity;
 
@@ -38,6 +43,30 @@ export class SessionRole implements Role {
 
   guardExit(): void {
     process.on('exit', this.host.exitBackstop);
+  }
+
+  adopt(): void {
+    // A session's state is its own.
+  }
+
+  start(): Promise<void> {
+    return this.host.initSession();
+  }
+
+  ensureThread(): Promise<boolean> {
+    return this.host.ensureSessionThread();
+  }
+
+  maybeDone(): void {
+    // A session's controller runs until pi ends the session.
+  }
+
+  unsentOutlook(): 'resend' {
+    return 'resend';
+  }
+
+  createFailed(): boolean {
+    return false;
   }
 
   promptSender(): undefined {
