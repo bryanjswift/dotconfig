@@ -127,11 +127,12 @@ describe('a reply in flight when pi exited', () => {
       const thread = fake.threadOf('session-1') as string;
       fake.teammateTurn(thread, 'running');
       const {session, host} = privateSession(fake, sessions);
+      // The run starts once the rest is seen waiting for the teammate's
+      // turn (`waitingForTurn`, what `/delta status` reports).
       await waitFor(
-        () => session.status().connection === 'connected',
-        'connected',
+        () => session.status().waitingForTurn,
+        'the rest waiting for the teammate’s turn',
       );
-      await sleep(300);
       simpleRun(session, host, 'next prompt', 'next answer');
       await allSent(session);
       const keys = written(fake);
