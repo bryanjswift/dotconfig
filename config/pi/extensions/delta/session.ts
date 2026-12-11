@@ -532,7 +532,12 @@ export class DeltaSession {
   private runWhileSettling = false;
   /**
    * The same for a run held by a pause, which takes nothing over until
-   * `/delta resume` releases it and makes this `runWhileSettling`.
+   * `/delta resume` releases it: true while `settleFrom` is set and such a
+   * run started, was open when this `thread append` started, or was open
+   * when a refusal began the wait for receipts (`onFenced`). Resume makes
+   * it `runWhileSettling`; receipts that arrive while still paused carry
+   * it into `heldEndsWait` (`finishSettle`, `reopenEndedTurns`,
+   * `checkGuard`) before it is cleared with `runWhileSettling`.
    */
   private heldWhileSettling = false;
   /**
@@ -2617,6 +2622,11 @@ export class DeltaSession {
     // ahead of what follows.
     if (!this.openLive()) {
       this.settleFrom = Math.max(this.settleFrom ?? 0, until);
+      // An unheld run open now already counts (`runWhileSettling`): it would
+      // have been handed unless that, or a wait it ends, kept it back.
+      if (this.runAfterSettle(true) && !this.runAfterSettle()) {
+        this.heldWhileSettling = true;
+      }
     }
   }
 

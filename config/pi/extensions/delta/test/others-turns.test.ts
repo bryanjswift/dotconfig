@@ -938,4 +938,65 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         fake.script({});
       }
     }));
+
+  it('a run going when a refusal makes the session wait for receipts records the rest first, also when it ends before them (S6.5, S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+        await connected(session);
+        const thread = session.status().threadId as string;
+        const s = inside(session);
+        const appendPid = s.sender.pid;
+        host.idle = false;
+        session.onAgentStart();
+        session.onMessageEnd({role: 'user', content: 'first prompt'});
+        await waitFor(
+          () => s.store.drained && turn(fake)?.status === 'running',
+          "pi's turn running in Delta",
+        );
+        // This append has answered every record so far, one each.
+        assert.equal(s.sender.pid, appendPid, 'append started again');
+        const answered = s.store.ackedThrough;
+        fake.script({receiptsHeld: true});
+        assert.equal(session.pause().ok, true);
+        session.onMessageEnd(answer('first answer'));
+        host.idle = true;
+        session.onAgentSettled({aborted: false});
+        await waitFor(() => s.pauseDraining, 'the pause draining');
+        // A run made while paused, before anything waits.
+        host.idle = false;
+        session.onAgentStart();
+        session.onMessageEnd({role: 'user', content: 'held prompt'});
+        runHeld(session);
+        assert.equal(s.settleFrom, undefined, 'waiting for receipts');
+        assert.equal(s.store.state.guardFrom, undefined, 'waiting');
+        // A teammate takes over pi's first turn, which Delta still runs:
+        // the reply comes back refused, and the `idle` after it is held.
+        fake.teammateTurn(thread, 'running');
+        fake.script({receiptsHeldAfter: answered + 1});
+        await waitFor(() => s.settleFrom !== undefined, 'the reply refused');
+        assert.deepEqual(dispositions(fake, 'first answer'), ['fenced']);
+        session.onMessageEnd(answer('held answer'));
+        host.idle = true;
+        session.onAgentSettled({aborted: false});
+        assert.equal(session.resume().ok, true);
+        fake.script({});
+        await allSent(session);
+        const recorded = (text: string) =>
+          records(fake).findIndex(
+            (r) =>
+              r.disposition === 'recorded' &&
+              (r.update as {content?: {text?: string}[]}).content?.[0]?.text ===
+                text,
+          );
+        assert.deepEqual(dispositions(fake, 'first answer'), [
+          'fenced',
+          'recorded',
+        ]);
+        assert.ok(recorded('first answer') < recorded('held answer'));
+        assert.equal(teammate(fake, thread)?.status, 'superseded');
+      } finally {
+        fake.script({});
+      }
+    }));
 });
