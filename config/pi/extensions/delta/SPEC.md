@@ -161,15 +161,16 @@ When requirements conflict, the earlier one wins.
   it can't send for one of these reasons. Anything still unsent is
   reported in one line on stderr, except where `delta` can't be run
   (S3.5), and sent when the session is resumed. Records that wait until
-  nobody else is running a turn (S6.6) aren't waited for once Delta has
-  reported a turn running in the thread. When pi exits before Delta has
+  nobody else is running a turn (S6.6) aren't waited for while Delta
+  reports a turn running in the thread. When pi exits before Delta has
   reported whether one is running, it waits for that report for up to two
-  seconds from when its wait begins, within `shutdownFlushMs`: if the
-  report says nobody is running a turn, those records are waited for like
-  the rest; if it says one is running, or doesn't come in that time, they
-  aren't waited for any longer, and the line on stderr says that they are
-  sent once nobody else is running a turn. The other records queued are
-  waited for all the same.
+  seconds from when its wait begins, within `shutdownFlushMs`, and after
+  that doesn't wait for those records while no report has come. A report
+  that nobody is running a turn, whenever it comes while pi is still
+  waiting, lets them be sent, and they are then waited for like the rest.
+  The other records queued are waited for all the same. When records are
+  left unsent because a turn is running or no report came, the line on
+  stderr says that they are sent once nobody else is running a turn.
 - **S6.5** If Delta ended a turn while pi was gone and therefore refuses the
   rest of it, the rest is recorded again as a new turn, with the same messages
   and tool calls. The user is told once, and told that Delta ended the turn
