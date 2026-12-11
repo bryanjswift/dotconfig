@@ -379,6 +379,32 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         fake.script({});
       }
     }));
+  it('a run made while receipts are awaited records the rest first, also when the receipts arrive before the resume (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        // The watch's report is held too, so the drain stays open once the
+        // receipts are in: unreported, the rest still counts as sendable.
+        const {session, host, thread} = await drainingForReceipts(
+          fake,
+          sessions,
+          {receiptsHeld: true, watchTurnHeld: true},
+        );
+        const s = inside(session);
+        startRun(session, host);
+        runHeld(session);
+        endRun(session, host);
+        fake.script({watchTurnHeld: true});
+        await waitFor(() => s.settleFrom === undefined, 'the receipts in');
+        assert.ok(s.pauseDraining, 'the drain over');
+        assert.notEqual(s.store.state.guardFrom, undefined, 'released');
+        waitsForTeammate(fake, thread);
+        assert.equal(session.resume().ok, true);
+        await allSent(session);
+        restThenRunTakingOver(fake, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
 });
 
 describe('a run made while paused, resumed once the pause has stopped sending', () => {
