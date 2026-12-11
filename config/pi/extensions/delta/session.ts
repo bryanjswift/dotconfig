@@ -3024,7 +3024,7 @@ export class DeltaSession {
     }
     if (ended()) return;
     await this.teardownNow();
-    if (this.store.state.paused && !this.stopped) this.setConn('paused');
+    if (!ended()) this.setConn('paused');
   }
 
   resume(): ActionResult {
