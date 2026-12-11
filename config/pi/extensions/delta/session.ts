@@ -547,10 +547,11 @@ export class DeltaSession {
    * the wait now set, had it not been held (`checkGuard`); `/delta resume`
    * ends it. Decided again whenever the wait is set or lowered and when a
    * `thread append` starts, where only a run open then counts, as for
-   * `runWhileSettling`; dropped when sending stops, and never noted without
-   * a sender that can send (one that stopped by itself stays until the
-   * teardown queued for it): reconnecting waits like an unheld run that
-   * ended meanwhile.
+   * `runWhileSettling`; dropped when sending stops, and not noted without a
+   * sender that can send. A sender that stopped by itself stays until the
+   * teardown queued for it, so one noted just before is still here then:
+   * `/delta resume` acts on it only while the append can send, and
+   * reconnecting waits like an unheld run that ended meanwhile.
    */
   private heldEndsWait = false;
   /** This producer's turn as Delta last reported it (watch `ready`, `producer.turn`). */
