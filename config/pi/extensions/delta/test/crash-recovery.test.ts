@@ -23,8 +23,8 @@ import {
   withFake,
 } from './helpers.ts';
 
-describe('durability', () => {
-  it('never reassigns sequence numbers across a crash and restart', async () => {
+describe('after a crash or lost state', () => {
+  it('never reassigns sequence numbers across a crash and restart (S6.3)', async () => {
     await withFake(async (fake, sessions) => {
       // Manual mode: journal without sending.
       const a = newSession(fake, {pid: 3_999_998});
@@ -67,7 +67,7 @@ describe('durability', () => {
     });
   });
 
-  it('moves to a new generation on sequence_gap', async () => {
+  it('moves to a new generation on sequence_gap (S6.7)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({gapAt: 3});
       const {session, host} = privateSession(fake, sessions);
@@ -100,7 +100,7 @@ describe('durability', () => {
     });
   });
 
-  it('moves to a new generation when local state was lost', async () => {
+  it('moves to a new generation when local state was lost (S6.7)', async () => {
     await withFake(async (fake, sessions) => {
       const old = fake.seedProducer('session-1', 12);
       const {session, host} = privateSession(fake, sessions);
@@ -121,10 +121,8 @@ describe('durability', () => {
       );
     });
   });
-});
 
-describe('sequence and durability', () => {
-  it('starts a new generation when the server is ahead of what was sent (R6)', async () => {
+  it('starts a new generation when the server is ahead of what was sent (S6.7)', async () => {
     await withFake(async (fake, sessions) => {
       fake.seedProducer('session-1', 4);
       const {session, host} = privateSession(fake, sessions);
@@ -143,7 +141,7 @@ describe('sequence and durability', () => {
     });
   });
 
-  it('a hole in the journal moves to a new generation (R9)', async () => {
+  it('a hole in the journal moves to a new generation (S6.7)', async () => {
     await withFake(async (fake, sessions) => {
       // Journal five records without sending (no checkout: manual).
       const a = newSession(fake, {pid: 3_999_970});
@@ -176,7 +174,7 @@ describe('sequence and durability', () => {
     });
   });
 
-  it('closes a turn whose start was journalled but not saved (R12)', async () => {
+  it('closes a turn whose start was journalled but not saved (S6.3)', async () => {
     await withFake(async (fake, sessions) => {
       const a = newSession(fake, {pid: 3_999_960});
       a.host.idle = false;
@@ -198,8 +196,8 @@ describe('sequence and durability', () => {
   });
 });
 
-describe('a crash inside recovery keeps the session in its thread (A4)', () => {
-  it('survives a crash between the journal rewrite and the state save (R3-4)', async () => {
+describe('a crash inside recovery keeps the session in its thread', () => {
+  it('survives a crash between the journal rewrite and the state save (S6.3)', async () => {
     await withFake(async (fake, sessions) => {
       const {session: initial} = privateSession(fake, sessions);
       await connected(initial);
@@ -273,8 +271,8 @@ describe('a crash inside recovery keeps the session in its thread (A4)', () => {
   });
 });
 
-describe('the lost-state check (V1)', () => {
-  it('is made from the watch when thread status fails', async () => {
+describe('the lost-state check', () => {
+  it('is made from the watch when thread status fails (S6.7)', async () => {
     await withFake(async (fake, sessions) => {
       fake.seedProducer('session-1', 4);
       fake.script({failFirst: {status: 3}});
@@ -295,8 +293,8 @@ describe('the lost-state check (V1)', () => {
   });
 });
 
-describe('message IDs (V4)', () => {
-  it('are never reused in a thread after a new generation', async () => {
+describe('message IDs in a new thread', () => {
+  it('are never reused in a thread after a new generation (S6.7)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({gapAt: 11});
       const {session, host} = privateSession(fake, sessions);

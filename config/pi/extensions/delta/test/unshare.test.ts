@@ -64,8 +64,8 @@ const commands = [
 ];
 
 for (const command of commands) {
-  describe(`${command.name} that can't be confirmed (R5-4)`, () => {
-    it('warns when Delta could not be asked beforehand', () =>
+  describe(`${command.name} that can't be confirmed`, () => {
+    it('warns when Delta could not be asked beforehand (S8.5)', () =>
       withFake(async (fake, sessions) => {
         const {session} = await uploaded(fake, sessions);
         wrapCli(session, 'threadStatus', () => failed(false));
@@ -75,7 +75,7 @@ for (const command of commands) {
         assert.match(result.message, MAY_BE_VISIBLE);
       }));
 
-    it('warns when Delta refused the unshare', () =>
+    it('warns when Delta refused the unshare (S8.5)', () =>
       withFake(async (fake, sessions) => {
         const {session, threadId} = await uploaded(fake, sessions);
         wrapCli(session, 'threadUnshare', () => failed(false));
@@ -89,7 +89,7 @@ for (const command of commands) {
         );
       }));
 
-    it('warns when Delta could not be asked afterwards', () =>
+    it('warns when Delta could not be asked afterwards (S8.5)', () =>
       withFake(async (fake, sessions) => {
         const {session} = await uploaded(fake, sessions);
         wrapCli(session, 'threadStatus', (real) =>
@@ -103,7 +103,7 @@ for (const command of commands) {
         assert.match(result.message, MAY_BE_VISIBLE);
       }));
 
-    it('warns when pi shuts down before it is confirmed', () =>
+    it('warns when pi shuts down before it is confirmed (S8.5)', () =>
       withFake(async (fake, sessions) => {
         const {session} = await uploaded(fake, sessions);
         wrapCli(session, 'threadStatus', async (real) => {
@@ -118,7 +118,7 @@ for (const command of commands) {
   });
 }
 
-describe('unsharing says private only when Delta does (D1)', () => {
+describe('unsharing says private only when Delta does', () => {
   async function uploaded(fake: FakeDelta, sessions: DeltaSession[]) {
     const result = privateSession(fake, sessions);
     const {session, host} = result;
@@ -145,7 +145,7 @@ describe('unsharing says private only when Delta does (D1)', () => {
     cli.threadStatus = (...args: unknown[]) => fn(() => real(...args), ++n);
   }
 
-  it('never says private again with the thread visible to the organization (R3-8)', async () => {
+  it('never says private again with the thread visible to the organization (S8.5)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, threadId} = await uploaded(fake, sessions);
       // Shared from elsewhere right after the session asked.
@@ -165,7 +165,7 @@ describe('unsharing says private only when Delta does (D1)', () => {
     });
   });
 
-  it('unshares an uploaded thread whose status gives no visibility (R3-8)', async () => {
+  it('unshares an uploaded thread whose status gives no visibility (S8.5)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, threadId} = await uploaded(fake, sessions);
       fake.update((s) => {
@@ -180,7 +180,7 @@ describe('unsharing says private only when Delta does (D1)', () => {
     });
   });
 
-  it('does not say private when the read after unsharing fails', async () => {
+  it('does not say private when the read after unsharing fails (S8.5)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, threadId} = await uploaded(fake, sessions);
       fake.update((s) => {
@@ -205,7 +205,7 @@ describe('unsharing says private only when Delta does (D1)', () => {
 });
 
 describe('a thread shared from outside this session', () => {
-  it('is really unshared by unshare, whatever the session remembers', async () => {
+  it('is really unshared by unshare, whatever the session remembers (S8.5)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       simpleRun(session, host, 'hello', 'hi');
@@ -229,8 +229,8 @@ describe('a thread shared from outside this session', () => {
   });
 });
 
-describe('share (m2, R1)', () => {
-  it('unshares when the visibility is not reported yet (R1)', async () => {
+describe('making a thread private again', () => {
+  it('unshares when the visibility is not reported yet (S8.5)', async () => {
     await withFake(async (fake, sessions) => {
       repoSettings(fake, {mode: 'organization'});
       fake.script({noVisibility: true});
@@ -246,10 +246,8 @@ describe('share (m2, R1)', () => {
       assert.equal(stateFile(fake).visibilityChoice, 'private');
     });
   });
-});
 
-describe('share private (L2)', () => {
-  it('waits for the upload before unsharing an organization thread', async () => {
+  it('waits for the upload before unsharing an organization thread (S8.5)', async () => {
     await withFake(async (fake, sessions) => {
       repoSettings(fake, {mode: 'organization'});
       fake.script({uploadDelayMs: 1500});
@@ -271,7 +269,7 @@ describe('share private (L2)', () => {
     });
   });
 
-  it('says plainly when the thread could not be confirmed private', async () => {
+  it('says plainly when the thread could not be confirmed private (S8.5)', async () => {
     await withFake(async (fake, sessions) => {
       repoSettings(fake, {mode: 'organization'});
       fake.script({uploadDelayMs: 60_000});

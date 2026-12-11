@@ -14,8 +14,8 @@ import {
   withFake,
 } from './helpers.ts';
 
-describe('recording', () => {
-  it('records a run with tools in a private thread', async () => {
+describe('what is recorded', () => {
+  it('records a run with tools in a private thread (S5.1)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({failFirst: {watch: 1}}); // the app cold-starting
       const {session, host} = privateSession(fake, sessions, {
@@ -110,7 +110,7 @@ describe('recording', () => {
     });
   });
 
-  it('closes an aborted run as cancelled and skips the empty aborted message', async () => {
+  it('closes an aborted run as cancelled and skips the empty aborted message (S5.1)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       host.idle = false;
@@ -144,7 +144,7 @@ describe('recording', () => {
   });
 });
 
-describe('durability', () => {
+describe('a record Delta rejects', () => {
   it('tombstones a rejected record and keeps going', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({
@@ -181,7 +181,7 @@ describe('durability', () => {
     });
   });
 
-  it('stops sending when a turn start is rejected', async () => {
+  it('stops sending when a turn start is rejected (S6.2)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({
         reject: [
@@ -206,10 +206,8 @@ describe('durability', () => {
       assert.equal(fake.producer('session-1')?.records.length, 0);
     });
   });
-});
 
-describe('sequence and durability', () => {
-  it('follows a replaced idle with a fresh one (R13)', async () => {
+  it('follows a replaced idle with a fresh one', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({
         reject: [
@@ -238,7 +236,7 @@ describe('sequence and durability', () => {
     });
   });
 
-  it('stops when the fresh idle is rejected too (R13)', async () => {
+  it('stops when the fresh idle is rejected too (S6.2)', async () => {
     await withFake(async (fake, sessions) => {
       const bad = {
         code: 'invalid_record',
@@ -256,10 +254,8 @@ describe('sequence and durability', () => {
       await waitFor(() => session.status().connection === 'error', 'error');
     });
   });
-});
 
-describe('the sender (V6)', () => {
-  it('a failure while replacing a rejected record is an error, and resume recovers', {
+  it('a failure while replacing a rejected record is an error, and resume recovers (S6.9, S9.4)', {
     skip: process.getuid?.() === 0 ? 'root ignores file modes' : false,
   }, async () => {
     await withFake(async (fake, sessions) => {

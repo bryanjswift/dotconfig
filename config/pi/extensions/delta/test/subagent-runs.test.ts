@@ -33,8 +33,8 @@ import {
   stateFiles,
 } from './subagent-harness.ts';
 
-describe('subagents', () => {
-  it('records a later prompt to the same subagent in the same thread, also one that comes while it shuts down', async () => {
+describe('a subagent’s run', () => {
+  it('records a later prompt to the same subagent in the same thread, also one that comes while it shuts down (S11.5)', async () => {
     await withFake(async (fake, sessions) => {
       // A watch that ignores SIGTERM keeps a controller shutting down for
       // `killGraceMs`, long enough to send a prompt meanwhile.
@@ -91,7 +91,7 @@ describe('subagents', () => {
     });
   });
 
-  it('closes a running subagent’s turn when the session shuts down', async () => {
+  it('closes a running subagent’s turn when the session shuts down (S11.5)', async () => {
     await withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -121,7 +121,7 @@ describe('subagents', () => {
     });
   });
 
-  it('never lets a failure reach the subagent, and says so once', async () => {
+  it('never lets a failure reach the subagent, and says so once (S11.6)', async () => {
     await withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -161,7 +161,7 @@ describe('subagents', () => {
 });
 
 describe('a subagent’s records are not lost', () => {
-  it('records a prompt that comes while the subagent’s controller shuts down, in the same thread (R4-2, R4-12)', () =>
+  it('records a prompt that comes while the subagent’s controller shuts down, in the same thread (S11.5, S11.7)', () =>
     withFake(async (fake, sessions) => {
       // A watch that ignores SIGTERM keeps the controller shutting down for
       // `killGraceMs`.
@@ -215,7 +215,7 @@ describe('a subagent’s records are not lost', () => {
       await shutdown(parent);
     }));
 
-  it('sends a cancelled subagent’s records after pi removed its worktree (R4-4)', () =>
+  it('sends a cancelled subagent’s records after pi removed its worktree (S11.5)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       const parentThread = await parentReady(parent);
@@ -234,7 +234,7 @@ describe('a subagent’s records are not lost', () => {
       await shutdown(parent);
     }));
 
-  it('says that a missing working directory, not delta, is the problem (R4-4)', async () => {
+  it('says that a missing working directory, not delta, is the problem (S12.4)', async () => {
     const gone = mkdtempSync(path.join(os.tmpdir(), 'pi-delta-gone-'));
     rmSync(gone, {recursive: true, force: true});
     const cli = createDeltaCli({
@@ -253,7 +253,7 @@ describe('a subagent’s records are not lost', () => {
     }
   });
 
-  it('keeps a subagent in its thread when the session moves to a new one, and puts later subagents under the new one (R4-5)', () =>
+  it('keeps a subagent in its thread when the session moves to a new one, and puts later subagents under the new one (S11.10)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       const firstThread = await parentReady(parent);
@@ -301,7 +301,7 @@ describe('a subagent’s records are not lost', () => {
       assert.deepEqual(parent.stderr, []);
     }));
 
-  it('forgets the old child thread in the same save that starts a new generation (R4-14)', () =>
+  it('forgets the old child thread in the same save that starts a new generation (S6.7)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -332,8 +332,8 @@ describe('a subagent’s records are not lost', () => {
     }));
 });
 
-describe('a subagent is not harmed (R4-8, R4-10, R4-13)', () => {
-  it('never throws into pi on an input event it doesn’t expect', () =>
+describe('a subagent is not harmed', () => {
+  it('never throws into pi on an input event it doesn’t expect (S13.5)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -347,7 +347,7 @@ describe('a subagent is not harmed (R4-8, R4-10, R4-13)', () => {
       await shutdown(parent);
     }));
 
-  it('lets nothing escape when what waited for a controller fails', () =>
+  it('lets nothing escape when what waited for a controller fails (S13.5)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -368,7 +368,7 @@ describe('a subagent is not harmed (R4-8, R4-10, R4-13)', () => {
       await shutdown(parent);
     }));
 
-  it('leaves nothing behind for a prompt pi refuses before the run (R4-10)', () =>
+  it('leaves nothing behind for a prompt pi refuses before the run (S11.6)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -396,10 +396,8 @@ describe('a subagent is not harmed (R4-8, R4-10, R4-13)', () => {
       );
       await shutdown(parent);
     }));
-});
 
-describe('what a killed pi left of a subagent (R4-9, R4-11, R4-14)', () => {
-  it('shows one notice in all about subagents, also for a finished one’s worktree (R4-14)', () =>
+  it('shows one notice in all about subagents, also for a finished one’s worktree (S11.6)', () =>
     withFake(async (fake, sessions) => {
       // The session's `worktree attach` is slow, so a subagent finishes
       // before the session's worktree exists, and the session attaches it

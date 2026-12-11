@@ -62,6 +62,20 @@ biome check extensions/delta README.md
 All three are clean before a commit. A test that fails once and passes when
 run again is a finding: find the cause before moving on.
 
+Each test's title ends with the requirement or limit of `SPEC.md` that it
+checks, such as `(S6.5)` or `(S6.5, L15.1)`, and a new test says which one it
+checks. Only a test of something no requirement covers, such as parsing the
+`/delta` arguments, has none. The files in `test/` are grouped by what they
+check, following the specification's sections: `activation` (3 and 4);
+`recording`, `stream` and `file-sync` (5); `offline`, `crash-recovery`,
+`rerecord`, `others-turns` and `exit` (6); `other-people` (7); `sharing` and
+`unshare` (8); `pause` (9); `attribution` and `attribution-end` (10);
+`subagent-recording`, `subagent-runs`, `subagent-tool-calls` and
+`subagent-leftovers` (11); `footer` (12); `processes` (13). `config`,
+`records`, `store`, `inbox`, `render`, `slash` and `index` test the module of
+that name, whichever sections it serves. A requirement can have tests in more
+than one file, so search `test/` for its ID.
+
 ## Running against Delta itself
 
 The tests never reach Delta. Checking against the service uses a real

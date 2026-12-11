@@ -45,8 +45,8 @@ async function handedUnacknowledged(session: DeltaSession, from: number) {
   assert.ok(store.ackedThrough < from, 'acknowledged');
 }
 
-describe('a reply in flight when pi exited (part 1)', () => {
-  it('waits for a teammate’s running turn to end before recording again', async () => {
+describe('a reply in flight when pi exited', () => {
+  it('waits for a teammate’s running turn to end before recording again (S6.6)', async () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake);
       const thread = fake.threadOf('session-1') as string;
@@ -73,7 +73,7 @@ describe('a reply in flight when pi exited (part 1)', () => {
     });
   });
 
-  it('a never-handed rest also waits for a teammate’s turn (one policy)', async () => {
+  it('a never-handed rest also waits for a teammate’s turn (S6.6)', async () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake, false);
       const thread = fake.threadOf('session-1') as string;
@@ -95,7 +95,7 @@ describe('a reply in flight when pi exited (part 1)', () => {
     });
   });
 
-  it('says at exit that records wait for someone else’s turn', async () => {
+  it('says at exit that records wait for someone else’s turn (S6.4, S6.6)', async () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake);
       const thread = fake.threadOf('session-1') as string;
@@ -121,7 +121,7 @@ describe('a reply in flight when pi exited (part 1)', () => {
     });
   });
 
-  it('a run of its own records the rest first, without waiting', async () => {
+  it('a run of its own records the rest first, without waiting (S6.6)', async () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake);
       const thread = fake.threadOf('session-1') as string;
@@ -140,7 +140,7 @@ describe('a reply in flight when pi exited (part 1)', () => {
     });
   });
 
-  it('records again what a teammate’s takeover refused after pi’s run had settled', async () => {
+  it('records again what a teammate’s takeover refused after pi’s run had settled (S6.5, S6.6)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({receiptDelayMs: 120});
       const {session, host} = privateSession(fake, sessions);
@@ -175,8 +175,8 @@ describe('a reply in flight when pi exited (part 1)', () => {
   });
 });
 
-describe('a refusal leads to recording again only on a fresh view (A2)', () => {
-  it('does not take over a teammate the watch has not reported yet (R3-1)', async () => {
+describe('a refusal leads to recording again only on a fresh view', () => {
+  it('does not take over a teammate the watch has not reported yet (S6.6)', async () => {
     await withFake(async (fake, sessions) => {
       const {session} = privateSession(fake, sessions);
       await connected(session);
@@ -216,8 +216,8 @@ describe('a refusal leads to recording again only on a fresh view (A2)', () => {
   });
 });
 
-describe('turns an earlier pi left unsent wait for a teammate (A5)', () => {
-  it('sends them only once nobody else is running a turn', async () => {
+describe('turns an earlier pi left unsent wait for a teammate', () => {
+  it('sends them only once nobody else is running a turn (S6.6)', async () => {
     await withFake(async (fake, sessions) => {
       const a = newSession(fake, {
         checkout: REPO_CHECKOUT(fake.root),
@@ -289,8 +289,8 @@ describe('turns an earlier pi left unsent wait for a teammate (A5)', () => {
   });
 });
 
-describe('what a failed append was handed waits for a teammate (R5-1)', () => {
-  it('waits in a later pi that opens the session', () =>
+describe('what a failed append was handed waits for a teammate', () => {
+  it('waits in a later pi that opens the session (S6.6)', () =>
     withFake(async (fake, sessions) => {
       const {session: a, host: hostA} = privateSession(fake, sessions);
       await connected(a);
@@ -323,7 +323,7 @@ describe('what a failed append was handed waits for a teammate (R5-1)', () => {
       assert.deepEqual(dispositions(fake, 'handed answer'), ['recorded']);
     }));
 
-  it('waits when the same pi reconnects', () =>
+  it('waits when the same pi reconnects (S6.6)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       await connected(session);
@@ -353,7 +353,7 @@ describe('what a failed append was handed waits for a teammate (R5-1)', () => {
       assert.deepEqual(dispositions(fake, 'handed answer'), ['recorded']);
     }));
 
-  it('waits when the append is started again within one connection', () =>
+  it('waits when the append is started again within one connection (S6.6)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions, {
         timing: {...FAST_TIMING, retryBaseMs: 300},
@@ -380,7 +380,7 @@ describe('what a failed append was handed waits for a teammate (R5-1)', () => {
       assert.equal(runnings(fake), 1);
     }));
 
-  it("doesn't wait for the session's own turn still running in Delta", () =>
+  it("doesn't wait for the session's own turn still running in Delta (S6.6)", () =>
     withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       await connected(session);

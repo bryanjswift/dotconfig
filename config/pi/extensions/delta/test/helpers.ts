@@ -130,7 +130,7 @@ export class FakeDelta {
   /**
    * A `deltaBinary` that is a wrapper script: `/bin/sh` runs the fake as its
    * child instead of replacing itself with it, so killing the script alone
-   * leaves the fake running (live report, S13.3). The fake's PIDs in
+   * leaves the fake running (S13.3). The fake's PIDs in
    * `state().pids` are the children's.
    */
   wrapper(): string {
@@ -849,9 +849,8 @@ export const EXPECTED = [
 /**
  * A session whose turn's `running` reached Delta, and whose user message,
  * reply, tool call and `idle` were then written to `thread append` (handed)
- * but never acknowledged before pi exited (the e2e3 3b reproduction). With
- * pi and its watch gone, Delta ends the turn. `handed: false` leaves them
- * never handed instead.
+ * but never acknowledged before pi exited. With pi and its watch gone, Delta
+ * ends the turn. `handed: false` leaves them never handed instead.
  */
 export async function cutShort(fake: FakeDelta, handed = true): Promise<void> {
   const a = newSession(fake, {

@@ -65,14 +65,14 @@ function stubCtx(sessionFile: string | undefined) {
 }
 
 describe('index', () => {
-  it('registers nothing when disabled', () => {
+  it('registers nothing when disabled (S3.1)', () => {
     process.env.PI_DELTA = '0';
     const {pi, handlers, commands, renderers} = stubPi();
     extension(pi);
     assert.equal(handlers.size + commands.size + renderers.size, 0);
   });
 
-  it('stays inert for an ephemeral session, and /delta says why', async () => {
+  it('stays inert for an ephemeral session, and /delta says why (S3.3)', async () => {
     process.env.PI_DELTA = '1';
     const {pi, handlers, commands, renderers} = stubPi();
     extension(pi);
@@ -86,7 +86,7 @@ describe('index', () => {
     assert.equal(existsSync(path.join(agentDir, 'delta')), false);
   });
 
-  it('shows a footer status, answers /delta, and clears the footer', async () => {
+  it('shows a footer status, answers /delta, and clears the footer (S12.1)', async () => {
     process.env.PI_DELTA = '1';
     const {pi, handlers, commands} = stubPi();
     extension(pi);
@@ -100,7 +100,7 @@ describe('index', () => {
     assert.deepEqual(ctx.statuses.at(-1), ['delta', undefined]);
   });
 
-  it('journals a session when enabled', async () => {
+  it('journals a session when enabled (S6.1)', async () => {
     process.env.PI_DELTA = '1';
     const {pi, handlers} = stubPi();
     extension(pi);

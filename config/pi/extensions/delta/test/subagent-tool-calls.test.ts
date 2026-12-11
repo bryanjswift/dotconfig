@@ -19,8 +19,8 @@ import {
   startParent,
 } from './subagent-harness.ts';
 
-describe('subagents', () => {
-  it('captures a subagent’s tool calls against its own thread, and not the session’s dispatch call', async () => {
+describe('attributing a subagent’s edits', () => {
+  it('captures a subagent’s tool calls against its own thread, and not the session’s dispatch call (S11.4, L15.13)', async () => {
     await withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       const parentThread = await parentReady(parent);
@@ -76,7 +76,7 @@ describe('subagents', () => {
     });
   });
 
-  it('captures a subagent’s first tool call although it comes before the subagent’s thread is connected', async () => {
+  it('captures a subagent’s first tool call although it comes before the subagent’s thread is connected (S11.7)', async () => {
     await withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       const parentThread = await parentReady(parent);
@@ -103,7 +103,7 @@ describe('subagents', () => {
     });
   });
 
-  it('does not capture a subagent outside the session’s checkout, and gives it no worktree', async () => {
+  it('does not capture a subagent outside the session’s checkout, and gives it no worktree (L15.10)', async () => {
     await withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       const parentThread = await parentReady(parent);
@@ -128,8 +128,8 @@ describe('subagents', () => {
   });
 });
 
-describe('a subagent’s records are not lost', () => {
-  it('never starts a capture for a tool call that ended while the recorder decided (R4-12)', () =>
+describe('a subagent’s tool call that has ended', () => {
+  it('never starts a capture for a tool call that ended while the recorder decided (S11.7)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       // Before the session's mode is known: the subagent's events wait.
@@ -173,12 +173,12 @@ async function timedTool(
   return Date.now() - started;
 }
 
-describe('a subagent’s tool calls wait only as long as they may (R4-7, R4-12, R4-14)', () => {
+describe('a subagent’s tool calls wait only as long as they may', () => {
   for (const [what, config, tool] of [
     ['a read-only tool', {}, 'read'],
     ['a tool with attributeEdits off', {attributeEdits: false}, 'write'],
   ] as const) {
-    it(`does not wait for ${what}`, () =>
+    it(`does not wait for ${what} (S11.7)`, () =>
       withFake(async (fake, sessions) => {
         const parent = startParent(fake, sessions, {
           config,
@@ -198,7 +198,7 @@ describe('a subagent’s tool calls wait only as long as they may (R4-7, R4-12, 
       }));
   }
 
-  it('waits for the setup and the capture together at most childConnectWaitMs', () =>
+  it('waits for the setup and the capture together at most childConnectWaitMs (S11.7)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions, {
         timing: {childConnectWaitMs: 800, captureStartTimeoutMs: 900},
@@ -213,7 +213,7 @@ describe('a subagent’s tool calls wait only as long as they may (R4-7, R4-12, 
       await shutdown(parent);
     }));
 
-  it('waits for the session’s worktree to reach the subagent’s thread (R4-12)', () =>
+  it('waits for the session’s worktree to reach the subagent’s thread (S11.7)', () =>
     withFake(async (fake, sessions) => {
       // `worktree attach` is slow: the subagent's thread is created and
       // connected before the session's worktree is attached, and then gets
@@ -245,7 +245,7 @@ describe('a subagent’s tool calls wait only as long as they may (R4-7, R4-12, 
       await shutdown(parent);
     }));
 
-  it('stops waiting when the session pauses (R4-14)', () =>
+  it('stops waiting when the session pauses (S11.7)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions, {
         timing: {childConnectWaitMs: 3000},
@@ -264,8 +264,8 @@ describe('a subagent’s tool calls wait only as long as they may (R4-7, R4-12, 
     }));
 });
 
-describe('a subagent is not harmed (R4-8, R4-10, R4-13)', () => {
-  it('releases a waiting tool call when the session shuts down', () =>
+describe('a waiting tool call when the session shuts down', () => {
+  it('releases a waiting tool call when the session shuts down (S11.7)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions, {
         timing: {childConnectWaitMs: 4000, shutdownFlushMs: 100},
@@ -287,7 +287,7 @@ describe('a subagent is not harmed (R4-8, R4-10, R4-13)', () => {
 });
 
 describe('a subagent’s session, like a top-level one', () => {
-  it('tells Delta again that a tool call ended, with the time it ended', () =>
+  it('tells Delta again that a tool call ended, with the time it ended (S10.6)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);

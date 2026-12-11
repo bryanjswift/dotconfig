@@ -74,7 +74,7 @@ const livenessOnly = (isAlive: (pid: number) => boolean): LockOps => ({
 });
 
 describe('SessionStore', () => {
-  it('keeps a fenced record, sent unchanged, until it is recorded again (part 1)', () => {
+  it('keeps a fenced record, sent unchanged, until it is recorded again (S6.5)', () => {
     const dir = path.join(tmp, 'fenced');
     const a = new SessionStore(dir, 's1');
     a.load();
@@ -116,7 +116,7 @@ describe('SessionStore', () => {
     assert.equal(c.queued, 2);
   });
 
-  it('never reassigns a sequence number across a crash', () => {
+  it('never reassigns a sequence number across a crash (S6.3)', () => {
     const dir = path.join(tmp, 'crash');
     const a = new SessionStore(dir, 's1');
     a.load();
@@ -140,7 +140,7 @@ describe('SessionStore', () => {
     assert.ok(readFileSync(c.journalFile, 'utf8').endsWith('\n'));
   });
 
-  it('keeps numbering after compaction and tombstones by replacement', () => {
+  it('keeps numbering after compaction and tombstones by replacement (S6.3)', () => {
     const dir = path.join(tmp, 'compact');
     const s = new SessionStore(dir, 's1');
     s.load();
@@ -166,7 +166,7 @@ describe('SessionStore', () => {
     assert.equal(statSync(dir).mode & 0o777, 0o700);
   });
 
-  it('starts a record on its own line after a torn write, and loses nothing silently', () => {
+  it('starts a record on its own line after a torn write, and loses nothing silently (S6.9)', () => {
     const dir = path.join(tmp, 'torn');
     const s = new SessionStore(dir, 's1');
     s.load();
@@ -191,7 +191,7 @@ describe('SessionStore', () => {
     );
   });
 
-  it('detects a hole between the acknowledged mark and the newest record', () => {
+  it('detects a hole between the acknowledged mark and the newest record (S6.7)', () => {
     const dir = path.join(tmp, 'hole');
     const s = new SessionStore(dir, 's1');
     s.load();
@@ -220,7 +220,7 @@ describe('SessionStore', () => {
     assert.equal(new SessionStore(v.dir, 's1').load().lost, false);
   });
 
-  it('derives the open turn from the journal when the state file disagrees', () => {
+  it('derives the open turn from the journal when the state file disagrees (S6.3)', () => {
     // Crash after journalling `running`, before saving openTurn.
     const dir = path.join(tmp, 'turn-open');
     const s = new SessionStore(dir, 's1');
@@ -258,7 +258,7 @@ describe('SessionStore', () => {
     assert.deepEqual(x.state.openTurn, {sequence: 1, superseded: true});
   });
 
-  it('keeps each generation in its own journal and survives an interrupted switch', () => {
+  it('keeps each generation in its own journal and survives an interrupted switch (S6.7)', () => {
     const dir = path.join(tmp, 'generations');
     const s = new SessionStore(dir, 's1');
     s.load();
@@ -304,7 +304,7 @@ describe('SessionStore', () => {
     assert.equal(existsSync(g0), false);
   });
 
-  it('keeps the held mark across a reload, and releases it in one rewrite (V2)', () => {
+  it('keeps the held mark across a reload, and releases it in one rewrite (S9.2)', () => {
     const dir = mkdtempSync(path.join(tmp, 'held-'));
     const a = new SessionStore(dir, 's');
     a.load();
@@ -322,7 +322,7 @@ describe('SessionStore', () => {
     assert.equal(b.get(2), JSON.stringify(message(2, 'after')));
   });
 
-  it('rewrites the tail atomically and numbers on from it (L3)', () => {
+  it('rewrites the tail atomically and numbers on from it (S6.5)', () => {
     const dir = mkdtempSync(path.join(tmp, 'tail-'));
     const a = new SessionStore(dir, 's');
     a.load();
@@ -344,7 +344,7 @@ describe('SessionStore', () => {
     assert.match(b.get(3) ?? '', /inserted/);
   });
 
-  it('never hands out a message ID number a journalled record has (V4)', () => {
+  it('never hands out a message ID number a journalled record has (S6.3)', () => {
     const dir = mkdtempSync(path.join(tmp, 'ids-'));
     const a = new SessionStore(dir, 's');
     a.load();
@@ -381,7 +381,7 @@ describe('SessionStore', () => {
 });
 
 describe('session lock', () => {
-  it('locks a session to one live pi process; a dead PID is stale', () => {
+  it('locks a session to one live pi process; a dead PID is stale (S3.4)', () => {
     const dir = path.join(tmp, 'lock');
     const s = new SessionStore(dir, 's1');
     assert.equal(
@@ -423,7 +423,7 @@ describe('session lock', () => {
     );
   });
 
-  it('treats a reused PID as stale, by its start time', () => {
+  it('treats a reused PID as stale, by its start time (S3.4)', () => {
     const file = path.join(tmp, 'lock-reuse', 'x.lock');
     const ops = (start: number | undefined): LockOps => ({
       isAlive: () => true,
@@ -441,7 +441,7 @@ describe('session lock', () => {
     assert.equal(acquireLockFile(file, 333, ops(undefined)).ok, false);
   });
 
-  it('lets only one of several processes break a stale lock', async () => {
+  it('lets only one of several processes break a stale lock (S3.4)', async () => {
     const dir = mkdtempSync(path.join(tmp, 'race-'));
     const file = path.join(dir, 's.lock');
     writeFileSync(file, JSON.stringify({pid: 999_999}));
@@ -479,7 +479,7 @@ describe('session lock', () => {
     assert.equal(results.filter((r) => r === 'lost').length, 7);
   });
 
-  it('is not blocked by a break guard left by a process that died (V5a)', () => {
+  it('is not blocked by a break guard left by a process that died (S3.4)', () => {
     const dir = mkdtempSync(path.join(tmp, 'guard-'));
     const file = path.join(dir, 's.lock');
     writeFileSync(file, JSON.stringify({pid: 999_999}));
@@ -499,7 +499,7 @@ describe('session lock', () => {
     assert.equal(acquireLockFile(file, process.pid, ops).ok, true);
   });
 
-  it("never judges a live holder stale because it was exec'd after its fork (V5c)", {
+  it("never judges a live holder stale because it was exec'd after its fork (S3.4)", {
     skip: NO_PS,
     timeout: 20_000,
   }, async () => {
@@ -555,7 +555,7 @@ describe('stale children', () => {
     target,
   });
 
-  it('matches the binary, the subcommand and the recorded target', () => {
+  it('matches the binary, the subcommand and the recorded target (S13.3)', () => {
     const bin = '/opt/delta/bin/delta';
     const child = watch(1);
     assert.ok(
@@ -583,7 +583,7 @@ describe('stale children', () => {
     }
   });
 
-  it('kills only processes that are the recorded delta child', {
+  it('kills only processes that are the recorded delta child (S13.3)', {
     skip: NO_PS,
   }, async () => {
     const keep = 'setTimeout(()=>{}, 30000)';
@@ -625,7 +625,7 @@ describe('stale children', () => {
     }
   });
 
-  it('kills nothing when command lines cannot be read', async () => {
+  it('kills nothing when command lines cannot be read (S13.3)', async () => {
     const killedPids: number[] = [];
     const ops: ProcessOps = {
       isAlive: () => true,
@@ -641,7 +641,7 @@ describe('stale children', () => {
     assert.equal(gone.size, 0);
   });
 
-  it('cleans other sessions, rewriting a file only under its lock', async () => {
+  it('cleans other sessions, rewriting a file only under its lock (S13.3)', async () => {
     const dir = path.join(tmp, 'orphans');
     const alive = new Set([50, 60, 70, 80]);
     const killedPids: number[] = [];
@@ -697,7 +697,7 @@ describe('stale children', () => {
 });
 
 describe('removeStaleJournals', () => {
-  it('deletes old journals that never connected', () => {
+  it('deletes old journals that never connected (S6.8)', () => {
     const dir = path.join(tmp, 'stale');
     const never = new SessionStore(dir, 'never');
     never.load();
@@ -726,7 +726,7 @@ describe('removeStaleJournals', () => {
     assert.equal(existsSync(connected.stateFile), true);
   });
 
-  it('keeps a subagent’s unsent records only while its parent’s state is there', () => {
+  it('keeps a subagent’s unsent records only while its parent’s state is there (S6.8)', () => {
     const dir = path.join(tmp, 'stale-child');
     const parent = new SessionStore(dir, 'parent');
     parent.load();

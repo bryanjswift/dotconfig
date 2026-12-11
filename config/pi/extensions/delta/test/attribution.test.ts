@@ -38,7 +38,7 @@ const attributionNotes = (host: {notes: {message: string}[]}) =>
 const boom = {code: 'failed', message: 'boom', retryable: false};
 
 describe('capture around a tool call', () => {
-  it('has start completed before the tool_call handler returns', () =>
+  it('has start completed before the tool_call handler returns (S10.3)', () =>
     withFake(async (fake, sessions) => {
       fake.script({capture: {startDelayMs: 300}});
       const {session} = await mounted(fake, sessions);
@@ -70,7 +70,7 @@ describe('capture around a tool call', () => {
       ]);
     }));
 
-  it('stops with --ended-at when the call ends, without anything waiting', () =>
+  it('stops with --ended-at when the call ends, without anything waiting (S10.6, S13.1)', () =>
     withFake(async (fake, sessions) => {
       fake.script({capture: {stopDelayMs: 500}});
       const {session} = await mounted(fake, sessions);
@@ -101,7 +101,7 @@ describe('capture around a tool call', () => {
       assert.deepEqual(ids, ['call-1', 'call-1']);
     }));
 
-  it('stops a call that failed or was aborted', () =>
+  it('stops a call that failed or was aborted (S10.6)', () =>
     withFake(async (fake, sessions) => {
       const {session} = await mounted(fake, sessions);
       await session.onToolCall(call('call-1'));
@@ -109,7 +109,7 @@ describe('capture around a tool call', () => {
       await waitFor(() => !!captured(fake, 'call-1')?.endedAt, 'the stop');
     }));
 
-  it('captures every tool but the read-only built-ins and nested calls', () =>
+  it('captures every tool but the read-only built-ins and nested calls (S10.2)', () =>
     withFake(async (fake, sessions) => {
       const {session} = await mounted(fake, sessions);
       assert.deepEqual([...READ_ONLY_TOOLS], ['read', 'grep', 'find', 'ls']);
@@ -131,7 +131,7 @@ describe('capture around a tool call', () => {
       assert.deepEqual(running(fake), writers.map((n) => `c-${n}`).sort());
     }));
 
-  it('gives each of several calls at once its own capture', () =>
+  it('gives each of several calls at once its own capture (S10.1)', () =>
     withFake(async (fake, sessions) => {
       const {session} = await mounted(fake, sessions);
       await Promise.all(
@@ -149,7 +149,7 @@ describe('capture around a tool call', () => {
       await waitFor(() => running(fake).length === 0, 'a to stop');
     }));
 
-  it('runs stop once, however often the call is ended', () =>
+  it('runs stop once, however often the call is ended (S10.6)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await mounted(fake, sessions);
       await session.onToolCall(call('a'));
@@ -170,7 +170,7 @@ describe('capture only when it can work', () => {
     assert.deepEqual(captureCalls(fake), []);
   }
 
-  it('does nothing when turned off by the setting', () =>
+  it('does nothing when turned off by the setting (S10.4)', () =>
     withFake(async (fake, sessions) => {
       const {session} = await mounted(fake, sessions, {
         config: testConfig(fake, {attributeEdits: false}),
@@ -181,7 +181,7 @@ describe('capture only when it can work', () => {
       assert.deepEqual(captureCalls(fake), []);
     }));
 
-  it('does nothing while paused', () =>
+  it('does nothing while paused (S10.4)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await mounted(fake, sessions);
       host.idle = true;
@@ -194,7 +194,7 @@ describe('capture only when it can work', () => {
       assert.deepEqual(session.status().attribution, {state: 'not_mounted'});
     }));
 
-  it('keeps capturing until a pause that waits for the turn takes effect', () =>
+  it('keeps capturing until a pause that waits for the turn takes effect (S9.3)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await mounted(fake, sessions);
       session.pause();
@@ -208,7 +208,7 @@ describe('capture only when it can work', () => {
       assert.deepEqual(running(fake), []);
     }));
 
-  it('does nothing in manual mode without a thread', () =>
+  it('does nothing in manual mode without a thread (S10.4)', () =>
     withFake(async (fake, sessions) => {
       repoSettings(fake, {mode: 'manual'});
       const {session} = privateSession(fake, sessions, {timing: TIMING});
@@ -221,7 +221,7 @@ describe('capture only when it can work', () => {
       assert.equal(session.status().threadId, undefined);
     }));
 
-  it('does nothing when the checkout could not be mounted', () =>
+  it('does nothing when the checkout could not be mounted (S10.4)', () =>
     withFake(async (fake, sessions) => {
       fake.script({
         mountError: {
@@ -242,7 +242,7 @@ describe('capture only when it can work', () => {
       assert.deepEqual(session.status().attribution, {state: 'not_mounted'});
     }));
 
-  it('does nothing while the mount is still starting', () =>
+  it('does nothing while the mount is still starting (S10.4)', () =>
     withFake(async (fake, sessions) => {
       fake.script({mountDelayMs: 30_000});
       const {session} = privateSession(fake, sessions, {timing: TIMING});
@@ -258,7 +258,7 @@ describe('capture only when it can work', () => {
 });
 
 describe('capture that is slow or failing', () => {
-  it('lets the tool run at the cap, and kills the start', () =>
+  it('lets the tool run at the cap, and kills the start (S10.3)', () =>
     withFake(async (fake, sessions) => {
       fake.script({capture: {startDelayMs: 60_000, ignoreTerm: true}});
       const {session} = await mounted(fake, sessions, {
@@ -279,7 +279,7 @@ describe('capture that is slow or failing', () => {
       assert.deepEqual(commands(fake), ['start a', 'stop a']);
     }));
 
-  it('closes a capture that started but never answered', () =>
+  it('closes a capture that started but never answered (S10.6)', () =>
     withFake(async (fake, sessions) => {
       fake.script({capture: {startReplyDelayMs: 60_000}});
       const {session} = await mounted(fake, sessions, {
@@ -292,7 +292,7 @@ describe('capture that is slow or failing', () => {
       await waitFor(() => leftover(fake).length === 0, 'the children to exit');
     }));
 
-  it('runs stop only after its start has exited', () =>
+  it('runs stop only after its start has exited (S10.6)', () =>
     withFake(async (fake, sessions) => {
       fake.script({capture: {startDelayMs: 500}});
       const {session} = await mounted(fake, sessions);
@@ -308,7 +308,7 @@ describe('capture that is slow or failing', () => {
       assert.ok(captured(fake, 'a')?.startedAt);
     }));
 
-  it('does not stop a capture Delta refused to start', () =>
+  it('does not stop a capture Delta refused to start (S10.3)', () =>
     withFake(async (fake, sessions) => {
       fake.script({capture: {startError: boom}});
       const {session} = await mounted(fake, sessions);
@@ -318,7 +318,7 @@ describe('capture that is slow or failing', () => {
       assert.deepEqual(commands(fake), ['start a']);
     }));
 
-  it('turns itself off after three refusals, with one notice', () =>
+  it('turns itself off after three refusals, with one notice (S10.5)', () =>
     withFake(async (fake, sessions) => {
       fake.script({capture: {startError: boom}});
       const {session, host} = await mounted(fake, sessions);
@@ -346,7 +346,7 @@ describe('capture that is slow or failing', () => {
       );
     }));
 
-  it('gives one notice when calls at once all fail', () =>
+  it('gives one notice when calls at once all fail (S10.5, S12.3)', () =>
     withFake(async (fake, sessions) => {
       fake.script({capture: {startError: boom}});
       const {session, host} = await mounted(fake, sessions);
@@ -356,7 +356,7 @@ describe('capture that is slow or failing', () => {
       assert.equal(attributionNotes(host).length, 1);
     }));
 
-  it('counts timeouts', () =>
+  it('counts timeouts (S10.5)', () =>
     withFake(async (fake, sessions) => {
       fake.script({capture: {startDelayMs: 60_000}});
       const {session, host} = await mounted(fake, sessions, {
@@ -375,7 +375,7 @@ describe('capture that is slow or failing', () => {
       assert.match(attributionNotes(host)[0]?.message ?? '', /start timed out/);
     }));
 
-  it('counts a stop that fails, though its start succeeded', () =>
+  it('counts a stop that fails, though its start succeeded (S10.5, S10.6)', () =>
     withFake(async (fake, sessions) => {
       fake.script({capture: {stopError: boom}});
       const {session, host} = await mounted(fake, sessions);
@@ -394,7 +394,7 @@ describe('capture that is slow or failing', () => {
         }, `stop ${id} owed`);
       }
       assert.equal(attributionNotes(host).length, 1);
-      // Said first while Delta still has the captures open (C1), and that
+      // Said first while Delta still has the captures open, and that
       // attribution is off all the same.
       assert.equal(session.status().attribution.state, 'stop_pending');
       assert.match(
@@ -410,7 +410,7 @@ describe('capture that is slow or failing', () => {
       );
     }));
 
-  it('starts counting again after a capture that worked', () =>
+  it('starts counting again after a capture that worked (S10.5)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await mounted(fake, sessions);
       const run = async (id: string, fails: boolean) => {
@@ -432,7 +432,7 @@ describe('capture that is slow or failing', () => {
       assert.deepEqual(attributionNotes(host), []);
     }));
 
-  it('turns off quietly for a delta without `thread capture`', () =>
+  it('turns off quietly for a delta without `thread capture` (S10.5)', () =>
     withFake(async (fake, sessions) => {
       fake.script({capture: {unknownCommand: true}});
       const {session, host} = await mounted(fake, sessions);
@@ -475,7 +475,7 @@ describe('EditCapture with a stub delta', () => {
     return {capture, calls, notes};
   }
 
-  it('turns off quietly when delta is not installed', async () => {
+  it('turns off quietly when delta is not installed (S3.5)', async () => {
     const {capture, calls, notes} = stub(async () => ({
       ok: false,
       error: {code: 'not_installed', message: 'gone', retryable: false},
@@ -487,7 +487,7 @@ describe('EditCapture with a stub delta', () => {
     assert.deepEqual(notes, []);
   });
 
-  it('never rejects, even if running the command throws', async () => {
+  it('never rejects, even if running the command throws (S13.5)', async () => {
     const {capture} = stub(() => {
       throw new Error('no processes left');
     });
@@ -497,7 +497,7 @@ describe('EditCapture with a stub delta', () => {
 });
 
 describe('the setting and status', () => {
-  it('reads attributeEdits, on by default', () =>
+  it('reads attributeEdits, on by default (S3.6)', () =>
     withFake(async (fake) => {
       const load = (value: unknown) => {
         const file = path.join(fake.root, 'delta.json');
@@ -511,7 +511,7 @@ describe('the setting and status', () => {
       assert.match(bad.warnings[0] ?? '', /attributeEdits/);
     }));
 
-  it('says in one line whether edits are attributed', () =>
+  it('says in one line whether edits are attributed (S10.5)', () =>
     withFake(async (fake, sessions) => {
       const {session} = await mounted(fake, sessions);
       const line = (attribution = session.status().attribution) =>
@@ -529,7 +529,7 @@ describe('the setting and status', () => {
 });
 
 describe('the tool_call handler in index.ts', () => {
-  it('waits for the capture, returns no result, and ends it', () =>
+  it('waits for the capture, returns no result, and ends it (S10.3)', () =>
     withFake(async (fake) => {
       const repo = path.join(fake.root, 'repo');
       mkdirSync(repo);

@@ -47,8 +47,8 @@ const NO_PS = (() => {
   }
 })();
 
-describe('shutdown', () => {
-  it('stops children, releases the lock and records no children', async () => {
+describe('shutdown and the next start', () => {
+  it('stops children, releases the lock and records no children (S13.3)', async () => {
     await withFake(async (fake) => {
       const {session, host} = privateSession(fake, []);
       simpleRun(session, host, 'x', 'y');
@@ -80,7 +80,7 @@ describe('shutdown', () => {
     });
   });
 
-  it('kills a dead session’s leftover watch at the next start', {
+  it('kills a dead session’s leftover watch at the next start (S13.3)', {
     skip: NO_PS,
   }, async () => {
     await withFake(async (fake, sessions) => {
@@ -126,8 +126,8 @@ describe('shutdown', () => {
   });
 });
 
-describe('sequence and durability', () => {
-  it('no write after shutdown from a slow worktree create (R5)', async () => {
+describe('nothing carries on after shutdown', () => {
+  it('no write after shutdown from a slow worktree create', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({delays: {'worktree create': 1500}});
       const a = newSession(fake, {
@@ -153,8 +153,8 @@ describe('sequence and durability', () => {
   });
 });
 
-describe('lifecycle (R15, R17, R18)', () => {
-  it('records a watch PID before it is ready (R17)', async () => {
+describe('the processes a session starts', () => {
+  it('records a watch PID before it is ready (S13.3)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({watchReadyDelayMs: 1500});
       const {session, host} = privateSession(fake, sessions);
@@ -169,7 +169,7 @@ describe('lifecycle (R15, R17, R18)', () => {
     });
   });
 
-  it('kills a slow one-shot command at shutdown (R17)', async () => {
+  it('kills a slow one-shot command at shutdown (S13.3)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({delays: {'thread create': 5000}});
       const {session, host} = privateSession(fake, sessions, {
@@ -190,8 +190,8 @@ describe('lifecycle (R15, R17, R18)', () => {
   });
 });
 
-describe('a thread append left by a killed pi (A6)', () => {
-  it('is recorded among the session’s children', async () => {
+describe('a thread append left by a killed pi', () => {
+  it('is recorded among the session’s children (S13.3)', async () => {
     await withFake(async (fake, sessions) => {
       const {session} = privateSession(fake, sessions);
       await connected(session);
@@ -207,7 +207,7 @@ describe('a thread append left by a killed pi (A6)', () => {
     });
   });
 
-  it('is recognised by its command line', () => {
+  it('is recognised by its command line (S13.3)', () => {
     const child = {pid: 1, kind: 'append', target: 'thread-1'} as const;
     assert.ok(
       isDeltaChild(
@@ -225,7 +225,7 @@ describe('a thread append left by a killed pi (A6)', () => {
     );
   });
 
-  it('is stopped before the session connects again', async () => {
+  it('is stopped before the session connects again (S13.3)', async () => {
     await withFake(async (fake, sessions) => {
       const a = newSession(fake, {
         checkout: REPO_CHECKOUT(fake.root),
@@ -282,8 +282,8 @@ function fakePids(fake: FakeDelta): number[] {
   return [...pids.watch, ...pids.append, ...pids.mount].filter(alive);
 }
 
-describe('a deltaBinary that is a wrapper script (R5-5)', () => {
-  it('has what it started stopped when the session shuts down', () =>
+describe('a deltaBinary that is a wrapper script', () => {
+  it('has what it started stopped when the session shuts down (S13.3)', () =>
     withFake(async (fake, sessions) => {
       const deltaBinary = fake.wrapper();
       const {session, host} = privateSession(fake, sessions, {
@@ -307,7 +307,7 @@ describe('a deltaBinary that is a wrapper script (R5-5)', () => {
       );
     }));
 
-  it('has what it started stopped by the next pi after pi was killed', () =>
+  it('has what it started stopped by the next pi after pi was killed (S13.3)', () =>
     withFake(async (fake, sessions) => {
       const deltaBinary = fake.wrapper();
       const a = newSession(fake, {
@@ -363,12 +363,12 @@ describe('a deltaBinary that is a wrapper script (R5-5)', () => {
     }));
 });
 
-describe('a recorded delta child run by a shell (R5-5)', () => {
+describe('a recorded delta child run by a shell', () => {
   const bin = '/opt/delta/bin/delta';
   const child: ChildRecord = {pid: 1, kind: 'watch', target: 'T-1'};
   const args = '--json thread watch T-1 --source pi';
 
-  it('is recognised', () => {
+  it('is recognised (S13.3, L15.19)', () => {
     for (const command of [
       `/bin/sh ${bin} ${args}`,
       `sh ${bin} ${args}`,
@@ -384,7 +384,7 @@ describe('a recorded delta child run by a shell (R5-5)', () => {
     );
   });
 
-  it('is not confused with something else', () => {
+  it('is not confused with something else (S13.3, L15.19)', () => {
     for (const command of [
       // A command string, not a script: not how pi starts it.
       `/bin/sh -c ${bin} ${args}`,
@@ -405,12 +405,12 @@ describe('a recorded delta child run by a shell (R5-5)', () => {
   });
 });
 
-describe('stopping what an orphan started (R5-5)', () => {
+describe('stopping what an orphan started', () => {
   const bin = '/opt/delta/bin/delta';
   const args = '--json thread watch T-1 --source pi';
   const leader: ChildRecord = {pid: 10, kind: 'watch', target: 'T-1'};
 
-  it('kills it only while it is the process that was found', async () => {
+  it('kills it only while it is the process that was found (S13.3)', async () => {
     const signals: string[] = [];
     // The wrapper stops at once; what it started ignores SIGTERM, and 11's
     // PID is meanwhile another program's.
@@ -444,7 +444,7 @@ describe('stopping what an orphan started (R5-5)', () => {
     ]);
   });
 
-  it('lists nothing for a process that is not the recorded child', async () => {
+  it('lists nothing for a process that is not the recorded child (S13.3)', async () => {
     let listed = false;
     const signals: string[] = [];
     const ops: ProcessOps = {
@@ -466,7 +466,7 @@ describe('stopping what an orphan started (R5-5)', () => {
   });
 });
 
-describe('a deltaBinary that is a wrapper script (C3)', () => {
+describe('one-shot commands of a wrapper script', () => {
   /**
    * A wrapper that runs a child instead of replacing itself with it. The
    * child writes its pid to `started`, and `finished` 1.2 s later unless it
@@ -511,7 +511,7 @@ exit 0
     return {cli, started, finished, childPid, cleanup};
   }
 
-  it('leaves no child of it running after a capture start times out (R3-9)', () =>
+  it('leaves no child of it running after a capture start times out (S13.3)', () =>
     withFake(async (fake) => {
       const w = wrapper(fake, 'start');
       try {
@@ -540,7 +540,7 @@ exit 0
       }
     }));
 
-  it('leaves no child of it running when pi shuts down', () =>
+  it('leaves no child of it running when pi shuts down (S13.3)', () =>
     withFake(async (fake) => {
       const w = wrapper(fake, 'status');
       try {

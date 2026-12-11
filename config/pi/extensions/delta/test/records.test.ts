@@ -19,7 +19,7 @@ import {
 } from '../records.ts';
 
 describe('user messages', () => {
-  it('records text and images, as the model saw them', () => {
+  it('records text and images, as the model saw them (S5.1)', () => {
     const u = userMessageUpdate({
       role: 'user',
       content: [
@@ -36,7 +36,7 @@ describe('user messages', () => {
     });
   });
 
-  it('accepts string content and skips empty messages', () => {
+  it('accepts string content and skips empty messages (S5.1)', () => {
     assert.deepEqual(
       userMessageUpdate({role: 'user', content: 'hi'})?.content,
       [{type: 'text', text: 'hi'}],
@@ -47,7 +47,7 @@ describe('user messages', () => {
 });
 
 describe('assistant messages', () => {
-  it('keeps block order: thought, text, tool call', () => {
+  it('keeps block order: thought, text, tool call (S5.1)', () => {
     const updates = assistantUpdates(
       {
         role: 'assistant',
@@ -81,7 +81,7 @@ describe('assistant messages', () => {
     });
   });
 
-  it('skips empty and redacted thinking (claude-sdk)', () => {
+  it('skips empty and redacted thinking, as from claude-sdk (S5.1)', () => {
     const updates = assistantUpdates(
       {
         role: 'assistant',
@@ -100,7 +100,7 @@ describe('assistant messages', () => {
     );
   });
 
-  it('records nothing for the empty aborted message', () => {
+  it('records nothing for the empty aborted message (S5.1)', () => {
     assert.deepEqual(
       assistantUpdates(
         {role: 'assistant', stopReason: 'aborted', content: []},
@@ -110,7 +110,7 @@ describe('assistant messages', () => {
     );
   });
 
-  it('records a provider error as an agent message', () => {
+  it('records a provider error as an agent message (S5.1)', () => {
     const updates = assistantUpdates(
       {
         role: 'assistant',
@@ -130,7 +130,7 @@ describe('assistant messages', () => {
 });
 
 describe('streaming', () => {
-  it('streams thinking and text before the first tool call, as recorded at the end', () => {
+  it('streams thinking and text before the first tool call, as recorded at the end (S5.3, L15.6)', () => {
     const {blocks, length} = streamedBlocks({
       role: 'assistant',
       content: [
@@ -152,7 +152,7 @@ describe('streaming', () => {
     assert.equal(length, 5);
   });
 
-  it('widens the interval by the base for every 8192 characters', () => {
+  it('widens the interval by the base for every 8192 characters (S5.3)', () => {
     assert.equal(streamInterval(1000, 0), 1000);
     assert.equal(streamInterval(1000, 8192), 1000);
     assert.equal(streamInterval(1000, 16_384), 2000);
@@ -192,7 +192,7 @@ describe('tools', () => {
     assert.equal(full.name, 'bash');
   });
 
-  it('records results as completed or failed', () => {
+  it('records results as completed or failed (S5.1)', () => {
     const ok = toolEndUpdate(
       't1',
       {content: [{type: 'text', text: 'README'}]},
@@ -211,7 +211,7 @@ describe('tools', () => {
     );
   });
 
-  it('truncates output to the limit with a note', () => {
+  it('truncates output to the limit with a note (S5.2)', () => {
     const content = toolResultContent(
       [
         {type: 'text', text: 'a'.repeat(800)},
@@ -247,7 +247,7 @@ describe('turns, titles and IDs', () => {
     assert.equal(deriveTitle('   '), undefined);
   });
 
-  it('names messages from the counter it is given (V4)', () => {
+  it('names messages from the counter it is given', () => {
     let n = 7;
     const u = withMessageId(
       {sessionUpdate: 'agent_message', content: []},
@@ -267,7 +267,7 @@ describe('renumberRecords', () => {
     turnSequence?: number,
   ): DeltaRecord => ({schemaVersion: 1, sequence, update, turnSequence});
 
-  it('renumbers from 1, re-starting turns so nothing is dropped', () => {
+  it('renumbers from 1, re-starting turns so nothing is dropped (S6.7)', () => {
     const records = [
       rec(
         10,
@@ -308,7 +308,7 @@ describe('renumberRecords', () => {
     assert.equal(out.openTurn, 7);
   });
 
-  it('renumbers from `start`, keeping the turns it is told to (L3)', () => {
+  it('renumbers from `start`, keeping the turns it is told to (S6.5)', () => {
     const records = [
       rec(
         7,
@@ -346,7 +346,7 @@ describe('renumberRecords', () => {
     );
   });
 
-  it('carries the held mark, and holds what it adds next to held records (V2)', () => {
+  it('carries the held mark, and holds what it adds next to held records (S9.1)', () => {
     const held = (r: DeltaRecord): DeltaRecord => ({...r, held: true});
     const out = renumberRecords(
       [
@@ -376,7 +376,7 @@ describe('renumberRecords', () => {
     );
   });
 
-  it('closes a re-started turn whose idle was already acknowledged', () => {
+  it('closes a re-started turn whose idle was already acknowledged (S6.7)', () => {
     const out = renumberRecords(
       [
         rec(

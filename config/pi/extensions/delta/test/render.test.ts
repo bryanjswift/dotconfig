@@ -13,7 +13,7 @@ const entry = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('formatActivity', () => {
-  it('labels the block and shows each author and text', () => {
+  it('labels the block and shows each author and text (S7.1)', () => {
     const text = formatActivity(
       {
         batchId: 'b1',

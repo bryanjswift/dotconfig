@@ -41,8 +41,8 @@ import {
   stateFiles,
 } from './subagent-harness.ts';
 
-describe('subagents', () => {
-  it('records a subagent as a child thread of the session, end to end', async () => {
+describe('which subagents are recorded', () => {
+  it('records a subagent as a child thread of the session, end to end (S11.1, S11.3)', async () => {
     await withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       const parentThread = await parentReady(parent);
@@ -117,7 +117,7 @@ describe('subagents', () => {
     });
   });
 
-  it('records four subagents at once, each in its own thread, and leaves nothing behind', async () => {
+  it('records four subagents at once, each in its own thread, and leaves nothing behind (S11.1, S13.3)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({receiptDelayMs: 20});
       const parent = startParent(fake, sessions);
@@ -161,7 +161,7 @@ describe('subagents', () => {
     });
   });
 
-  it('records nothing for a subagent started while paused, nor in an unshared manual session', async () => {
+  it('records nothing for a subagent started while paused, nor in an unshared manual session (S11.2)', async () => {
     await withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -199,7 +199,7 @@ describe('subagents', () => {
     });
   });
 
-  it('keeps recording a subagent when the session is paused after it started', async () => {
+  it('keeps recording a subagent when the session is paused after it started (S11.2)', async () => {
     await withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -230,7 +230,7 @@ describe('subagents', () => {
     });
   });
 
-  it('waits for the session’s thread, then attaches the session’s worktree to a subagent created before it', async () => {
+  it('waits for the session’s thread, then attaches the session’s worktree to a subagent created before it (S11.1)', async () => {
     await withFake(async (fake, sessions) => {
       // The parent's connection is slow: the subagent starts before the
       // parent has a thread, and its thread is created before the parent's
@@ -279,7 +279,7 @@ describe('subagents', () => {
     });
   });
 
-  it('does nothing without the subagents package’s registry', async () => {
+  it('does nothing without the subagents package’s registry (S11.6)', async () => {
     await withFake(async (fake, sessions) => {
       const {session} = newSession(fake, {sessionFile: PARENT_FILE});
       sessions.push(session);
@@ -305,7 +305,7 @@ describe('subagents', () => {
     });
   });
 
-  it('registers in the shared registry and removes only its own factory', async () => {
+  it('registers in the shared registry and removes only its own factory (S11.1)', async () => {
     await withFake(async (fake, sessions) => {
       const {session} = newSession(fake, {sessionFile: PARENT_FILE});
       sessions.push(session);
@@ -329,7 +329,7 @@ describe('subagents', () => {
     });
   });
 
-  it('aborts a subagent whose turn a teammate takes over, and ignores teammates’ messages', async () => {
+  it('aborts a subagent whose turn a teammate takes over, and ignores teammates’ messages (S7.4, S14.7)', async () => {
     await withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -356,7 +356,7 @@ describe('subagents', () => {
     });
   });
 
-  it('does not record a resumed run that was not recorded when it started', async () => {
+  it('does not record a resumed run that was not recorded when it started (S11.2)', async () => {
     await withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -371,7 +371,7 @@ describe('subagents', () => {
     });
   });
 
-  it('keeps a subagent’s session from syncing when it is opened on its own', async () => {
+  it('keeps a subagent’s session from syncing when it is opened on its own (S11.9)', async () => {
     await withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -395,7 +395,7 @@ describe('subagents', () => {
     });
   });
 
-  it('with recordSubagents off, registers nothing and captures dispatch like any call', async () => {
+  it('with recordSubagents off, registers nothing and captures dispatch like any call (S11.1)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host} = newSession(fake, {
         sessionFile: PARENT_FILE,
@@ -424,8 +424,8 @@ describe('subagents', () => {
   });
 });
 
-describe('a subagent’s session opened on its own (R4-1)', () => {
-  it('is not recorded when the subagent never was, found by where its file is', () =>
+describe('a subagent’s session opened on its own', () => {
+  it('is not recorded when the subagent never was, found by where its file is (S11.9, L15.16)', () =>
     withFake(async (fake, sessions) => {
       const dir = path.join(fake.root, 'pi-subagents', 'sessions');
       mkdirSync(dir, {recursive: true});
@@ -447,7 +447,7 @@ describe('a subagent’s session opened on its own (R4-1)', () => {
       assert.doesNotMatch(text, /subagents package/);
     }));
 
-  it('leaves a recorded subagent’s state as it was, and says what it is', () =>
+  it('leaves a recorded subagent’s state as it was, and says what it is (S11.9)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -482,7 +482,7 @@ describe('a subagent’s session opened on its own (R4-1)', () => {
       assert.doesNotMatch(text, /subagents package/);
     }));
 
-  it('still records a session outside the subagents’ directory', () =>
+  it('still records a session outside the subagents’ directory (S11.9, L15.16)', () =>
     withFake(async (fake, sessions) => {
       const dir = path.join(fake.root, 'pi-subagents', 'sessions');
       const opened = newSession(fake, {
@@ -497,8 +497,8 @@ describe('a subagent’s session opened on its own (R4-1)', () => {
     }));
 });
 
-describe('a subagent’s records are not lost', () => {
-  it('records each session’s subagents when two sessions share a process (R4-6)', () =>
+describe('two sessions in one process', () => {
+  it('records each session’s subagents when two sessions share a process (S11.1)', () =>
     withFake(async (fake, sessions) => {
       const registry = new Map<string, ExtensionFactory>();
       const a = startParent(fake, sessions, {
@@ -542,8 +542,8 @@ describe('a subagent’s records are not lost', () => {
     }));
 });
 
-describe('what a killed pi left of a subagent (R4-9, R4-11, R4-14)', () => {
-  it('starts no recorder for a session that couldn’t take its lock (R4-14)', () =>
+describe('a session without its lock', () => {
+  it('starts no recorder for a session that couldn’t take its lock', () =>
     withFake(async (fake, sessions) => {
       const notDir = path.join(fake.root, 'not-a-directory');
       writeFileSync(notDir, '');
@@ -569,7 +569,7 @@ describe('what a killed pi left of a subagent (R4-9, R4-11, R4-14)', () => {
 });
 
 describe('a subagent’s session, like a top-level one', () => {
-  it('clears a streamed block the finished message leaves empty', () =>
+  it('clears a streamed block the finished message leaves empty (S5.3)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions, {
         config: {streamIntervalMs: 1},
@@ -611,8 +611,8 @@ describe('a subagent’s session, like a top-level one', () => {
     }));
 });
 
-describe('subagents in /delta status (R5-6)', () => {
-  it("doesn't count threads that could not be created", () =>
+describe('subagents in /delta status', () => {
+  it("doesn't count threads that could not be created (S12.2)", () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -648,7 +648,7 @@ describe('subagents in /delta status (R5-6)', () => {
       await shutdown(parent);
     }));
 
-  it('counts a thread once it exists', () =>
+  it('counts a thread once it exists (S12.2)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);

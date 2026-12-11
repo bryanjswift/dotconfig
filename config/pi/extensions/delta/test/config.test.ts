@@ -15,7 +15,7 @@ const tmp = mkdtempSync(path.join(os.tmpdir(), 'pi-delta-config-'));
 after(() => rmSync(tmp, {recursive: true, force: true}));
 
 describe('loadConfig', () => {
-  it('is enabled by default', () => {
+  it('is enabled by default (S3.1, S4.3)', () => {
     const {config, warnings} = loadConfig({agentDir: tmp});
     assert.equal(config.enabled, true);
     assert.equal(config.defaultMode, 'manual');
@@ -23,7 +23,7 @@ describe('loadConfig', () => {
     assert.deepEqual(warnings, []);
   });
 
-  it('reads the file and lets PI_DELTA override enabled', () => {
+  it('reads the file and lets PI_DELTA override enabled (S3.1)', () => {
     const dir = path.join(tmp, 'a');
     mkdirSync(dir);
     writeFileSync(
@@ -40,7 +40,7 @@ describe('loadConfig', () => {
     assert.equal(loaded.config.enabled, false);
   });
 
-  it('reads streamIntervalMs: 1000 by default, 0 turns streaming off', () => {
+  it('reads streamIntervalMs: 1000 by default, 0 turns streaming off (S3.6, S5.3)', () => {
     assert.equal(loadConfig({agentDir: tmp}).config.streamIntervalMs, 1000);
     const dir = path.join(tmp, 'stream');
     mkdirSync(dir);
@@ -60,7 +60,7 @@ describe('loadConfig', () => {
     }
   });
 
-  it('falls back on a malformed file without throwing', () => {
+  it('falls back on a malformed file without throwing (S3.6, S4.3)', () => {
     const dir = path.join(tmp, 'b');
     mkdirSync(dir);
     writeFileSync(path.join(dir, 'delta.json'), '{nope');
@@ -81,7 +81,7 @@ describe('loadConfig', () => {
 describe('repository settings and mode', () => {
   const config = defaultConfig(tmp);
 
-  it('reads .delta/settings.json, never requiring it', () => {
+  it('reads .delta/settings.json, never requiring it (S4.2, S4.5)', () => {
     const root = path.join(tmp, 'repo');
     mkdirSync(path.join(root, '.delta'), {recursive: true});
     assert.deepEqual(readRepoSettings(path.join(tmp, 'none')), {
@@ -104,7 +104,7 @@ describe('repository settings and mode', () => {
     assert.equal(resolveMode(config, true, bad).mode, 'manual');
   });
 
-  it('is manual unless the settings file or defaultMode opts in', () => {
+  it('is manual unless the settings file or defaultMode opts in (S4.3, S4.4)', () => {
     assert.equal(resolveMode(config, true, {kind: 'absent'}).mode, 'manual');
     assert.equal(resolveMode(config, true, {kind: 'valid'}).mode, 'manual');
     assert.equal(

@@ -15,8 +15,8 @@ import {
   withFake,
 } from './helpers.ts';
 
-describe('other participants', () => {
-  it('adds remote activity to context once, across watch reconnects', async () => {
+describe('other people’s activity', () => {
+  it('adds remote activity to context once, across watch reconnects (S7.1, S7.3, S7.5)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       simpleRun(session, host, 'start', 'ok');
@@ -112,8 +112,8 @@ describe('other participants', () => {
   });
 });
 
-describe('recording', () => {
-  it('aborts on a superseded event for the open turn, once', async () => {
+describe('a teammate taking over the turn', () => {
+  it('aborts on a superseded event for the open turn, once (S7.4)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       simpleRun(session, host, 'first', 'answer');
@@ -159,7 +159,7 @@ describe('recording', () => {
     });
   });
 
-  it('treats a fenced receipt for the open turn as a takeover', async () => {
+  it('treats a fenced receipt for the open turn as a takeover (S7.4)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       host.idle = false;
@@ -185,10 +185,8 @@ describe('recording', () => {
       assert.equal(last?.disposition, 'fenced');
     });
   });
-});
 
-describe('sequence and durability', () => {
-  it('a user message after a takeover carries the old turn (R14)', async () => {
+  it('a user message after a takeover carries the old turn (S5.1)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       host.idle = false;
@@ -215,10 +213,8 @@ describe('sequence and durability', () => {
       assert.equal(late.disposition, 'recorded');
     });
   });
-});
 
-describe('a reply in flight when pi exited (part 1)', () => {
-  it('drops late output of a turn taken over while pi ran it, and says so', async () => {
+  it('drops late output of a turn taken over while pi ran it, and says so (S7.4)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({receiptDelayMs: 150});
       const {session, host} = privateSession(fake, sessions);

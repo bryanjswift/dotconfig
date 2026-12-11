@@ -19,8 +19,8 @@ import {
   withFake,
 } from './helpers.ts';
 
-describe('modes, sharing and pausing', () => {
-  it('journals without sending in manual mode, then drains on share', async () => {
+describe('sharing', () => {
+  it('journals without sending in manual mode, then drains on share (S5.4, S8.4, S8.6)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host} = newSession(fake, {checkout: NO_CHECKOUT});
       sessions.push(session);
@@ -74,7 +74,7 @@ describe('modes, sharing and pausing', () => {
     });
   });
 
-  it('creates a private thread when asked to, in an organization-mode checkout', async () => {
+  it('creates a private thread when asked to, in an organization-mode checkout (S8.4)', async () => {
     await withFake(async (fake, sessions) => {
       mkdirSync(path.join(fake.root, '.delta'));
       writeFileSync(
@@ -91,8 +91,8 @@ describe('modes, sharing and pausing', () => {
   });
 });
 
-describe('share (m2, R1)', () => {
-  it('waits for the link after sharing privately (m2)', async () => {
+describe('sharing privately', () => {
+  it('waits for the link after sharing privately (S8.4)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({linkDelayMs: 1200});
       const {session, host} = privateSession(fake, sessions);
@@ -104,7 +104,7 @@ describe('share (m2, R1)', () => {
     });
   });
 
-  it('keeps a private choice across a reopen and a new generation (R1)', async () => {
+  it('keeps a private choice across a reopen and a new generation (S6.7, S8.4)', async () => {
     await withFake(async (fake, sessions) => {
       repoSettings(fake, {mode: 'organization'});
       const first = privateSession(fake, sessions);
@@ -132,10 +132,8 @@ describe('share (m2, R1)', () => {
       assert.equal(fake.state().threads[threadId]?.visibility, 'private');
     });
   });
-});
 
-describe('share private (L2)', () => {
-  it('a thread created private is not unshared, and the link is given', async () => {
+  it('a thread created private is not unshared, and the link is given (S8.4)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({uploadDelayMs: 1500});
       const {session, host} = newSession(fake, {checkout: NO_CHECKOUT});
@@ -152,7 +150,7 @@ describe('share private (L2)', () => {
   });
 });
 
-describe('a failure that can pass by itself never needs the user (R5-2)', () => {
+describe('sharing while Delta cannot be reached', () => {
   it('says what failed when a share can’t reach Delta (S12.4)', () =>
     withFake(async (fake, sessions) => {
       const {session} = privateSession(fake, sessions);

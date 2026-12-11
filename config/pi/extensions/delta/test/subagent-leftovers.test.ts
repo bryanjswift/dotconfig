@@ -28,8 +28,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const kindOf = (r: {update: unknown}) =>
   (r.update as {sessionUpdate: string}).sessionUpdate;
 
-describe('subagents', () => {
-  it('continues a subagent run that crashed with pi, in the same thread, without loss or duplicates', async () => {
+describe('after a crash or an exit', () => {
+  it('continues a subagent run that crashed with pi, in the same thread, without loss or duplicates (S6.3, S11.5)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({receiptDelayMs: 150});
       const a = startParent(fake, sessions, {pid: 3_999_960});
@@ -90,7 +90,7 @@ describe('subagents', () => {
     });
   });
 
-  it('sends what a subagent left unsent the next time the session starts', async () => {
+  it('sends what a subagent left unsent the next time the session starts (S11.8)', async () => {
     await withFake(async (fake, sessions) => {
       const a = startParent(fake, sessions, {pid: 3_999_962});
       await parentReady(a);
@@ -125,7 +125,7 @@ describe('subagents', () => {
 });
 
 describe('a subagent’s records are not lost', () => {
-  it('keeps a recorded subagent’s files with unsent records from retention (R4-3)', () =>
+  it('keeps a recorded subagent’s files with unsent records from retention (S6.8)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -163,7 +163,7 @@ describe('a subagent’s records are not lost', () => {
       );
     }));
 
-  it('does not promise to send what Delta refuses for good (R4-5)', () =>
+  it('does not promise to send what Delta refuses for good (S11.8)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions);
       await parentReady(parent);
@@ -181,8 +181,8 @@ describe('a subagent’s records are not lost', () => {
     }));
 });
 
-describe('what a killed pi left of a subagent (R4-9, R4-11, R4-14)', () => {
-  it('closes a subagent whose turn Delta ended once nothing of it is left to send (R4-9)', () =>
+describe('what a killed pi left of a subagent', () => {
+  it('closes a subagent whose turn Delta ended once nothing of it is left to send (S11.8)', () =>
     withFake(async (fake, sessions) => {
       const a = startParent(fake, sessions, {pid: 3_999_970});
       await parentReady(a);
@@ -214,7 +214,7 @@ describe('what a killed pi left of a subagent (R4-9, R4-11, R4-14)', () => {
       await shutdown(b);
     }));
 
-  it('closes a subagent whose journal holds only what Delta has (R4-9)', () =>
+  it('closes a subagent whose journal holds only what Delta has (S11.8)', () =>
     withFake(async (fake, sessions) => {
       const a = startParent(fake, sessions, {pid: 3_999_972});
       await parentReady(a);
@@ -253,7 +253,7 @@ describe('what a killed pi left of a subagent (R4-9, R4-11, R4-14)', () => {
 });
 
 describe('a subagent’s session, like a top-level one', () => {
-  it('records again, as a new turn, what Delta refused after pi was killed', () =>
+  it('records again, as a new turn, what Delta refused after pi was killed (S6.5)', () =>
     withFake(async (fake, sessions) => {
       // Delta takes a while over each record, so what is sent just before
       // the crash isn't recorded.

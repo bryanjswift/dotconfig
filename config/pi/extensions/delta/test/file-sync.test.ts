@@ -16,8 +16,8 @@ import {
   withFake,
 } from './helpers.ts';
 
-describe('mounting', () => {
-  it('reuses the worktree bound to the checkout instead of creating another', async () => {
+describe('mounting the checkout', () => {
+  it('reuses the worktree bound to the checkout instead of creating another (L15.9)', async () => {
     await withFake(async (fake, sessions) => {
       const first = privateSession(fake, sessions, {sessionId: 'a'});
       simpleRun(first.session, first.host, 'x', 'y');
@@ -40,7 +40,7 @@ describe('mounting', () => {
     });
   });
 
-  it('carries on as a conversation-only thread when the mount fails', async () => {
+  it('carries on as a conversation-only thread when the mount fails (S5.6)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({
         mountError: {
@@ -69,8 +69,8 @@ describe('mounting', () => {
   });
 });
 
-describe('worktree binding (E2)', () => {
-  it('two sessions that list before either mounts end on the bound worktree', async () => {
+describe('binding the checkout to a worktree', () => {
+  it('two sessions that list before either mounts end on the bound worktree (L15.9)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({mountDelayMs: 600});
       const a = privateSession(fake, sessions, {sessionId: 'a'});
@@ -102,10 +102,8 @@ describe('worktree binding (E2)', () => {
       }
     });
   });
-});
 
-describe('worktrees (L4)', () => {
-  it('reuses a worktree created before an exit that came before its mount was ready', async () => {
+  it('reuses a worktree created before an exit that came before its mount was ready (S5.5)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({mountDelayMs: 1500});
       const a = newSession(fake, {
@@ -143,8 +141,8 @@ describe('worktrees (L4)', () => {
   });
 });
 
-describe('lifecycle (R15, R17, R18)', () => {
-  it('a mount that hangs is killed and counted, and gives up (R18)', async () => {
+describe('a mount that fails', () => {
+  it('a mount that hangs is killed and counted, and gives up (S5.6)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({mountHang: true});
       const {session, host} = privateSession(fake, sessions, {
@@ -164,10 +162,8 @@ describe('lifecycle (R15, R17, R18)', () => {
       await waitFor(() => pids.every((p) => !alive(p)), 'mounts dead', 3000);
     });
   });
-});
 
-describe('a failure that can pass by itself never needs the user (R5-2)', () => {
-  it('starts file sync again after the mount gave up on errors that pass', () =>
+  it('starts file sync again after the mount gave up on errors that pass (S5.6)', () =>
     withFake(async (fake, sessions) => {
       // More failures than the mount's own retries.
       fake.script({mountFailTimes: FAST_TIMING.maxConsecutiveFailures + 4});

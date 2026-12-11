@@ -22,8 +22,8 @@ import {
   withFake,
 } from './helpers.ts';
 
-describe('durability', () => {
-  it('resends after the sender restarts, with no gaps', async () => {
+describe('thread append exiting', () => {
+  it('resends after the sender restarts, with no gaps (S6.2)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({failFirst: {append: 1}, receiptDelayMs: 30});
       const {session, host} = privateSession(fake, sessions);
@@ -47,8 +47,8 @@ describe('durability', () => {
   });
 });
 
-describe('sequence and durability', () => {
-  it('stops sending and says why when the journal cannot be written (R7)', {
+describe('a journal that cannot be written', () => {
+  it('stops sending and says why when the journal cannot be written (S6.9)', {
     skip: process.getuid?.() === 0 ? 'root ignores file modes' : false,
   }, async () => {
     await withFake(async (fake, sessions) => {
@@ -73,8 +73,8 @@ describe('sequence and durability', () => {
   });
 });
 
-describe('lifecycle (R15, R17, R18)', () => {
-  it('a watch that exits right after ready is not restarted in a busy loop (R18, R5-2)', async () => {
+describe('a failure that can pass by itself never needs the user', () => {
+  it('a watch that exits right after ready is not restarted in a busy loop (S6.2)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({watchExitAfterReady: true});
       const {session, host} = privateSession(fake, sessions);
@@ -92,10 +92,8 @@ describe('lifecycle (R15, R17, R18)', () => {
       assert.equal(session.status().connection, 'offline');
     });
   });
-});
 
-describe('a failure that can pass by itself never needs the user (R5-2)', () => {
-  it('keeps reconnecting after its retries are used up, and sends what is queued', () =>
+  it('keeps reconnecting after its retries are used up, and sends what is queued (S6.2, S12.1, S12.2)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       await connected(session);
@@ -123,7 +121,7 @@ describe('a failure that can pass by itself never needs the user (R5-2)', () => 
       assert.deepEqual(host.notes, []);
     }));
 
-  it('reconnects an idle session with nothing queued', () =>
+  it('reconnects an idle session with nothing queued (S6.2)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       await connected(session);
@@ -143,7 +141,7 @@ describe('a failure that can pass by itself never needs the user (R5-2)', () => 
       assert.deepEqual(host.notes, []);
     }));
 
-  it('retries a watch that exits at once at the capped delay', () =>
+  it('retries a watch that exits at once at the capped delay (S6.2)', () =>
     withFake(async (fake, sessions) => {
       fake.script({watchExitAfterReady: true});
       const {session, host} = privateSession(fake, sessions, {
@@ -160,7 +158,7 @@ describe('a failure that can pass by itself never needs the user (R5-2)', () => 
       assert.ok(!host.statuses.some((s) => s?.startsWith('Δ!')));
     }));
 
-  it('tries again at once on /delta resume', () =>
+  it('tries again at once on /delta resume (S9.4)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions, {
         timing: {...FAST_TIMING, reconnectMaxMs: 60_000, retryMaxMs: 60_000},

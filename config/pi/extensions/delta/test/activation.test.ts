@@ -28,8 +28,8 @@ import {
   stateFiles,
 } from './subagent-harness.ts';
 
-describe('activation', () => {
-  it('does nothing when disabled or ephemeral', async () => {
+describe('turning it on', () => {
+  it('does nothing when disabled or ephemeral (S3.1, S3.3)', async () => {
     await withFake(async (fake) => {
       const host = recordingHost();
       const base = {
@@ -60,7 +60,7 @@ describe('activation', () => {
     });
   });
 
-  it('stays inactive when another live pi process owns the session', async () => {
+  it('stays inactive when another live pi process owns the session (S3.4)', async () => {
     await withFake(async (fake, sessions) => {
       const first = privateSession(fake, sessions, {pid: process.pid});
       const second = privateSession(fake, sessions, {pid: 4_000_000});
@@ -75,7 +75,7 @@ describe('activation', () => {
 });
 
 describe('a computer without delta', () => {
-  it('stays quiet: no notice, and the footer reads as not connected', async () => {
+  it('stays quiet: no notice, and the footer reads as not connected (S3.5)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions, {
         config: testConfig(fake, {
@@ -93,10 +93,8 @@ describe('a computer without delta', () => {
       assert.ok(session.status().queued > 0, 'still journalled');
     });
   });
-});
 
-describe('what a killed pi left of a subagent (R4-9, R4-11, R4-14)', () => {
-  it('records no subagent and reports nothing at exit where delta isn’t installed (R4-11)', () =>
+  it('records no subagent and reports nothing at exit where delta isn’t installed (S3.5)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions, {
         config: {deltaBinary: path.join(fake.root, 'no-such-delta')},
@@ -120,7 +118,7 @@ describe('what a killed pi left of a subagent (R4-9, R4-11, R4-14)', () => {
       );
     }));
 
-  it('says nothing at exit about a session’s records where delta isn’t installed (R4-11)', () =>
+  it('says nothing at exit about a session’s records where delta isn’t installed (S3.5)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = newSession(fake, {
         sessionFile: '/tmp/session.jsonl',
@@ -139,7 +137,7 @@ describe('what a killed pi left of a subagent (R4-9, R4-11, R4-14)', () => {
       assert.deepEqual(host.notes, []);
     }));
 
-  it('reports nothing at exit for a subagent that started before delta was found missing (R4-11)', () =>
+  it('reports nothing at exit for a subagent that started before delta was found missing (S3.5, L15.17)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions, {
         config: {deltaBinary: path.join(fake.root, 'no-such-delta')},
@@ -158,8 +156,8 @@ describe('what a killed pi left of a subagent (R4-9, R4-11, R4-14)', () => {
     }));
 });
 
-describe('reporting (m1, R2)', () => {
-  it('says a session still syncs after its repository turned manual (R2)', async () => {
+describe('a repository whose setting no longer opts in', () => {
+  it('says a session still syncs after its repository turned manual (S4.6)', async () => {
     await withFake(async (fake, sessions) => {
       const first = privateSession(fake, sessions);
       simpleRun(first.session, first.host, 'a', 'b');
@@ -184,7 +182,7 @@ describe('reporting (m1, R2)', () => {
     });
   });
 
-  it('says so when the repository settings became invalid (R2)', async () => {
+  it('says so when the repository settings became invalid (S4.6)', async () => {
     await withFake(async (fake, sessions) => {
       const first = privateSession(fake, sessions);
       simpleRun(first.session, first.host, 'a', 'b');
@@ -200,10 +198,8 @@ describe('reporting (m1, R2)', () => {
       assert.ok(host.notes.some((n) => /still syncing/.test(n.message)));
     });
   });
-});
 
-describe('reporting (V8)', () => {
-  it('a session shared by hand says it is still syncing when its settings turn invalid', async () => {
+  it('a session shared by hand says it is still syncing when its settings turn invalid (S4.6)', async () => {
     await withFake(async (fake, sessions) => {
       repoSettings(fake, {mode: 'manual'});
       const first = privateSession(fake, sessions);
@@ -234,7 +230,7 @@ describe('reporting (V8)', () => {
     });
   });
 
-  it('a paused session is not reported as syncing', async () => {
+  it('a paused session is not reported as syncing (S4.6)', async () => {
     await withFake(async (fake, sessions) => {
       const first = privateSession(fake, sessions);
       simpleRun(first.session, first.host, 'a', 'b');

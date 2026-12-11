@@ -21,7 +21,7 @@ import {
 } from './helpers.ts';
 
 describe('nothing is left running', () => {
-  it('ends a capture whose tool is still running at shutdown', () =>
+  it('ends a capture whose tool is still running at shutdown (S10.6, S13.3)', () =>
     withFake(async (fake, sessions) => {
       const {session} = await mounted(fake, sessions);
       await session.onToolCall(call('a'));
@@ -32,7 +32,7 @@ describe('nothing is left running', () => {
       assert.equal(session.onToolCall(call('c')), undefined);
     }));
 
-  it('ends a capture still starting at shutdown', () =>
+  it('ends a capture still starting at shutdown (S10.6, S13.3)', () =>
     withFake(async (fake, sessions) => {
       fake.script({capture: {startDelayMs: 500}});
       const {session} = await mounted(fake, sessions);
@@ -44,7 +44,7 @@ describe('nothing is left running', () => {
       assert.deepEqual(leftover(fake), []);
     }));
 
-  it('shuts down, leaving no child, when both commands hang', () =>
+  it('shuts down, leaving no child, when both commands hang (S13.3)', () =>
     withFake(async (fake, sessions) => {
       fake.script({
         capture: {
@@ -69,7 +69,7 @@ describe('nothing is left running', () => {
       await waitFor(() => leftover(fake).length === 0, 'the children to die');
     }));
 
-  it('ends a capture whose call never reported its end, when the run does', () =>
+  it('ends a capture whose call never reported its end, when the run does (S10.6)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await mounted(fake, sessions);
       await session.onToolCall(call('a'));
@@ -78,7 +78,7 @@ describe('nothing is left running', () => {
       await waitFor(() => running(fake).length === 0, 'the stop');
     }));
 
-  it('ends captures when the turn is taken over', () =>
+  it('ends captures when the turn is taken over (S10.6)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await mounted(fake, sessions);
       await session.onToolCall(call('a'));
@@ -90,7 +90,7 @@ describe('nothing is left running', () => {
       assert.equal(session.onToolCall(call('b')), undefined);
     }));
 
-  it('ends captures when the connection is torn down mid-call', () =>
+  it('ends captures when the connection is torn down mid-call (S10.6)', () =>
     withFake(async (fake, sessions) => {
       const {session} = await mounted(fake, sessions);
       await session.onToolCall(call('a'));
@@ -111,7 +111,7 @@ describe('nothing is left running', () => {
     }));
 });
 
-describe('a stop that fails (C1)', () => {
+describe('a stop that fails', () => {
   const disconnect = {
     code: 'disconnected',
     message: 'temporary disconnect',
@@ -147,7 +147,7 @@ describe('a stop that fails (C1)', () => {
     return result;
   }
 
-  it('is run again, with the time the call ended (R3-7)', () =>
+  it('is run again, with the time the call ended (S10.6)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await owed(fake, sessions);
       assert.equal(session.status().attribution.state, 'stop_pending');
@@ -171,7 +171,7 @@ describe('a stop that fails (C1)', () => {
       assert.deepEqual(running(fake), []);
     }));
 
-  it('is run again when the session connects again', () =>
+  it('is run again when the session connects again (S10.6)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await owed(fake, sessions);
       host.idle = true;
@@ -191,7 +191,7 @@ describe('a stop that fails (C1)', () => {
       assert.ok(times.every((t) => t === times[0]));
     }));
 
-  it('is run again when asked while a run of it that fails is under way', () =>
+  it('is run again when asked while a run of it that fails is under way (S10.6)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await owed(fake, sessions);
       // The next stop fails after a while; any after it succeeds.
@@ -211,7 +211,7 @@ describe('a stop that fails (C1)', () => {
       assert.notEqual(session.status().attribution.state, 'stop_pending');
     }));
 
-  it('is run again at shutdown, within the stop timeout', () =>
+  it('is run again at shutdown, within the stop timeout (S10.6)', () =>
     withFake(async (fake, sessions) => {
       const {session} = await owed(fake, sessions);
       fake.script({});

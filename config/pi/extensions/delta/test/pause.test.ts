@@ -12,8 +12,8 @@ import {
   withFake,
 } from './helpers.ts';
 
-describe('modes, sharing and pausing', () => {
-  it('pauses after the open turn settles and drains on resume', async () => {
+describe('pausing', () => {
+  it('pauses after the open turn settles and drains on resume (S9.2, S9.3)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       host.idle = false;
@@ -44,10 +44,8 @@ describe('modes, sharing and pausing', () => {
       assert.equal(session.status().connection, 'connected');
     });
   });
-});
 
-describe('sequence and durability', () => {
-  it('nothing journalled after pause takes effect is sent until resume (R3)', async () => {
+  it('nothing journalled after pause takes effect is sent until resume (S9.1, S9.2)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({receiptDelayMs: 150});
       const {session, host} = privateSession(fake, sessions);
@@ -70,10 +68,8 @@ describe('sequence and durability', () => {
       assert.equal(all.length, 9);
     });
   });
-});
 
-describe('lifecycle (R15, R17, R18)', () => {
-  it('resume during pause teardown ends connected (R15)', async () => {
+  it('resume during pause teardown ends connected (S9.2)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({watchIgnoreTerm: true});
       const {session, host} = privateSession(fake, sessions);
@@ -97,10 +93,8 @@ describe('lifecycle (R15, R17, R18)', () => {
       fake.killLiveChildren();
     });
   });
-});
 
-describe('pause (V2)', () => {
-  it('holds back what was said after pausing across a new generation (V2a)', async () => {
+  it('holds back what was said after pausing across a new generation (S9.1, S9.2)', async () => {
     await withFake(async (fake, sessions) => {
       const first = privateSession(fake, sessions);
       simpleRun(first.session, first.host, 'r1', 'a1');
@@ -143,7 +137,7 @@ describe('pause (V2)', () => {
     });
   });
 
-  it('a pause that connects to drain never mounts the checkout (V2b)', async () => {
+  it('a pause that connects to drain never mounts the checkout (S9.1)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({receiptDelayMs: 200});
       const {session, host} = privateSession(fake, sessions);

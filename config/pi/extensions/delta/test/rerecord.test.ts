@@ -107,8 +107,8 @@ function toolRun(session: DeltaSession, host: RecordingHost, id: string) {
   session.onAgentSettled({aborted: false});
 }
 
-describe('a reply in flight when pi exited (part 1)', () => {
-  it('is recorded in a new turn, in order, once', async () => {
+describe('a reply in flight when pi exited', () => {
+  it('is recorded in a new turn, in order, once (S6.5)', async () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake);
       const {session, host} = privateSession(fake, sessions);
@@ -135,7 +135,7 @@ describe('a reply in flight when pi exited (part 1)', () => {
     ['markSent', 2, 'after', 'after the new turn was handed to delta'],
     ['ack', 8, 'after', 'after part of the new turn was acknowledged'],
   ] as const) {
-    it(`survives a crash ${step}`, async () => {
+    it(`survives a crash ${step} (S6.3, S6.5)`, async () => {
       await withFake(async (fake, sessions) => {
         await cutShort(fake);
         // Receipts one at a time, so a crash can fall between them.
@@ -155,7 +155,7 @@ describe('a reply in flight when pi exited (part 1)', () => {
     });
   }
 
-  it('shows a tool call without its result when Delta ended the turn between them', async () => {
+  it('shows a tool call without its result when Delta ended the turn between them (L15.1)', async () => {
     // Delta refuses an update to a tool call that an ended turn stored, in
     // any later turn (L15.1): the result can't be recorded, and trying stops.
     await withFake(async (fake, sessions) => {
@@ -206,7 +206,7 @@ describe('a reply in flight when pi exited (part 1)', () => {
     });
   });
 
-  it('records the user message once, in the turn it was said in', async () => {
+  it('records the user message once, in the turn it was said in (S6.5)', async () => {
     // Delta records a user message whatever turn it names (contract 3.2).
     await withFake(async (fake, sessions) => {
       await cutShort(fake);
@@ -220,9 +220,9 @@ describe('a reply in flight when pi exited (part 1)', () => {
   });
 });
 
-describe('the notice after recording again (R5-7)', () => {
-  it("doesn't say Delta ended a turn early when it can't tell", async () => {
-    // The live case b1: Delta stored the whole turn, but its receipts were
+describe('the notice after recording again', () => {
+  it("doesn't say Delta ended a turn early when it can't tell (S6.5)", async () => {
+    // Seen against Delta: it stored the whole turn, but its receipts were
     // lost and pi was killed. Delta answers `duplicate` to what it has and
     // to what it refused alike.
     await withFake(async (fake, sessions) => {
@@ -267,7 +267,7 @@ describe('the notice after recording again (R5-7)', () => {
     });
   });
 
-  it('says Delta ended a turn early when Delta refused part of it', async () => {
+  it('says Delta ended a turn early when Delta refused part of it (S6.5)', async () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake);
       const {session, host} = privateSession(fake, sessions);
@@ -279,7 +279,7 @@ describe('the notice after recording again (R5-7)', () => {
     });
   });
 
-  it('says Delta ended a turn early when part of it was never handed', async () => {
+  it('says Delta ended a turn early when part of it was never handed (S6.5)', async () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake, false);
       const {session, host} = privateSession(fake, sessions);
@@ -292,7 +292,7 @@ describe('the notice after recording again (R5-7)', () => {
   });
 });
 
-describe('a turn cut short by exit (L3)', () => {
+describe('a turn cut short by exit', () => {
   /**
    * A session whose turn reached Delta up to its user message, and whose
    * reply and idle were journalled but never handed to `thread append`
@@ -350,7 +350,7 @@ describe('a turn cut short by exit (L3)', () => {
     fake.supersede('session-1', 1);
   }
 
-  it('sends the rest of the turn as a new turn, and nothing is fenced', async () => {
+  it('sends the rest of the turn as a new turn, and nothing is fenced (S6.5)', async () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake, false);
       const {session} = privateSession(fake, sessions);
@@ -382,7 +382,7 @@ describe('a turn cut short by exit (L3)', () => {
     });
   });
 
-  it('resends records already handed to Delta unchanged, then records them again', async () => {
+  it('resends records already handed to Delta unchanged, then records them again (S6.5)', async () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake, true);
       const {session} = privateSession(fake, sessions);
@@ -403,8 +403,8 @@ describe('a turn cut short by exit (L3)', () => {
   });
 });
 
-describe('recording again what Delta refused or may have refused (A1)', () => {
-  it('records a reply whose fenced receipt was lost (R3-2)', async () => {
+describe('recording again what Delta refused or may have refused', () => {
+  it('records a reply whose fenced receipt was lost (S6.5)', async () => {
     await withFake(async (fake, sessions) => {
       const {session} = privateSession(fake, sessions);
       await connected(session);
@@ -439,7 +439,7 @@ describe('recording again what Delta refused or may have refused (A1)', () => {
     });
   });
 
-  it('shows nothing twice when what was sent again was stored', async () => {
+  it('shows nothing twice when what was sent again was stored (S6.3, S6.5)', async () => {
     await withFake(async (fake, sessions) => {
       const a = newSession(fake, {
         checkout: REPO_CHECKOUT(fake.root),
@@ -484,7 +484,7 @@ describe('recording again what Delta refused or may have refused (A1)', () => {
     });
   });
 
-  it('drops an update to a tool call Delta already has, and stops there', async () => {
+  it('drops an update to a tool call Delta already has, and stops there (S6.5, L15.1)', async () => {
     await withFake(async (fake, sessions) => {
       // One receipt at a time, so a teammate can start a turn between the
       // tool call's announcement and its updates.
@@ -525,8 +525,8 @@ describe('recording again what Delta refused or may have refused (A1)', () => {
   });
 });
 
-describe('a refusal is kept until its mark is on disk (A3)', () => {
-  it('is not acknowledged while the mark cannot be written (R3-3)', async () => {
+describe('a refusal is kept until its mark is on disk', () => {
+  it('is not acknowledged while the mark cannot be written (S6.5, S6.9)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       await connected(session);
@@ -572,7 +572,7 @@ describe('a refusal is kept until its mark is on disk (A3)', () => {
     });
   });
 
-  it('records the refusal after a restart when the mark never got written', async () => {
+  it('records the refusal after a restart when the mark never got written (S6.5)', async () => {
     await withFake(async (fake, sessions) => {
       const {session} = privateSession(fake, sessions);
       await connected(session);

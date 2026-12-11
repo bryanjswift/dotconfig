@@ -38,8 +38,8 @@ async function synced(
   return {session, host, threadId: session.status().threadId as string};
 }
 
-describe('the footer follows the connection (R5-3)', () => {
-  it('is redrawn as soon as an append loses Delta, before it restarts', () =>
+describe('the footer follows the connection', () => {
+  it('is redrawn as soon as an append loses Delta, before it restarts (S12.1)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions, {
         timing: {...FAST_TIMING, retryBaseMs: 2000, retryMaxMs: 2000},
@@ -58,7 +58,7 @@ describe('the footer follows the connection (R5-3)', () => {
       assert.equal(session.status().connection, 'offline');
     }));
 
-  it('is redrawn when an idle session’s append is running again', () =>
+  it('is redrawn when an idle session’s append is running again (S12.1)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await synced(fake, sessions);
       assert.equal(footer(host), 'Δ●');
@@ -79,8 +79,8 @@ describe('the footer follows the connection (R5-3)', () => {
     }));
 });
 
-describe('the footer follows the audience (R5-3)', () => {
-  it('is redrawn by /delta share, /delta share private and /delta unshare', () =>
+describe('the footer follows the audience', () => {
+  it('is redrawn by /delta share, /delta share private and /delta unshare (S12.1)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await synced(fake, sessions);
       assert.equal(footer(host), 'Δ●');
@@ -97,7 +97,7 @@ describe('the footer follows the audience (R5-3)', () => {
       assert.equal(footer(host), 'Δ●');
     }));
 
-  it('is redrawn in words too', () =>
+  it('is redrawn in words too (S12.1)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await synced(fake, sessions, true);
       assert.equal(footer(host), 'Δ synced');
@@ -107,7 +107,7 @@ describe('the footer follows the audience (R5-3)', () => {
       assert.equal(footer(host), 'Δ synced');
     }));
 
-  it('is redrawn when a status read learns of a share made elsewhere', () =>
+  it('is redrawn when a status read learns of a share made elsewhere (S12.1)', () =>
     withFake(async (fake, sessions) => {
       const {session, host, threadId} = await synced(fake, sessions);
       fake.update((s) => {
@@ -118,7 +118,7 @@ describe('the footer follows the audience (R5-3)', () => {
       assert.equal(footer(host), 'Δ◉');
     }));
 
-  it('is redrawn when /delta resume cancels a pause the run was waiting for', () =>
+  it('is redrawn when /delta resume cancels a pause the run was waiting for (S12.1)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await synced(fake, sessions);
       host.idle = false;
@@ -134,7 +134,7 @@ describe('the footer follows the audience (R5-3)', () => {
 });
 
 describe('the footer setting', () => {
-  it('shows the state in words after the mark when set to words', async () => {
+  it('shows the state in words after the mark when set to words (S12.1)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions, {
         config: testConfig(fake, {footer: 'words'}),
@@ -156,8 +156,8 @@ describe('the footer setting', () => {
   });
 });
 
-describe('a failure that can pass by itself never needs the user (R5-2)', () => {
-  it('shows that it is not connected from the first failure', () =>
+describe('the footer while Delta cannot be reached', () => {
+  it('shows that it is not connected from the first failure (S12.1)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions, {
         timing: {...FAST_TIMING, retryBaseMs: 2000, retryMaxMs: 2000},

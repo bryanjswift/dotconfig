@@ -188,7 +188,7 @@ describe('completeDeltaArgs', () => {
 });
 
 describe('formatStatus', () => {
-  it('shows the thread, upload, queue and file sync', () => {
+  it('shows the thread, upload, queue and file sync (S12.2)', () => {
     const text = formatStatus(snapshot());
     for (const line of [
       'Mode: private (default)',
@@ -205,7 +205,7 @@ describe('formatStatus', () => {
     assert.doesNotMatch(text, /Error/);
   });
 
-  it('counts subagent threads, or says why there are none', () => {
+  it('counts subagent threads, or says why there are none (S12.2)', () => {
     const line = (subagents: StatusSnapshot['subagents']) =>
       formatStatus(snapshot({subagents}))
         .split('\n')
@@ -232,7 +232,7 @@ describe('formatStatus', () => {
     );
   });
 
-  it('says why files are not synced and how to fix an error', () => {
+  it('says why files are not synced and how to fix an error (S12.2, S12.4)', () => {
     const text = formatStatus(
       snapshot({
         connection: 'signed_out',
@@ -254,7 +254,7 @@ describe('formatStatus', () => {
     assert.match(text, /Error: Not signed in to Delta\nFix: Run it/);
   });
 
-  it('shows a paused session', () => {
+  it('shows a paused session (S12.2)', () => {
     const text = formatStatus(
       snapshot({
         connection: 'paused',
@@ -266,7 +266,7 @@ describe('formatStatus', () => {
     assert.match(text, /Paused: yes/);
   });
 
-  it('does not call a session that keeps syncing manual', () => {
+  it('does not call a session that keeps syncing manual (S4.6)', () => {
     const text = formatStatus(
       snapshot({
         mode: 'manual',
@@ -282,7 +282,7 @@ describe('formatStatus', () => {
     assert.match(text, /Syncing: yes/);
   });
 
-  it('says why file sync failed', () => {
+  it('says why file sync failed (S12.2)', () => {
     const text = formatStatus(
       snapshot({
         mount: {
@@ -295,7 +295,7 @@ describe('formatStatus', () => {
     assert.match(text, /File sync: off \(checkout \/x is already bound/);
   });
 
-  it('says another process owns the session', () => {
+  it('says another process owns the session (S3.4)', () => {
     const text = formatStatus(
       snapshot({ownedElsewhere: true, ownerPid: 4242, connection: 'inactive'}),
     );
@@ -305,7 +305,7 @@ describe('formatStatus', () => {
 
 describe('/delta', () => {
   for (const args of ['', 'status']) {
-    it(`shows fresh status for "${args}"`, async () => {
+    it(`shows fresh status for "${args}" (S8.8)`, async () => {
       const {controller, calls} = fakeController();
       const {ui, text} = fakeUI();
       await runDeltaCommand(args, controller, ui);
@@ -314,7 +314,7 @@ describe('/delta', () => {
     });
   }
 
-  it('waits for the session to finish starting before reporting', async () => {
+  it('waits for the session to finish starting before reporting (S12.2)', async () => {
     const {controller} = fakeController();
     let polls = 0;
     controller.status = () =>
@@ -325,7 +325,7 @@ describe('/delta', () => {
     assert.match(text(), /run \/delta share/);
   });
 
-  it('says why when there is no session', async () => {
+  it('says why when there is no session (S3.3)', async () => {
     for (const args of ['', 'share org', 'pause']) {
       const {ui, text, asked} = fakeUI();
       await runDeltaCommand(args, {inactive: 'there is no session file.'}, ui);
@@ -352,7 +352,7 @@ describe('/delta', () => {
     assert.match(text(), /private again\.\nDelta resumed\./);
   });
 
-  it('says what happens to what is said while paused', async () => {
+  it('says what happens to what is said while paused (S9.2)', async () => {
     const {controller, calls} = fakeController();
     const {ui, text} = fakeUI();
     await runDeltaCommand('pause', controller, ui);
@@ -361,7 +361,7 @@ describe('/delta', () => {
     assert.match(PAUSE_NOTE, /stays on this computer.*sent if you resume/);
   });
 
-  it('never throws', async () => {
+  it('never throws (S13.5)', async () => {
     const {controller} = fakeController();
     controller.unshare = async () => {
       throw new Error('boom');
@@ -381,7 +381,7 @@ describe('/delta share with a UI', () => {
     [CHOOSE_ORGANIZATION, {kind: 'organization'}],
     [CHOOSE_PRIVATE, {kind: 'private'}],
   ] as const) {
-    it(`asks who, then shares: ${choice}`, async () => {
+    it(`asks who, then shares: ${choice} (S8.1, S8.3)`, async () => {
       const {controller, shared} = fakeController();
       const {ui, asked, text} = fakeUI({select: choice, confirm: true});
       await runDeltaCommand('share', controller, ui);
@@ -401,7 +401,7 @@ describe('/delta share with a UI', () => {
     });
   }
 
-  it('shares nothing when the organization is chosen and then declined', async () => {
+  it('shares nothing when the organization is chosen and then declined (S8.1)', async () => {
     const {controller, calls} = fakeController();
     const {ui, asked, text} = fakeUI({
       select: CHOOSE_ORGANIZATION,
@@ -416,7 +416,7 @@ describe('/delta share with a UI', () => {
     assert.match(text(), /Cancelled/);
   });
 
-  it('does not promise file sync where there is no checkout', async () => {
+  it('does not promise file sync where there is no checkout (S8.3)', async () => {
     const {controller} = fakeController({hasCheckout: false});
     const {ui, asked} = fakeUI({select: CHOOSE_CANCEL});
     await runDeltaCommand('share', controller, ui);
@@ -426,7 +426,7 @@ describe('/delta share with a UI', () => {
 
   // `select` resolves undefined when the dialog is dismissed.
   for (const choice of [CHOOSE_CANCEL, undefined]) {
-    it(`shares nothing when the choice is ${choice ?? 'dismissed'}`, async () => {
+    it(`shares nothing when the choice is ${choice ?? 'dismissed'} (S8.1)`, async () => {
       const {controller, calls} = fakeController();
       const {ui, text} = fakeUI({select: choice});
       await runDeltaCommand('share', controller, ui);
@@ -442,7 +442,7 @@ describe('/delta share with a UI', () => {
       {kind: 'emails', emails: ['a@example.com', 'b@example.com']},
     ],
   ] as const) {
-    it(`confirms before "${args}"`, async () => {
+    it(`confirms before "${args}" (S8.1, S8.3)`, async () => {
       const yes = fakeController();
       const accepted = fakeUI({confirm: true});
       await runDeltaCommand(args, yes.controller, accepted.ui);
@@ -461,7 +461,7 @@ describe('/delta share with a UI', () => {
     });
   }
 
-  it('syncs privately without asking', async () => {
+  it('syncs privately without asking (S8.1)', async () => {
     const {controller, shared} = fakeController();
     const {ui, asked} = fakeUI();
     await runDeltaCommand('share private', controller, ui);
@@ -469,7 +469,7 @@ describe('/delta share with a UI', () => {
     assert.deepEqual(shared, [{kind: 'private'}]);
   });
 
-  it('asks nothing when another process owns the session', async () => {
+  it('asks nothing when another process owns the session (S3.4)', async () => {
     const {controller, calls} = fakeController({ownedElsewhere: true});
     const {ui, asked, text} = fakeUI({select: CHOOSE_ORGANIZATION});
     await runDeltaCommand('share', controller, ui);
@@ -490,7 +490,7 @@ describe('/delta share with a UI', () => {
     ]);
   });
 
-  it('mentions that a paused session sends nothing yet', async () => {
+  it('mentions that a paused session sends nothing yet (S9.1)', async () => {
     const {controller} = fakeController({paused: true});
     const {ui, text} = fakeUI();
     await runDeltaCommand('share private', controller, ui);
@@ -499,7 +499,7 @@ describe('/delta share with a UI', () => {
 });
 
 describe('/delta share without a UI', () => {
-  it('prints usage and does nothing without an argument', async () => {
+  it('prints usage and does nothing without an argument (S8.2)', async () => {
     const {controller, calls} = fakeController();
     const {ui, asked, text} = fakeUI({hasUI: false});
     await runDeltaCommand('share', controller, ui);
@@ -513,7 +513,7 @@ describe('/delta share without a UI', () => {
     ['share private', 'private'],
     ['share a@example.com', 'emails'],
   ] as const) {
-    it(`takes "${args}" as the confirmation`, async () => {
+    it(`takes "${args}" as the confirmation (S8.2)`, async () => {
       const {controller, shared} = fakeController();
       const {ui, asked, text} = fakeUI({hasUI: false});
       await runDeltaCommand(args, controller, ui);

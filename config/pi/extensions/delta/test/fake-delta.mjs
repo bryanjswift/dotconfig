@@ -27,7 +27,7 @@
 //   receiptDelayMs: n             wait before each receipt
 //   silentReceipts: true          `thread append` stores what it reads but
 //                                 prints no receipt, as when receipts are
-//                                 lost on the way (live report, case b1)
+//                                 lost on the way
 //   firstReceiptDelayMs: n        wait before a thread's first receipt ever
 //                                 (Delta waits for the thread's first upload)
 //   noVisibility: true            thread status never reports a visibility
@@ -47,7 +47,7 @@
 //   watchIgnoreTerm: true         thread watch ignores SIGTERM
 //   watchReadyDelayMs: n          thread watch waits n ms before `ready`
 //   childCreateError: {...}       thread create --parent prints this error,
-//                                 exit 1 (live report, case d7)
+//                                 exit 1
 //   childAttachError: {...}       worktree attach to a child thread prints
 //                                 this error, exit 1 (the attach is made)
 //   delays: {"<group> <command>": n}  one-shot commands wait n ms first;

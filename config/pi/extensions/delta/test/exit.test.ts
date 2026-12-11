@@ -79,9 +79,9 @@ function exitLag(
   });
 }
 
-describe('pi can exit right after shutdown (L1/V3)', () => {
+describe('pi can exit right after shutdown', () => {
   for (const kind of ['synced', 'manual', 'paused', 'offline']) {
-    it(`${kind === 'offline' ? 'an' : 'a'} ${kind} session leaves no timer behind`, async () => {
+    it(`${kind === 'offline' ? 'an' : 'a'} ${kind} session leaves no timer behind (S13.2)`, async () => {
       const fake = new FakeDelta();
       try {
         const lag = await exitLag(kind, fake);
@@ -106,9 +106,9 @@ function fakeAlive(fake: FakeDelta): number[] {
   });
 }
 
-describe('pi exits with a deltaBinary that is a wrapper script (R5-5)', () => {
+describe('pi exits with a deltaBinary that is a wrapper script', () => {
   for (const kind of ['synced', 'exit-now']) {
-    it(`stops what the wrapper started (${kind})`, async () => {
+    it(`stops what the wrapper started: ${kind} (S13.3)`, async () => {
       const fake = new FakeDelta();
       try {
         const lag = await exitLag(kind, fake, fake.wrapper());
@@ -129,8 +129,8 @@ describe('pi exits with a deltaBinary that is a wrapper script (R5-5)', () => {
   }
 });
 
-describe('shutdown drains (E1)', () => {
-  it('keeps sending until the slow first receipt arrives', async () => {
+describe('the shutdown flush', () => {
+  it('keeps sending until the slow first receipt arrives (S6.4)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({firstReceiptDelayMs: 2500});
       const {session, host} = privateSession(fake, sessions, {
@@ -149,7 +149,7 @@ describe('shutdown drains (E1)', () => {
     });
   });
 
-  it('gives up at once when signed out, and says what was not sent', async () => {
+  it('gives up at once when signed out, and says what was not sent (S6.4)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({signedOut: true});
       const {session, host} = privateSession(fake, sessions, {
@@ -167,10 +167,8 @@ describe('shutdown drains (E1)', () => {
       assert.equal(journalLines(fake).length, 5);
     });
   });
-});
 
-describe('the shutdown flush (V7)', () => {
-  it('waits for the fresh idle that replaces a rejected one', async () => {
+  it('waits for the fresh idle that replaces a rejected one (S6.4)', async () => {
     await withFake(async (fake, sessions) => {
       const bad = {
         code: 'invalid_record',
@@ -191,7 +189,7 @@ describe('the shutdown flush (V7)', () => {
     });
   });
 
-  it('waits for a new generation that has more records than the old one', async () => {
+  it('waits for a new generation that has more records than the old one (S6.4)', async () => {
     await withFake(async (fake, sessions) => {
       fake.seedProducer('session-1', 10);
       fake.script({receiptDelayMs: 450});
@@ -206,10 +204,8 @@ describe('the shutdown flush (V7)', () => {
       assert.deepEqual(host.stderr, []);
     });
   });
-});
 
-describe('a subagent is not harmed (R4-8, R4-10, R4-13)', () => {
-  it('gives up waiting at exit when the session can’t send (R4-13)', () =>
+  it('gives up waiting at exit when the session can’t send (S6.4)', () =>
     withFake(async (fake, sessions) => {
       const parent = startParent(fake, sessions, {
         timing: {shutdownFlushMs: 3000},

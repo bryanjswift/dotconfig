@@ -55,7 +55,7 @@ const lengths = (delivered: Record<string, DeliveredMark | number>) =>
   );
 
 describe('itemPolicy', () => {
-  it('sends messages, counts tool calls, ignores the rest', () => {
+  it('sends messages, counts tool calls, ignores the rest (S7.1)', () => {
     assert.equal(itemPolicy('user_message'), 'context');
     assert.equal(itemPolicy('agent_message'), 'context');
     assert.equal(itemPolicy('cross_agent_message'), 'context');
@@ -66,7 +66,7 @@ describe('itemPolicy', () => {
 });
 
 describe('Inbox', () => {
-  it('batches items and flushes when the turn goes idle', () => {
+  it('batches items and flushes when the turn goes idle (S7.1)', () => {
     const {inbox, batches, delivered} = setup();
     inbox.item(msg('i1', 'hello'));
     inbox.item({...msg('i2', 'thinking...', 'agent_thought')});
@@ -94,7 +94,7 @@ describe('Inbox', () => {
     assert.deepEqual(lengths(delivered), {i1: 5, i3: 0, i4: 12});
   });
 
-  it('flushes after a quiet period once items are closed', async () => {
+  it('flushes after a quiet period once items are closed (S7.1)', async () => {
     const {inbox, batches} = setup();
     inbox.item(msg('i1', 'partial', 'agent_message', true));
     await sleep(80);
@@ -104,7 +104,7 @@ describe('Inbox', () => {
     assert.equal(batches.length, 1);
   });
 
-  it('delivers once across a reconnect, and only the new part of a grown item', () => {
+  it('delivers once across a reconnect, and only the new part of a grown item (S7.5)', () => {
     const {inbox, batches} = setup();
     inbox.item(msg('i1', 'first'));
     inbox.turn('idle');
@@ -123,7 +123,7 @@ describe('Inbox', () => {
     );
   });
 
-  it('keeps a steer pending until confirmed, and resends after a run without it', () => {
+  it('keeps a steer pending until confirmed, and resends after a run without it (S7.5)', () => {
     let mode: Delivery = 'steer';
     const {inbox, batches, delivered} = setup(() => mode);
     inbox.item(msg('i1', 'stop that'));
@@ -147,7 +147,7 @@ describe('Inbox', () => {
     assert.equal(batches.length, 3);
   });
 
-  it('orders a batch by after_id, whatever order the items arrived in', () => {
+  it('orders a batch by after_id, whatever order the items arrived in (S7.1)', () => {
     const {inbox, batches} = setup();
     inbox.item(msg('c', 'third', 'user_message', false, 'b'));
     inbox.item(msg('b', 'second', 'agent_message', false, 't'));
@@ -160,7 +160,7 @@ describe('Inbox', () => {
     );
   });
 
-  it('sends an edited item whole, marked as an edit', () => {
+  it('sends an edited item whole, marked as an edit (S7.1)', () => {
     const {inbox, batches} = setup();
     inbox.item(msg('i1', 'hello'));
     inbox.turn('idle');
@@ -192,14 +192,14 @@ describe('Inbox', () => {
     );
   });
 
-  it('treats a length saved by an older version as delivered text', () => {
+  it('treats a length saved by an older version as delivered text (S7.5)', () => {
     const {inbox, batches} = setup(() => 'append', {i1: 5});
     inbox.item(msg('i1', 'hello there'));
     inbox.turn('idle');
     assert.equal(batches[0]?.entries[0]?.text, ' there');
   });
 
-  it('does not let an open tool call hold back a closed message', async () => {
+  it('does not let an open tool call hold back a closed message (S7.1)', async () => {
     const {inbox, batches} = setup();
     inbox.item({
       id: 't1',
@@ -214,7 +214,7 @@ describe('Inbox', () => {
     assert.equal(batches[0]?.entries[0]?.text, 'done');
   });
 
-  it('keeps checking while an open message is pending', async () => {
+  it('keeps checking while an open message is pending (S7.1)', async () => {
     const {inbox, batches} = setup();
     inbox.item(msg('i1', 'partial', 'agent_message', true));
     await sleep(100);
@@ -230,7 +230,7 @@ describe('Inbox', () => {
     assert.equal(batches.length, 1);
   });
 
-  it('commits tool calls alone without sending a message', () => {
+  it('commits tool calls alone without sending a message (S7.1)', () => {
     const {inbox, batches, delivered} = setup();
     inbox.item({id: 't1', kind: 'tool_call', author: {name: 'C'}, content: {}});
     inbox.turn('idle');

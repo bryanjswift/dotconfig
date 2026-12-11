@@ -92,8 +92,8 @@ function streaming(fake: FakeDelta, timing = {}) {
   return {...s, clock: c};
 }
 
-describe('streaming replies (part 2)', () => {
-  it('sends thinking and text while they stream, under the IDs their final records keep', async () => {
+describe('streaming replies', () => {
+  it('sends thinking and text while they stream, under the IDs their final records keep (S5.3)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host, clock: c} = streaming(fake);
       sessions.push(session);
@@ -167,7 +167,7 @@ describe('streaming replies (part 2)', () => {
     });
   });
 
-  it('records the same thread as before when every partial is skipped', async () => {
+  it('records the same thread as before when every partial is skipped (S5.3)', async () => {
     const run = async (intervalMs: number) => {
       let shown: [string, string | undefined][] = [];
       await withFake(async (fake, sessions) => {
@@ -205,7 +205,7 @@ describe('streaming replies (part 2)', () => {
     ]);
   });
 
-  it('widens the interval as the reply grows, and stops streaming a long one', async () => {
+  it('widens the interval as the reply grows, and stops streaming a long one (S5.3, L15.6)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host, clock: c} = streaming(fake);
       sessions.push(session);
@@ -238,7 +238,7 @@ describe('streaming replies (part 2)', () => {
     });
   });
 
-  it('skips partials that cannot go out now, and queues none', async () => {
+  it('skips partials that cannot go out now, and queues none (L15.6)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host, clock: c} = streaming(fake);
       sessions.push(session);
@@ -281,7 +281,7 @@ describe('streaming replies (part 2)', () => {
     });
   });
 
-  it('sends no partial in manual mode or while paused', async () => {
+  it('sends no partial in manual mode or while paused (S3.2, S9.1)', async () => {
     await withFake(async (fake, sessions) => {
       const c = clock();
       const {session, host} = newSession(fake, {now: c.now});
@@ -315,7 +315,7 @@ describe('streaming replies (part 2)', () => {
     });
   });
 
-  it('never makes pi wait at exit for a partial, nor counts it as not sent', async () => {
+  it('never makes pi wait at exit for a partial, nor counts it as not sent (S6.4)', async () => {
     await withFake(async (fake, sessions) => {
       const {
         session,
@@ -343,7 +343,7 @@ describe('streaming replies (part 2)', () => {
   });
 
   for (const ended of [false, true]) {
-    it(`a crash after a partial was handed reuses neither its number nor its ID${ended ? ', and the turn Delta ended is not recorded again for it' : ''}`, async () => {
+    it(`a crash after a partial was handed reuses neither its number nor its ID${ended ? ', and the turn Delta ended is not recorded again for it' : ''} (S6.3, L15.2)`, async () => {
       await withFake(async (fake, sessions) => {
         const c = clock();
         const a = newSession(fake, {
@@ -414,7 +414,7 @@ describe('streaming replies (part 2)', () => {
     });
   }
 
-  it('a rejected partial is skipped quietly and the turn goes on', async () => {
+  it('a rejected partial is skipped quietly and the turn goes on (S5.3)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host, clock: c} = streaming(fake);
       sessions.push(session);
@@ -457,7 +457,7 @@ describe('streaming replies (part 2)', () => {
   });
 });
 
-describe('what streamed and is not in the finished reply (B1)', () => {
+describe('what streamed and is not in the finished reply', () => {
   /** Streams each of `steps` as the reply so far, a second apart. */
   async function stream(
     session: DeltaSession,
@@ -483,7 +483,7 @@ describe('what streamed and is not in the finished reply (B1)', () => {
     await drained(session);
   }
 
-  it('clears a streamed block the finished message leaves empty (R3-5)', async () => {
+  it('clears a streamed block the finished message leaves empty (S5.3)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host, clock: c} = streaming(fake);
       sessions.push(session);
@@ -498,7 +498,7 @@ describe('what streamed and is not in the finished reply (B1)', () => {
     });
   });
 
-  it('clears streamed thinking the finished message drops', async () => {
+  it('clears streamed thinking the finished message drops (S5.3)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host, clock: c} = streaming(fake);
       sessions.push(session);
@@ -519,7 +519,7 @@ describe('what streamed and is not in the finished reply (B1)', () => {
     });
   });
 
-  it('does not reuse a streamed ID for a block of another kind', async () => {
+  it('does not reuse a streamed ID for a block of another kind (S5.3)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host, clock: c} = streaming(fake);
       sessions.push(session);
@@ -539,7 +539,7 @@ describe('what streamed and is not in the finished reply (B1)', () => {
     });
   });
 
-  it('clears a reply that streamed and never ended', async () => {
+  it('clears a reply that streamed and never ended (S5.3)', async () => {
     // pi replaces a run that failed with a message of its own.
     await withFake(async (fake, sessions) => {
       const {session, host, clock: c} = streaming(fake);
