@@ -1,0 +1,369 @@
+// A run made while the session is paused, released by `/delta resume` while
+// the pause is still sending what came before it, counts as it would have
+// unheld: what waits for a turn somebody else is running (SPEC.md section
+// 6.6) goes ahead of it, and nothing is released while paused (section 9.1).
+
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
+import type {DeltaSession} from '../session.ts';
+import {
+  allSent,
+  answer,
+  connected,
+  cutShort,
+  dispositions,
+  EXPECTED,
+  FAST_TIMING,
+  type FakeDelta,
+  inside,
+  privateSession,
+  records,
+  simpleRun,
+  teammate,
+  turn,
+  waitFor,
+  withFake,
+  written,
+} from './helpers.ts';
+import {
+  awaitingReceipts,
+  endRun,
+  pausing,
+  receiptsIn,
+  restThenRun,
+  startRun,
+  waitsForTeammate,
+} from './others-turns-helpers.ts';
+import type {Switches} from './switches.ts';
+
+// A pause whose drain is still sending what came before it, held open for as
+// long as the test needs: its limit is set far beyond any wait here, and
+// what keeps it from ending is a hold on the stand-in, released at the end.
+const LONG_DRAIN = {timing: {...FAST_TIMING, pauseDrainMs: 120_000}};
+
+/**
+ * A reply cut short while a teammate's turn runs, resumed with the watch's
+ * report of the thread's state held back. Once the receipts are in and the
+ * rest waits for the teammate's turn, a pause takes effect. Its drain stays
+ * open while the report is held: unreported, the rest still counts as
+ * records it may yet send.
+ */
+async function drainingWhileWaiting(fake: FakeDelta, sessions: DeltaSession[]) {
+  await cutShort(fake);
+  const thread = fake.threadOf('session-1') as string;
+  fake.teammateTurn(thread, 'running');
+  fake.script({watchTurnHeld: true});
+  const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+  const s = inside(session);
+  await waitFor(
+    () => session.status().waitingForTurn && s.settleFrom === undefined,
+    'the receipts in, and the rest waiting for the teammate’s turn',
+  );
+  assert.equal(session.pause().ok, true);
+  await waitFor(() => s.pauseDraining, 'the pause draining');
+  return {session, host, thread};
+}
+
+/**
+ * A reply cut short while a teammate's turn runs, resumed with Delta's
+ * receipts held back (`hold`), so that the session waits for the receipts
+ * of what the earlier pi handed over. A pause takes effect, and its drain
+ * stays open while the receipts are held.
+ */
+async function drainingForReceipts(
+  fake: FakeDelta,
+  sessions: DeltaSession[],
+  hold: Switches = {receiptsHeld: true},
+) {
+  await cutShort(fake);
+  const thread = fake.threadOf('session-1') as string;
+  fake.teammateTurn(thread, 'running');
+  fake.script(hold);
+  const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+  const s = inside(session);
+  await waitFor(
+    () =>
+      session.status().connection === 'connected' && s.settleFrom !== undefined,
+    'connected, waiting for receipts',
+  );
+  assert.equal(session.pause().ok, true);
+  await waitFor(() => s.pauseDraining, 'the pause draining');
+  return {session, host, thread};
+}
+
+/**
+ * Stops the running `thread append`, and waits for the session to start
+ * another and for that one to answer, so the session counts as reaching
+ * Delta again.
+ */
+async function appendStartedAgain(session: DeltaSession): Promise<void> {
+  const sender = inside(session).sender;
+  const first = sender.pid as number;
+  process.kill(first, 'SIGTERM');
+  await waitFor(
+    () =>
+      sender.pid !== undefined && sender.pid !== first && !sender.unreachable,
+    'another append started, and answering',
+  );
+}
+
+/** The run open now is held by the pause. */
+function runHeld(session: DeltaSession): void {
+  const s = inside(session);
+  assert.ok(s.store.isHeld(s.store.state.openTurn.sequence), 'the run held');
+}
+
+/** The run open now is held by the pause, and the rest still waits. */
+function heldAndWaiting(session: DeltaSession): void {
+  runHeld(session);
+  assert.notEqual(inside(session).store.state.guardFrom, undefined, 'released');
+}
+
+/** The rest, then pi's run; the teammate's turn taken over, not ended. */
+function restThenRunTakingOver(fake: FakeDelta, thread: string): void {
+  restThenRun(fake);
+  assert.equal(teammate(fake, thread)?.status, 'superseded');
+}
+
+describe('a run made while paused, resumed while the pause still sends', () => {
+  it('a run going records the rest first, without the teammate’s turn ending (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await drainingWhileWaiting(
+          fake,
+          sessions,
+        );
+        startRun(session, host);
+        heldAndWaiting(session);
+        waitsForTeammate(fake, thread);
+        assert.equal(session.resume().ok, true);
+        endRun(session, host);
+        await allSent(session);
+        restThenRunTakingOver(fake, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('a run that has ended records the rest first, without the teammate’s turn ending (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await drainingWhileWaiting(
+          fake,
+          sessions,
+        );
+        startRun(session, host);
+        heldAndWaiting(session);
+        endRun(session, host);
+        assert.notEqual(inside(session).store.state.guardFrom, undefined);
+        waitsForTeammate(fake, thread);
+        assert.equal(session.resume().ok, true);
+        await allSent(session);
+        restThenRunTakingOver(fake, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('a run that ends before the receipts arrive records the rest first (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await drainingForReceipts(
+          fake,
+          sessions,
+        );
+        startRun(session, host);
+        runHeld(session);
+        assert.equal(session.resume().ok, true);
+        endRun(session, host);
+        assert.notEqual(inside(session).settleFrom, undefined, 'receipts in');
+        fake.script({});
+        await allSent(session);
+        restThenRunTakingOver(fake, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('a run that ended before the resume, with the receipts still to come, records the rest first (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await drainingForReceipts(
+          fake,
+          sessions,
+        );
+        startRun(session, host);
+        runHeld(session);
+        endRun(session, host);
+        assert.equal(session.resume().ok, true);
+        assert.notEqual(inside(session).settleFrom, undefined, 'receipts in');
+        fake.script({});
+        await allSent(session);
+        restThenRunTakingOver(fake, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('a run that ended before the append was started again releases nothing once resumed (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        // Each append answers once, then holds the rest of the receipts.
+        const {session, host, thread} = await drainingForReceipts(
+          fake,
+          sessions,
+          {receiptsHeldAfter: 1},
+        );
+        startRun(session, host);
+        runHeld(session);
+        endRun(session, host);
+        await appendStartedAgain(session);
+        assert.equal(session.resume().ok, true);
+        assert.notEqual(inside(session).settleFrom, undefined, 'receipts in');
+        fake.script({});
+        await receiptsIn(session);
+        assert.ok(session.status().waitingForTurn, 'waiting');
+        waitsForTeammate(fake, thread);
+        // A run started now takes the thread over, so the rest goes first.
+        simpleRun(session, host, 'later prompt', 'later answer');
+        await allSent(session);
+        const keys = written(fake);
+        assert.deepEqual(keys.slice(0, EXPECTED.length), EXPECTED);
+        assert.equal(keys.length, EXPECTED.length + 4);
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('a run made once the pause has stopped sending leaves the rest waiting at resume (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host, thread} = await awaitingReceipts(
+        fake,
+        sessions,
+        150,
+      );
+      await pausing(session, () => {});
+      const s = inside(session);
+      assert.equal(s.sender, undefined, 'still sending');
+      startRun(session, host);
+      runHeld(session);
+      endRun(session, host);
+      assert.equal(session.resume().ok, true);
+      // Still saved as waiting, so status and exit say so until reconnected.
+      assert.notEqual(s.store.state.guardFrom, undefined, 'released');
+      await waitFor(() => session.status().waitingForTurn, 'waiting again');
+      waitsForTeammate(fake, thread);
+      // A run started now takes the thread over, so the rest goes first.
+      simpleRun(session, host, 'later prompt', 'later answer');
+      await allSent(session);
+      const keys = written(fake);
+      assert.deepEqual(keys.slice(0, EXPECTED.length), EXPECTED);
+      assert.equal(keys.length, EXPECTED.length + 4);
+    }));
+
+  it('a run that ended before the append was started again, with the rest already waiting, releases nothing once resumed (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await drainingWhileWaiting(
+          fake,
+          sessions,
+        );
+        startRun(session, host);
+        heldAndWaiting(session);
+        endRun(session, host);
+        await appendStartedAgain(session);
+        assert.equal(session.resume().ok, true);
+        assert.ok(session.status().waitingForTurn, 'released');
+        waitsForTeammate(fake, thread);
+        // A run started now takes the thread over, so the rest goes first.
+        simpleRun(session, host, 'later prompt', 'later answer');
+        await allSent(session);
+        const keys = written(fake);
+        assert.deepEqual(keys.slice(0, EXPECTED.length), EXPECTED);
+        assert.equal(keys.length, EXPECTED.length + 4);
+        assert.equal(teammate(fake, thread)?.status, 'superseded');
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('a run going when a refusal makes the session wait for receipts records the rest first, also when it ends before them (S6.5, S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+        await connected(session);
+        const thread = session.status().threadId as string;
+        const s = inside(session);
+        const appendPid = s.sender.pid;
+        host.idle = false;
+        session.onAgentStart();
+        session.onMessageEnd({role: 'user', content: 'first prompt'});
+        await waitFor(
+          () => s.store.drained && turn(fake)?.status === 'running',
+          "pi's turn running in Delta",
+        );
+        // This append has answered every record so far, one each.
+        assert.equal(s.sender.pid, appendPid, 'append started again');
+        const answered = s.store.ackedThrough;
+        fake.script({receiptsHeld: true});
+        assert.equal(session.pause().ok, true);
+        session.onMessageEnd(answer('first answer'));
+        host.idle = true;
+        session.onAgentSettled({aborted: false});
+        await waitFor(() => s.pauseDraining, 'the pause draining');
+        // A run made while paused, before anything waits.
+        host.idle = false;
+        session.onAgentStart();
+        session.onMessageEnd({role: 'user', content: 'held prompt'});
+        runHeld(session);
+        assert.equal(s.settleFrom, undefined, 'waiting for receipts');
+        assert.equal(s.store.state.guardFrom, undefined, 'waiting');
+        // A teammate takes over pi's first turn, which Delta still runs:
+        // the reply comes back refused, and the `idle` after it is held.
+        fake.teammateTurn(thread, 'running');
+        fake.script({receiptsHeldAfter: answered + 1});
+        await waitFor(() => s.settleFrom !== undefined, 'the reply refused');
+        assert.deepEqual(dispositions(fake, 'first answer'), ['fenced']);
+        session.onMessageEnd(answer('held answer'));
+        host.idle = true;
+        session.onAgentSettled({aborted: false});
+        assert.equal(session.resume().ok, true);
+        fake.script({});
+        await allSent(session);
+        const recorded = (text: string) =>
+          records(fake).findIndex(
+            (r) =>
+              r.disposition === 'recorded' &&
+              (r.update as {content?: {text?: string}[]}).content?.[0]?.text ===
+                text,
+          );
+        assert.deepEqual(dispositions(fake, 'first answer'), [
+          'fenced',
+          'recorded',
+        ]);
+        assert.ok(recorded('first answer') < recorded('held answer'));
+        assert.equal(teammate(fake, thread)?.status, 'superseded');
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('without a run made while paused, the rest still waits once resumed (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await drainingWhileWaiting(
+          fake,
+          sessions,
+        );
+        assert.equal(session.resume().ok, true);
+        assert.ok(session.status().waitingForTurn, 'released');
+        waitsForTeammate(fake, thread);
+        // A run started now takes the thread over, so the rest goes first.
+        simpleRun(session, host, 'next prompt', 'next answer');
+        await allSent(session);
+        restThenRunTakingOver(fake, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
+});
