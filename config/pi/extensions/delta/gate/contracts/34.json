@@ -12,5 +12,16 @@
     "spec": {
       "S6.4": "The owner decided on issue 34 that exit waits only briefly for the thread's state when records are held for a teammate's turn and that state isn't known yet. S6.4 gains that case. Nothing it says now may be taken away, and the review reads the new wording against the decision."
     }
+  },
+  "ack": {
+    "config/pi/extensions/delta/test/exit.test.ts": "f6b663de0ffc2c2d",
+    "config/pi/extensions/delta/test/fake-delta.mjs": "9eee9689a664efec",
+    "config/pi/extensions/delta/test/others-turns.test.ts": "d918a74269c272f1",
+    "config/pi/extensions/delta/test/switches.ts": "b8657bbfcc8e2fa8"
+  },
+  "review": {
+    "head": "822c25badf4d2e0866ed05c9f917fdb9603a70f7",
+    "by": "Gemini 4 Hydrogen at high thought level, reading the code without running it. Gemini 4 Neon reviewed an earlier head the same way and asked for the three commits that followed it. The author was Claude Opus 5.5.",
+    "summary": "The first review found the exit wait right and asked for four things: S6.4 said held records are never waited for again once the short time passes, which is untrue when a report of an idle thread comes while exit still waits for other records; one new test would have passed if exit never waited for held records; a failed assertion in the new tests left a shutdown running and holds set; and stopping the session's processes left the mark that a watch had reported the thread's state, so exit while reconnecting took a stopped watch's word and skipped the short wait. The second review traced the final code against the owner's decision on the issue and found each case done, exit never longer than `shutdownFlushMs`, the short time counted once, and every sentence of S6.4, the README and the comments true, including a report that comes after the short time. It followed every path to the place the mark is now reset and every reader of it, and found no reader that needed the stale value, nothing said after a pause sent, no teammate's turn taken over and no file sync started. The four changed test files are accepted: one existing test only waits for more before it times the exit; the rest is five new tests, their helpers, and two switches for the stand-in that do nothing unless set. Each new test fails for the fault its title names, tells its limits apart by seconds, and releases what it holds when it fails. Accepted as they are: a pause that takes effect while the session reconnects, with only held records to send, now connects and waits up to `pauseDrainMs` where it tore down at once, as a session that has just started already did; that wait of a pause isn't ended by a report of a running turn, which was so before and has its own issue; and three imprecise sentences in commit messages, which the merge commit corrects."
   }
 }
