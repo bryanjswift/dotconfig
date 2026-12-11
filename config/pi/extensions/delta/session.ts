@@ -3038,9 +3038,11 @@ export class DeltaSession {
     }
     // A run made while paused is now one that will be sent, and counts as it
     // would have unheld (S6.6), also once it has ended: what waits for
-    // nobody else to be running a turn goes ahead of it.
-    if (this.heldWhileSettling) this.runWhileSettling = true;
-    const released = this.heldEndsWait;
+    // nobody else to be running a turn goes ahead of it. Not for a sender
+    // that can't send: it is replaced below, and reconnecting decides.
+    const sending = this.sender?.canSend === true;
+    if (this.heldWhileSettling && sending) this.runWhileSettling = true;
+    const released = this.heldEndsWait && sending;
     this.heldWhileSettling = this.heldEndsWait = false;
     this.checkGuard(released);
     this.nextConnectAt = 0;

@@ -268,6 +268,117 @@ async function firstRunPaused(
   return {session, host, thread, answered};
 }
 
+/**
+ * A reply cut short while a teammate's turn runs, and after it a whole turn
+ * journalled while offline, resumed with Delta's receipts held: the session
+ * waits for the receipts of the reply, and the offline turn waits for the
+ * teammate's. A pause's drain stays open while the receipts are held.
+ */
+async function bothWaitsDraining(fake: FakeDelta, sessions: DeltaSession[]) {
+  await cutShort(fake);
+  const thread = fake.threadOf('session-1') as string;
+  const statePath = path.join(fake.stateDir, 'session-1.json');
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  // After the reply, which was handed.
+  const n = (state.sentThrough as number) + 1;
+  const lines = [
+    {
+      sequence: n,
+      turnSequence: n,
+      update: {sessionUpdate: 'state_update', state: 'running'},
+    },
+    {
+      sequence: n + 1,
+      turnSequence: n,
+      update: {
+        sessionUpdate: 'agent_message',
+        messageId: 'pi-m72',
+        content: [{type: 'text', text: 'answered offline'}],
+      },
+    },
+    {
+      sequence: n + 2,
+      turnSequence: n,
+      update: {
+        sessionUpdate: 'state_update',
+        state: 'idle',
+        stopReason: 'end_turn',
+      },
+    },
+  ];
+  appendFileSync(
+    path.join(fake.stateDir, 'session-1.journal.jsonl'),
+    lines.map((l) => `${JSON.stringify({schemaVersion: 1, ...l})}\n`).join(''),
+  );
+  state.nextSequence = n + 3;
+  writeFileSync(statePath, JSON.stringify(state));
+  fake.teammateTurn(thread, 'running');
+  fake.script({receiptsHeld: true});
+  const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+  const s = inside(session);
+  await waitFor(
+    () =>
+      session.status().connection === 'connected' &&
+      s.settleFrom !== undefined &&
+      s.store.state.guardFrom === n,
+    'waiting for receipts, and the offline turn for the teammate’s',
+  );
+  assert.equal(session.pause().ok, true);
+  await waitFor(() => s.pauseDraining, 'the pause draining');
+  return {session, host, thread};
+}
+
+/**
+ * Stops the running append; each one started again fails until the sender
+ * gives up, and its teardown waits behind the pause's sending. `hold` is
+ * the script kept meanwhile and after.
+ */
+async function appendHalts(
+  fake: FakeDelta,
+  session: DeltaSession,
+  hold: Switches,
+): Promise<void> {
+  const s = inside(session);
+  fake.script({...hold, failFirst: {append: 100}});
+  process.kill(s.sender.pid as number, 'SIGTERM');
+  await waitFor(
+    () => s.sender !== undefined && !s.sender.canSend,
+    'the append stopped by itself',
+  );
+  fake.script(hold);
+}
+
+/**
+ * Resumes a session whose append stopped by itself while the pause still
+ * sent, with the offline turn waiting: it still waits once reconnected,
+ * and a new run lets it go.
+ */
+async function offlineTurnStillWaits(
+  fake: FakeDelta,
+  session: DeltaSession,
+  host: RecordingHost,
+  thread: string,
+): Promise<void> {
+  const s = inside(session);
+  assert.equal(session.resume().ok, true);
+  // Still saved as waiting, so the line at exit says so until reconnected.
+  assert.notEqual(s.store.state.guardFrom, undefined, 'released');
+  fake.script({});
+  await queueRun(session);
+  await waitFor(
+    () => session.status().waitingForTurn && s.settleFrom === undefined,
+    'waiting again',
+  );
+  assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
+  assert.deepEqual(dispositions(fake, 'answered offline'), []);
+  simpleRun(session, host, 'later prompt', 'later answer');
+  await allSent(session);
+  const at = (text: string) => recordedAt(fake, text);
+  assert.ok(at('answered offline') >= 0, 'the offline turn recorded');
+  assert.ok(at('answered offline') < at('next answer'));
+  assert.ok(at('next answer') < at('later answer'));
+}
+
 /** Where Delta recorded the message with this text, or -1. */
 function recordedAt(fake: FakeDelta, text: string): number {
   return records(fake).findIndex(
@@ -702,6 +813,34 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         await allSent(session);
         assert.equal(teammate(fake, thread)?.status, 'superseded');
         assert.ok(recordedAt(fake, 'held answer') >= 0, 'the run recorded');
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('a run made once the append has stopped by itself, while receipts are awaited, leaves the rest waiting at resume (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await bothWaitsDraining(fake, sessions);
+        await appendHalts(fake, session, {receiptsHeld: true});
+        startRun(session, host);
+        heldAndWaiting(session);
+        endRun(session, host);
+        await offlineTurnStillWaits(fake, session, host, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('a run going when the append stops by itself, while receipts are awaited, leaves the rest waiting at resume once it has ended (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await bothWaitsDraining(fake, sessions);
+        startRun(session, host);
+        heldAndWaiting(session);
+        await appendHalts(fake, session, {receiptsHeld: true});
+        endRun(session, host);
+        await offlineTurnStillWaits(fake, session, host, thread);
       } finally {
         fake.script({});
       }
