@@ -10,80 +10,28 @@
 // aborts pi's turn when someone else takes the turn over. The `/delta`
 // command shows status and shares, unshares, pauses and resumes.
 //
-// On unless turned off: `"enabled": false` in `<agentDir>/delta.json`, or
-// PI_DELTA=0 in the environment (PI_DELTA=1 turns it on again). Turned off,
-// this registers no handlers or commands and starts nothing. On, it still
-// does nothing for ephemeral (`--no-session`) sessions, for a session
-// another live pi process is already syncing, or for a subagent's session
-// opened on its own (see `subagents.ts`). Where `delta` isn't installed
-// it sends nothing and gives no notice; `/delta status` says why.
-//
-// Each session has a mode, from the checkout's `.delta/settings.json` (read,
-// never written):
-//
-// - manual: nothing is sent until `/delta share`
-// - private: the session syncs, and only you can see it
-// - organization: the session syncs, and your organization can see it
-//
-// Without that file, or when it names no mode, the mode is manual, so a
-// repository syncs only once its file opts in (`defaultMode` in `delta.json`
-// changes that for every checkout). Outside a Git checkout with a remote
-// it is manual, whatever either file says, and so it is when the file is
-// invalid. The setting is for new sessions: a session that has a
-// thread keeps syncing unless paused, however the thread came about (an
-// earlier setting, or `/delta share` in a manual repository), and status
-// and a one-time notice say so; `/delta pause` stops it. What is said while
-// paused stays on this computer, across restarts, until `/delta resume`.
-//
-// The footer shows `Δ` and one symbol: `●` connected, `◐` connected but the
-// checkout's files aren't syncing (a notice gives the reason once), `◉`
-// connected with the thread visible to the organization, `◌`
-// connecting, `○` not connected, `‖` paused, `!` a problem. A number after
-// it counts the records waiting to be sent. The `footer` setting can spell
-// the state out in words instead.
-//
-// State is per session in `<agentDir>/delta/` (the `stateDir` setting): the
-// thread's identity, a journal of records written before they are sent, a
-// lock, and any records Delta rejected. Journals of sessions that never got a
-// thread are deleted after `journalRetentionDays` (30) without changes,
-// except a subagent's that still holds records to send.
-//
-// Not recorded in this version (see `records.ts`):
-//
-// - your `!` and `!!` shell commands and their output
-// - compaction and branch summaries
-// - other extensions' custom messages
-// - tool calls while they stream, text after a tool call in the same
-//   message, and what a reply adds after it passes 65,536 characters: these
-//   are recorded when their message ends (until then the thread shows what
-//   streamed before; other replies and thinking stream, see `session.ts`)
-// - tool calls made from inside another tool
-// - edits a `worktree: true` subagent makes, until its patch is applied
-//
-// Subagents started by `dispatch` (`@nicknisi/pi-subagents`, loaded by
-// `extensions/subagents.ts`) don't load this file. `subagents.ts` here adds a
-// factory to that package's registry of extensions for children, found on
-// `globalThis` without importing it, and records each subagent of a session
-// that syncs as a child thread of the session's thread, decided once when
-// the subagent starts. `"recordSubagents": false` turns it off.
+// `SPEC.md` beside this file says what the extension does and doesn't do:
+// when it is active, what decides whether a session syncs, what is and isn't
+// recorded, and its limits. The Delta section of `config/pi/README.md` lists
+// the commands, the footer's symbols and the settings. `AGENTS.md` says how
+// to work on this folder.
 //
 // This file is wiring only: pi events in, calls to the controller in
 // `session.ts` out, plus the command (`slash.ts`), the transcript block
 // for others' activity (`render.ts`) and the subagents' recorder
-// (`subagents.ts`). Everything starts at `session_start`
-// and stops at `session_shutdown`. Only two event handlers wait on `delta`.
-// `tool_call` waits for `thread capture start` before a tool that can write
-// files, for at most a second, and only while the checkout is mounted
-// (`capture.ts`; `"attributeEdits": false` turns it off); in a subagent
-// whose thread is still being set up, it waits for that setup and the
-// capture together for at most five seconds. `session_shutdown`
-// waits up to `shutdownFlushMs` (15 s) for queued records to be
-// acknowledged, so the end of a short session isn't lost, and prints one line
-// to stderr about any it couldn't send. It leaves no timer or child behind,
-// so `pi -p` exits as soon as it returns. What Delta refuses of a turn it
-// ended while pi was gone, or may have refused without pi hearing back, is
-// recorded again as a new turn. `config.ts`
-// documents the settings, and `session.ts` the behaviour. Nothing in this
+// (`subagents.ts`). Turned off (`"enabled": false` in `delta.json`, or
+// PI_DELTA=0), it registers no handlers or commands and starts nothing.
+// Otherwise everything starts at `session_start` and stops at
+// `session_shutdown`.
+//
+// Subagents started by `dispatch` (`@nicknisi/pi-subagents`, loaded by
+// `extensions/subagents.ts`) don't load this file. `subagents.ts` here adds a
+// factory to that package's registry of extensions for children, found on
+// `globalThis` without importing it.
+//
+// Only two event handlers wait on `delta`: `tool_call`, for a tool that can
+// write files (`capture.ts`), and `session_shutdown`, for queued records to
+// be acknowledged. `SPEC.md` section 13 gives the bounds. Nothing in this
 // folder imports from the rest of `extensions/`, so it can be lifted into
 // its own package.
 

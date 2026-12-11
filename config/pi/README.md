@@ -26,8 +26,8 @@ The examples below assume this repository is checked out at
   explains why it compares with npm and not with the `claude` on `$PATH`.
 - `delta/` records each session into a [Delta](https://delta.dev) thread
   that teammates can read and continue, and adds the `/delta` command. It's
-  on by default; see [Delta](#delta). Its `index.ts` header comment says
-  what it records and what it doesn't.
+  on by default; see [Delta](#delta). `SPEC.md` in its folder says what it
+  records and what it doesn't.
 - `lmstudio.ts` adds the `lmstudio` provider for LM Studio on
   `ncase.home.arpa:1234`, listing the models currently loaded there. Its
   header comment explains the host name and the request settings it relies
