@@ -562,10 +562,12 @@ export class DeltaSession {
   private settleFrom: number | undefined;
   /**
    * A run of its own that will be sent (`sendableRun`) started while
-   * `settleFrom` was set. It follows whatever those receipts lead to
-   * recording again and takes over anyway, so the wait that follows them
-   * ends (`checkGuard`), also once the run has settled. A run held by a
-   * pause doesn't count. Cleared with `settleFrom`.
+   * `settleFrom` was set, or was open when this `thread append` started. It
+   * follows whatever those receipts lead to recording again and takes over
+   * anyway, so the wait that follows them ends (`checkGuard`), also once the
+   * run has settled. A run held by a pause doesn't count. Set afresh
+   * whenever a `thread append` starts, also after one failed, and cleared
+   * when the receipts are in or sending stops.
    */
   private runWhileSettling = false;
   /** This producer's turn as Delta last reported it (watch `ready`, `producer.turn`). */
@@ -2623,7 +2625,13 @@ export class DeltaSession {
         // What an earlier `thread append` was handed without answering may
         // not be in Delta: a turn it starts waits like a backlog's (S6.6).
         starting: () =>
-          this.guard(() => this.guardBacklog(this.deltaHasThrough() + 1)),
+          this.guard(() => {
+            // Only a run open now counts: one that ended while an append
+            // failed waits like the rest.
+            this.runWhileSettling =
+              this.settleFrom !== undefined && this.sendableRun() !== undefined;
+            this.guardBacklog(this.deltaHasThrough() + 1);
+          }),
       },
       timing: this.timing,
       hooks: {
