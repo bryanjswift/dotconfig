@@ -1,0 +1,12 @@
+{
+  "issue": 32,
+  "title": "A subagent resumed as pi opens a session may start before Delta can record it",
+  "require": {
+    "covers": ["L15.18"]
+  },
+  "waive": {
+    "spec": {
+      "L15.18": "It says a subagent starts only from a reply of the session's model, which is false: one is also resumed while pi opens the session, and one is started with `&`. The limit has to be reworded to name every way a subagent starts and to say what holds for each. The review reads the new wording against what the code does."
+    }
+  }
+}
