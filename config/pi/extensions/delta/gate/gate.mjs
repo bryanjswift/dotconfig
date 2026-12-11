@@ -663,8 +663,18 @@ function check(options) {
       .split('\n')
       .filter(Boolean)
       .map((line) => line.split('\t'));
+    const importsOnly = [];
+    const withoutImports = (text) => text.replace(/^import\b[^;]*;\n?/gm, '');
     for (const [status, file] of testFiles) {
       if (status === 'A') continue;
+      if (
+        status === 'M' &&
+        withoutImports(git('show', `${base}:${file}`)) ===
+          withoutImports(git('show', `${mergedTree}:${file}`))
+      ) {
+        importsOnly.push(`only its imports changed: ${file}`);
+        continue;
+      }
       const digest = hash(
         git('diff', '--no-renames', base, mergedTree, '--', file),
       ).slice(0, 16);
@@ -677,6 +687,7 @@ function check(options) {
     add(
       'Every change to an existing test file has been read and accepted',
       unread,
+      importsOnly,
     );
 
     // -- The specification ---------------------------------------------------

@@ -48,6 +48,10 @@ A fix has to prove itself: when section 16 of `SPEC.md` loses an entry, or
 the contract asks for it, at least one new test must fail against the code as
 it is on the branch.
 
+A changed test file needs no such record when nothing but its `import`
+statements changed: its tests are the same tests. Work that moves code
+between files relies on this.
+
 ## What it can't check
 
 - Whether a new test checks what its title says. The review covers that.
