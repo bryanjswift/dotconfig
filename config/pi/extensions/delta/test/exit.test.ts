@@ -1,11 +1,30 @@
-// L1/V3: pi's print and JSON modes return without `process.exit()`, so
-// any timer left running after `shutdown()` keeps pi alive. Each case runs a
-// session in a real Node process and times its exit after shutdown.
+// What happens when pi exits (SPEC.md sections 6.4 and 13.2): the wait for
+// Delta to acknowledge what is queued, and the process ending right after.
+// pi's print and JSON modes return without `process.exit()`, so any timer left
+// running after `shutdown()` keeps pi alive; those cases run a session in a
+// real Node process and time its exit.
+
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import path from 'node:path';
 import {describe, it} from 'node:test';
-import {FakeDelta} from './helpers.ts';
+import {
+  FAST_TIMING,
+  FakeDelta,
+  isIdle,
+  journalLines,
+  privateSession,
+  simpleRun,
+  sleep,
+  text,
+  withFake,
+} from './helpers.ts';
+import {
+  parentReady,
+  Subagent,
+  shutdown,
+  startParent,
+} from './subagent-harness.ts';
 
 const child = path.join(import.meta.dirname, 'exit-child.ts');
 
@@ -108,4 +127,104 @@ describe('pi exits with a deltaBinary that is a wrapper script (R5-5)', () => {
       }
     });
   }
+});
+
+describe('shutdown drains (E1)', () => {
+  it('keeps sending until the slow first receipt arrives', async () => {
+    await withFake(async (fake, sessions) => {
+      fake.script({firstReceiptDelayMs: 2500});
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {...FAST_TIMING, shutdownFlushMs: 10_000},
+      });
+      simpleRun(session, host, 'one prompt', 'one answer');
+      const started = Date.now();
+      await session.shutdown();
+      assert.ok(Date.now() - started < 9000, 'bounded');
+      assert.deepEqual(journalLines(fake), []);
+      const records = fake.producer('session-1')?.records ?? [];
+      assert.equal(records.length, 5);
+      assert.ok(isIdle(records.at(-1)));
+      assert.equal(fake.producer('session-1')?.turn?.status, 'finished');
+      assert.deepEqual(host.stderr, []);
+    });
+  });
+
+  it('gives up at once when signed out, and says what was not sent', async () => {
+    await withFake(async (fake, sessions) => {
+      fake.script({signedOut: true});
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {...FAST_TIMING, shutdownFlushMs: 10_000},
+      });
+      simpleRun(session, host, 'one prompt', 'one answer');
+      const started = Date.now();
+      await session.shutdown();
+      assert.ok(Date.now() - started < 3000, 'did not wait out the bound');
+      assert.equal(host.stderr.length, 1);
+      assert.match(
+        host.stderr[0] ?? '',
+        /5 records .* were not sent\. Resuming the session sends them; what belongs to a turn Delta has closed since is recorded as a new turn\./,
+      );
+      assert.equal(journalLines(fake).length, 5);
+    });
+  });
+});
+
+describe('the shutdown flush (V7)', () => {
+  it('waits for the fresh idle that replaces a rejected one', async () => {
+    await withFake(async (fake, sessions) => {
+      const bad = {
+        code: 'invalid_record',
+        message: 'bad idle',
+        retryable: false,
+      };
+      // Receipts slower than the kill grace: stopping early loses them.
+      fake.script({receiptDelayMs: 450, reject: [{sequence: 5, error: bad}]});
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {...FAST_TIMING, shutdownFlushMs: 10_000, killGraceMs: 150},
+      });
+      simpleRun(session, host, 'hello', 'world');
+      await session.shutdown();
+      const p = fake.producer('session-1');
+      assert.ok(isIdle(p?.records.at(-1)), text(p?.records.at(-1)));
+      assert.equal(p?.turn?.status, 'finished');
+      assert.deepEqual(host.stderr, []);
+    });
+  });
+
+  it('waits for a new generation that has more records than the old one', async () => {
+    await withFake(async (fake, sessions) => {
+      fake.seedProducer('session-1', 10);
+      fake.script({receiptDelayMs: 450});
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {...FAST_TIMING, shutdownFlushMs: 10_000, killGraceMs: 150},
+      });
+      simpleRun(session, host, 'hello', 'world');
+      await session.shutdown();
+      const p = fake.producer('session-1.g1');
+      assert.ok(isIdle(p?.records.at(-1)), text(p?.records.at(-1)));
+      assert.equal(p?.turn?.status, 'finished');
+      assert.deepEqual(host.stderr, []);
+    });
+  });
+});
+
+describe('a subagent is not harmed (R4-8, R4-10, R4-13)', () => {
+  it('gives up waiting at exit when the session can’t send (R4-13)', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions, {
+        timing: {shutdownFlushMs: 3000},
+      });
+      await parentReady(parent);
+      fake.script({delays: {'thread create': 6000}});
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.run('A task', 'An answer');
+      await sleep(100);
+      // The session went offline after it got its thread.
+      // biome-ignore lint/suspicious/noExplicitAny: putting the session offline
+      (parent.session as any).setConn('offline', {message: 'offline'});
+      const started = Date.now();
+      await shutdown(parent);
+      const took = Date.now() - started;
+      assert.ok(took < 1500, `shutdown took ${took} ms`);
+    }));
 });

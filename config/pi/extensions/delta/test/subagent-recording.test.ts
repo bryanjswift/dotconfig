@@ -1,15 +1,19 @@
-// Subagents recorded as child threads (`subagents.ts`), against the fake
-// `delta`, with the fake subagent of `subagent-harness.ts`.
+// Which subagents are recorded as child threads, what their threads get, and
+// how `/delta status` counts them (SPEC.md sections 11 and 12.2), against the
+// fake `delta`, with the fake subagent of `subagent-harness.ts`.
 
 import assert from 'node:assert/strict';
-import {existsSync, mkdtempSync, rmSync} from 'node:fs';
-import os from 'node:os';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
-import {after, describe, it} from 'node:test';
-import type {
-  ExtensionAPI,
-  ExtensionFactory,
-} from '@earendil-works/pi-coding-agent';
+import {describe, it} from 'node:test';
+import type {ExtensionFactory} from '@earendil-works/pi-coding-agent';
+import {formatStatus} from '../slash.ts';
 import {registryKey, startSubagentRecorder} from '../subagents.ts';
 import {
   contiguous,
@@ -25,19 +29,17 @@ import {
   childDone,
   childRecords,
   childThreads,
-  crash,
   kinds,
   livePids,
   PARENT_FILE,
   parentReady,
+  recordedTexts,
   root,
   Subagent,
   shutdown,
   startParent,
   stateFiles,
 } from './subagent-harness.ts';
-
-// ---------------------------------------------------------------------------
 
 describe('subagents', () => {
   it('records a subagent as a child thread of the session, end to end', async () => {
@@ -112,63 +114,6 @@ describe('subagents', () => {
       for (const kind of ['watch', 'append', 'mount'] as const) {
         assert.deepEqual(livePids(fake, kind), [], `no ${kind} left`);
       }
-    });
-  });
-
-  it('records a later prompt to the same subagent in the same thread, also one that comes while it shuts down', async () => {
-    await withFake(async (fake, sessions) => {
-      // A watch that ignores SIGTERM keeps a controller shutting down for
-      // `killGraceMs`, long enough to send a prompt meanwhile.
-      fake.script({watchIgnoreTerm: true});
-      const parent = startParent(fake, sessions);
-      const parentThread = await parentReady(parent);
-      const child = new Subagent('child-1', parent.root).load(parent.registry);
-      child.run('First prompt', 'First answer');
-      await childDone(parent);
-      // A retry right after the run settles, as pi-shared's schema retry does.
-      child.run('Second prompt', 'Second answer');
-      await waitFor(
-        () =>
-          (parent.recorder.status() as {recording?: number}).recording === 0 &&
-          fake
-            .producer('child-1')
-            ?.records.some(
-              (r) =>
-                (r.update as {content?: {text: string}[]}).content?.[0]
-                  ?.text === 'Second answer',
-            ) === true,
-        'the second run recorded',
-      );
-      child.run('Third prompt', 'Third answer');
-      await waitFor(
-        // biome-ignore lint/suspicious/noExplicitAny: watching the recorder's state
-        () => (parent.recorder as any).entries.get('child-1')?.closing,
-        'the controller shutting down',
-      );
-      child.run('Fourth prompt', 'Fourth answer');
-      await waitFor(
-        () =>
-          fake
-            .producer('child-1')
-            ?.records.some(
-              (r) =>
-                (r.update as {content?: {text: string}[]}).content?.[0]
-                  ?.text === 'Fourth answer',
-            ) === true,
-        'the fourth run recorded',
-      );
-      await childDone(parent);
-      assert.equal(childThreads(fake, parentThread).length, 1);
-      const records = childRecords(fake, 'child-1');
-      assert.ok(contiguous(records.map((r) => r.sequence)));
-      assert.ok(records.every((r) => r.disposition === 'recorded'));
-      assert.equal(
-        kinds(records).filter((k) => k === 'running').length,
-        4,
-        'four turns',
-      );
-      assert.equal(fake.producer('child-1')?.turn?.status, 'finished');
-      await shutdown(parent);
     });
   });
 
@@ -334,130 +279,6 @@ describe('subagents', () => {
     });
   });
 
-  it('closes a running subagent’s turn when the session shuts down', async () => {
-    await withFake(async (fake, sessions) => {
-      const parent = startParent(fake, sessions);
-      await parentReady(parent);
-      const child = new Subagent('child-1', parent.root).load(parent.registry);
-      child.start('A long task');
-      await child.tool('call-1', 'bash', {command: 'sleep 100'});
-      await waitFor(
-        () => fake.producer('child-1')?.turn?.status === 'running',
-        'the subagent turn started',
-      );
-      await shutdown(parent);
-      // The subagents package aborts it afterwards: ignored.
-      child.toolEnd('call-1', 'bash', 'aborted');
-      child.settle(true);
-      assert.equal(fake.producer('child-1')?.turn?.status, 'finished');
-      const last = childRecords(fake, 'child-1').at(-1);
-      assert.deepEqual(last?.update, {
-        sessionUpdate: 'state_update',
-        state: 'idle',
-        stopReason: 'cancelled',
-      });
-      assert.deepEqual(parent.stderr, []);
-      for (const kind of ['watch', 'append', 'mount'] as const) {
-        assert.deepEqual(livePids(fake, kind), [], `no ${kind} left`);
-      }
-      assert.ok(!existsSync(path.join(fake.stateDir, 'child-1.lock')));
-    });
-  });
-
-  it('continues a subagent run that crashed with pi, in the same thread, without loss or duplicates', async () => {
-    await withFake(async (fake, sessions) => {
-      fake.script({receiptDelayMs: 150});
-      const a = startParent(fake, sessions, {pid: 3_999_960});
-      await parentReady(a);
-      const child = new Subagent('child-1', a.root).load(a.registry);
-      child.start('Before the crash');
-      child.answer('Part of it reached Delta');
-      await waitFor(
-        () => (fake.producer('child-1')?.records.length ?? 0) >= 1,
-        'something recorded',
-      );
-      crash(fake, a);
-      assert.ok(stateFiles(fake, 'child-1').length > 0);
-
-      // pi starts again and resumes the run from its session file.
-      fake.script({});
-      const b = startParent(fake, sessions, {pid: 3_999_961});
-      const resumed = new Subagent('child-1', b.root).load(b.registry);
-      resumed.entries = [{type: 'message'}, {type: 'message'}];
-      resumed.run('Continue where you left off', 'Finished after the crash');
-      await childDone(b);
-      await waitFor(
-        () => b.session.status().queued === 0,
-        'the parent caught up',
-      );
-
-      const records = childRecords(fake, 'child-1');
-      assert.ok(contiguous(records.map((r) => r.sequence)));
-      assert.deepEqual(fake.state().conflicts ?? [], []);
-      const recorded = records.filter((r) => r.disposition === 'recorded');
-      const texts = recorded
-        .filter((r) => 'content' in r.update)
-        .map(
-          (r) =>
-            (r.update as {content: {text: string}[]}).content[0]?.text ?? '',
-        );
-      for (const text of [
-        'Before the crash',
-        'Part of it reached Delta',
-        'Continue where you left off',
-        'Finished after the crash',
-      ]) {
-        assert.equal(
-          texts.filter((t) => t === text).length,
-          1,
-          `${text}: ${JSON.stringify(texts)}`,
-        );
-      }
-      assert.equal(
-        childThreads(fake, b.session.status().threadId as string).length,
-        1,
-      );
-      assert.equal(fake.producer('child-1')?.turn?.status, 'finished');
-      await shutdown(b);
-      for (const kind of ['watch', 'append', 'mount'] as const) {
-        assert.deepEqual(livePids(fake, kind), [], `no ${kind} left`);
-      }
-    });
-  });
-
-  it('sends what a subagent left unsent the next time the session starts', async () => {
-    await withFake(async (fake, sessions) => {
-      const a = startParent(fake, sessions, {pid: 3_999_962});
-      await parentReady(a);
-      // Delta stops answering appends for a while.
-      fake.script({receiptDelayMs: 5000});
-      const child = new Subagent('child-1', a.root).load(a.registry);
-      child.run('Offline task', 'Answer that waits');
-      await sleep(200);
-      await shutdown(a);
-      assert.match(
-        a.stderr.join('\n'),
-        /records? of this session's subagents (was|were) not sent/,
-      );
-      fake.killLiveChildren();
-      fake.script({});
-      const b = startParent(fake, sessions, {pid: 3_999_963});
-      await waitFor(
-        () => fake.producer('child-1')?.turn?.status === 'finished',
-        'the subagent’s records sent',
-      );
-      await childDone(b);
-      assert.deepEqual(b.recorder.status(), {
-        state: 'on',
-        recorded: 1,
-        recording: 0,
-        failed: 0,
-        waiting: 0,
-      });
-      await shutdown(b);
-    });
-  });
-
   it('does nothing without the subagents package’s registry', async () => {
     await withFake(async (fake, sessions) => {
       const {session} = newSession(fake, {sessionFile: PARENT_FILE});
@@ -505,151 +326,6 @@ describe('subagents', () => {
       registry.set(key, other); // a reloaded copy
       await recorder.shutdown();
       assert.equal(registry.get(key), other);
-    });
-  });
-
-  it('never lets a failure reach the subagent, and says so once', async () => {
-    await withFake(async (fake, sessions) => {
-      const parent = startParent(fake, sessions);
-      await parentReady(parent);
-      const broken = new Subagent('child-x', parent.root).load(parent.registry);
-      broken.throwFrom = 'header';
-      assert.doesNotThrow(() => broken.run('anything', 'anything'));
-      const other = new Subagent('child-y', parent.root).load(parent.registry);
-      other.throwFrom = 'header';
-      assert.doesNotThrow(() => other.run('anything', 'anything'));
-      // A factory call that fails can't stop a subagent from loading.
-      const factory = parent.registry.get(registryKey('session-1'));
-      assert.doesNotThrow(() =>
-        factory?.({
-          on: () => {
-            throw new Error('no such event');
-          },
-        } as unknown as ExtensionAPI),
-      );
-      assert.equal(parent.notes.length, 1, parent.notes.join('\n'));
-      assert.match(
-        parent.notes[0] ?? '',
-        /subagent's thread ran into a problem/,
-      );
-      // A subagent of another session is ignored.
-      const stranger = new Subagent(
-        'child-z',
-        parent.root,
-        '/tmp/other.jsonl',
-      ).load(parent.registry);
-      stranger.run('not ours', 'not ours');
-      await sleep(200);
-      assert.equal(fake.producer('child-z'), undefined);
-      assert.deepEqual(stateFiles(fake, 'child-z'), []);
-      await shutdown(parent);
-    });
-  });
-
-  it('captures a subagent’s tool calls against its own thread, and not the session’s dispatch call', async () => {
-    await withFake(async (fake, sessions) => {
-      const parent = startParent(fake, sessions);
-      const parentThread = await parentReady(parent);
-      parent.host.idle = false;
-      parent.session.onAgentStart();
-      assert.equal(
-        parent.session.onToolCall({toolCallId: 'p-1', toolName: 'dispatch'}),
-        undefined,
-        'dispatch is not captured',
-      );
-      const write = parent.session.onToolCall({
-        toolCallId: 'p-2',
-        toolName: 'write',
-      });
-      assert.ok(write, 'other parent calls are');
-      await write;
-      parent.session.onToolEnd({toolCallId: 'p-2', result: {}, isError: false});
-
-      const child = new Subagent('child-1', parent.root).load(parent.registry);
-      child.start('Edit a file');
-      await waitFor(
-        () =>
-          parent.recorder.status().state === 'on' && !!fake.producer('child-1'),
-        'the subagent thread',
-      );
-      await waitFor(
-        () => (fake.producer('child-1')?.records.length ?? 0) >= 2,
-        'the subagent connected',
-      );
-      await child.tool('c-1', 'write', {path: 'a.txt', content: 'x'});
-      child.toolEnd('c-1', 'write', 'written');
-      child.answer('done');
-      child.settle();
-      await childDone(parent);
-      const captures = fake.state().captures ?? [];
-      const [thread] = childThreads(fake, parentThread);
-      const mine = captures.find((c) => c.toolCallId === 'c-1');
-      assert.ok(mine, JSON.stringify(captures));
-      assert.equal(mine.externalId, 'child-1');
-      assert.equal(mine.threadId, thread?.id);
-      assert.ok(mine.startedAt && mine.endedAt);
-      assert.equal(
-        captures.find((c) => c.toolCallId === 'p-1'),
-        undefined,
-      );
-      assert.equal(
-        captures.find((c) => c.toolCallId === 'p-2')?.externalId,
-        'session-1',
-      );
-      parent.host.idle = true;
-      parent.session.onAgentSettled({aborted: false});
-      await shutdown(parent);
-    });
-  });
-
-  it('captures a subagent’s first tool call although it comes before the subagent’s thread is connected', async () => {
-    await withFake(async (fake, sessions) => {
-      const parent = startParent(fake, sessions);
-      const parentThread = await parentReady(parent);
-      // The live run's order: the subagent's first call came about a second
-      // after its prompt, before its thread was created and watched.
-      fake.script({watchReadyDelayMs: 300});
-      const child = new Subagent('child-1', parent.root).load(parent.registry);
-      child.start('Edit a file');
-      const started = Date.now();
-      await child.tool('c-1', 'write', {path: 'a.txt', content: 'x'});
-      const waited = Date.now() - started;
-      child.toolEnd('c-1', 'write', 'written');
-      child.answer('done');
-      child.settle();
-      await childDone(parent);
-      const [thread] = childThreads(fake, parentThread);
-      const mine = (fake.state().captures ?? []).find(
-        (c) => c.toolCallId === 'c-1',
-      );
-      assert.ok(mine, JSON.stringify(fake.state().captures));
-      assert.equal(mine.threadId, thread?.id);
-      assert.ok(waited < 5000, `the call waited ${waited} ms`);
-      await shutdown(parent);
-    });
-  });
-
-  it('does not capture a subagent outside the session’s checkout, and gives it no worktree', async () => {
-    await withFake(async (fake, sessions) => {
-      const parent = startParent(fake, sessions);
-      const parentThread = await parentReady(parent);
-      // As `worktree: true` subagents do: a worktree outside the checkout.
-      const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'pi-delta-wt-'));
-      after(() => rmSync(elsewhere, {recursive: true, force: true}));
-      const child = new Subagent('child-wt', elsewhere).load(parent.registry);
-      child.start('Work in a worktree');
-      await waitFor(
-        () => (fake.producer('child-wt')?.records.length ?? 0) >= 2,
-        'the subagent connected',
-      );
-      await child.tool('c-1', 'write', {path: 'a.txt', content: 'x'});
-      child.toolEnd('c-1', 'write', 'written');
-      child.settle();
-      await childDone(parent);
-      const [thread] = childThreads(fake, parentThread);
-      assert.equal(thread?.worktreeMode, 'none');
-      assert.deepEqual(fake.state().captures ?? [], []);
-      await shutdown(parent);
     });
   });
 
@@ -746,4 +422,258 @@ describe('subagents', () => {
       session.onAgentSettled({aborted: false});
     });
   });
+});
+
+describe('a subagent’s session opened on its own (R4-1)', () => {
+  it('is not recorded when the subagent never was, found by where its file is', () =>
+    withFake(async (fake, sessions) => {
+      const dir = path.join(fake.root, 'pi-subagents', 'sessions');
+      mkdirSync(dir, {recursive: true});
+      const opened = newSession(fake, {
+        sessionId: 'child-unrecorded',
+        sessionFile: path.join(dir, 'child-unrecorded.jsonl'),
+        checkout: REPO_CHECKOUT(root(fake)),
+        subagentSessionsDir: dir,
+      });
+      sessions.push(opened.session);
+      simpleRun(opened.session, opened.host, 'directly', 'answer');
+      await sleep(300);
+      assert.equal(opened.session.status().connection, 'inactive');
+      assert.deepEqual(fake.calls(), [], 'no delta command');
+      assert.deepEqual(stateFiles(fake, 'child-unrecorded'), []);
+      const text = formatStatus(opened.session.status());
+      assert.match(text, /subagent's session/);
+      assert.match(text, /isn't recorded on its own/);
+      assert.doesNotMatch(text, /subagents package/);
+    }));
+
+  it('leaves a recorded subagent’s state as it was, and says what it is', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      await parentReady(parent);
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.run('A task', 'Done');
+      await childDone(parent);
+      await shutdown(parent);
+      const file = path.join(fake.stateDir, 'child-1.json');
+      const before = readFileSync(file, 'utf8');
+      const mtime = statSync(file).mtimeMs;
+      await sleep(20);
+      // Opened from wherever the file was copied to: the state says it is a
+      // subagent's.
+      const opened = newSession(fake, {
+        sessionId: 'child-1',
+        sessionFile: '/tmp/elsewhere/child-1.jsonl',
+        checkout: REPO_CHECKOUT(root(fake)),
+      });
+      sessions.push(opened.session);
+      simpleRun(opened.session, opened.host, 'directly', 'answer');
+      await sleep(200);
+      assert.equal(opened.session.status().connection, 'inactive');
+      assert.equal(readFileSync(file, 'utf8'), before);
+      assert.equal(statSync(file).mtimeMs, mtime);
+      assert.deepEqual(
+        stateFiles(fake, 'child-1').sort(),
+        ['child-1.journal.jsonl', 'child-1.json'].sort(),
+        'no lock taken',
+      );
+      const text = formatStatus(opened.session.status());
+      assert.match(text, /subagent's session/);
+      assert.doesNotMatch(text, /subagents package/);
+    }));
+
+  it('still records a session outside the subagents’ directory', () =>
+    withFake(async (fake, sessions) => {
+      const dir = path.join(fake.root, 'pi-subagents', 'sessions');
+      const opened = newSession(fake, {
+        sessionFile: path.join(fake.root, 'pi-subagents', 'other.jsonl'),
+        checkout: REPO_CHECKOUT(root(fake)),
+        subagentSessionsDir: dir,
+      });
+      sessions.push(opened.session);
+      simpleRun(opened.session, opened.host, 'a prompt', 'an answer');
+      await sleep(50);
+      assert.notEqual(opened.session.status().connection, 'inactive');
+    }));
+});
+
+describe('a subagent’s records are not lost', () => {
+  it('records each session’s subagents when two sessions share a process (R4-6)', () =>
+    withFake(async (fake, sessions) => {
+      const registry = new Map<string, ExtensionFactory>();
+      const a = startParent(fake, sessions, {
+        sessionId: 'session-A',
+        sessionFile: '/tmp/session-A.jsonl',
+        registry,
+      });
+      const b = startParent(fake, sessions, {
+        sessionId: 'session-B',
+        sessionFile: '/tmp/session-B.jsonl',
+        registry,
+      });
+      await parentReady(a);
+      await parentReady(b);
+      const childA = new Subagent(
+        'child-of-A',
+        a.root,
+        '/tmp/session-A.jsonl',
+      ).load(registry);
+      const childB = new Subagent(
+        'child-of-B',
+        b.root,
+        '/tmp/session-B.jsonl',
+      ).load(registry);
+      childA.run('Task for A', 'Answer for A');
+      childB.run('Task for B', 'Answer for B');
+      await childDone(a);
+      await childDone(b);
+      assert.equal(
+        fake.state().threads[fake.threadOf('child-of-A') as string]?.parent,
+        a.session.status().threadId,
+      );
+      assert.equal(
+        fake.state().threads[fake.threadOf('child-of-B') as string]?.parent,
+        b.session.status().threadId,
+      );
+      await shutdown(a);
+      assert.equal(registry.size, 1, 'only its own factory removed');
+      await shutdown(b);
+      assert.equal(registry.size, 0);
+    }));
+});
+
+describe('what a killed pi left of a subagent (R4-9, R4-11, R4-14)', () => {
+  it('starts no recorder for a session that couldn’t take its lock (R4-14)', () =>
+    withFake(async (fake, sessions) => {
+      const notDir = path.join(fake.root, 'not-a-directory');
+      writeFileSync(notDir, '');
+      const {session} = newSession(fake, {
+        sessionFile: '/tmp/session.jsonl',
+        config: {stateDir: path.join(notDir, 'state')},
+      });
+      sessions.push(session);
+      assert.equal(session.status().connection, 'error');
+      const registry = new Map<string, ExtensionFactory>();
+      const recorder = startSubagentRecorder({
+        parent: session,
+        config: testConfig(fake, {stateDir: path.join(notDir, 'state')}),
+        sessionId: 'session-1',
+        sessionFile: '/tmp/session.jsonl',
+        cwd: fake.root,
+        notify: () => {},
+        registry,
+      });
+      assert.equal(recorder, undefined);
+      assert.equal(registry.size, 0);
+    }));
+});
+
+describe('a subagent’s session, like a top-level one', () => {
+  it('clears a streamed block the finished message leaves empty', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions, {
+        config: {streamIntervalMs: 1},
+      });
+      const parentThread = await parentReady(parent);
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('A question');
+      await waitFor(
+        () => recordedTexts(fake, 'child-1').includes('A question'),
+        'the prompt recorded',
+      );
+      const thread = () =>
+        fake
+          .shown(childThreads(fake, parentThread)[0]?.id)
+          .map((i) => [i.kind, i.text]);
+      child.emit('message_start', {message: {role: 'assistant', content: []}});
+      await sleep(20);
+      child.emit('message_update', {
+        message: {
+          role: 'assistant',
+          content: [{type: 'text', text: 'partial later removed'}],
+        },
+      });
+      await waitFor(
+        () => thread().some(([, t]) => t === 'partial later removed'),
+        'the partial streamed',
+      );
+      child.emit('message_end', {
+        message: {
+          role: 'assistant',
+          content: [{type: 'text', text: ''}],
+          stopReason: 'stop',
+        },
+      });
+      child.settle();
+      await childDone(parent);
+      assert.deepEqual(thread(), [['user_message', 'A question']]);
+      await shutdown(parent);
+    }));
+});
+
+describe('subagents in /delta status (R5-6)', () => {
+  it("doesn't count threads that could not be created", () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      await parentReady(parent);
+      fake.script({
+        childCreateError: {
+          code: 'invalid_request',
+          message: 'refused',
+          retryable: false,
+        },
+      });
+      for (const id of ['child-1', 'child-2']) {
+        new Subagent(id, parent.root)
+          .load(parent.registry)
+          .run('Look into it', 'Done.');
+      }
+      await waitFor(() => {
+        const s = parent.recorder.status();
+        return s.state === 'on' && s.failed === 2;
+      }, 'both subagents without a thread');
+      await sleep(200);
+      const status = parent.recorder.status();
+      assert.equal(status.state, 'on');
+      if (status.state !== 'on') return;
+      assert.equal(status.recorded, 0);
+      assert.equal(status.recording, 0);
+      assert.equal(status.failed, 2);
+      assert.ok(status.waiting > 0, JSON.stringify(status));
+      const text = formatStatus(parent.session.status());
+      assert.match(
+        text,
+        /Subagents: 0 threads recorded in this session, 0 recording now; 2 subagents' threads could not be created, \d+ records waiting/,
+      );
+      await shutdown(parent);
+    }));
+
+  it('counts a thread once it exists', () =>
+    withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      await parentReady(parent);
+      // Its thread is not there yet: nothing counted.
+      fake.script({delays: {'thread create': 600}});
+      new Subagent('child-1', parent.root)
+        .load(parent.registry)
+        .run('Look into it', 'Done.');
+      await sleep(250);
+      const before = parent.recorder.status();
+      assert.deepEqual(before, {
+        state: 'on',
+        recorded: 0,
+        recording: 1,
+        failed: 0,
+        waiting: 0,
+      });
+      await childDone(parent);
+      assert.deepEqual(parent.recorder.status(), {
+        state: 'on',
+        recorded: 1,
+        recording: 0,
+        failed: 0,
+        waiting: 0,
+      });
+      await shutdown(parent);
+    }));
 });

@@ -1,7 +1,9 @@
 // Test helpers: a fake `delta` in a temp directory, a recording Host, and a
 // session factory with short timings.
 
+import assert from 'node:assert/strict';
 import {
+  appendFileSync,
   chmodSync,
   mkdirSync,
   mkdtempSync,
@@ -640,3 +642,332 @@ export function stateFile(
     readFileSync(path.join(fake.stateDir, `${sessionId}.json`), 'utf8'),
   ) as Record<string, unknown>;
 }
+
+// ---------------------------------------------------------------------------
+// Reading what happened
+
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isIdle(r: {update: unknown} | undefined): boolean {
+  const u = r?.update as {sessionUpdate?: string; state?: string} | undefined;
+  return u?.sessionUpdate === 'state_update' && u.state === 'idle';
+}
+
+/** Anything as one string, to search it or to show it in a failure. */
+export const text = (r: unknown) => JSON.stringify(r);
+
+/** The footer as pi last drew it, not as the session would draw it now. */
+export function footer(host: RecordingHost): string | undefined {
+  return host.statuses.at(-1);
+}
+
+// ---------------------------------------------------------------------------
+// Session 1 as the fake sees it
+
+export function turn(fake: FakeDelta) {
+  return fake.producer('session-1')?.turn;
+}
+
+export function records(fake: FakeDelta) {
+  return fake.producer('session-1')?.records ?? [];
+}
+
+export function dispositions(fake: FakeDelta, text: string): string[] {
+  return records(fake)
+    .filter(
+      (r) =>
+        (r.update as {content?: {text?: string}[]}).content?.[0]?.text === text,
+    )
+    .map((r) => r.disposition);
+}
+
+export function runnings(fake: FakeDelta): number {
+  return records(fake).filter(
+    (r) =>
+      r.update.sessionUpdate === 'state_update' && r.update.state === 'running',
+  ).length;
+}
+
+export function teammate(fake: FakeDelta, thread: string) {
+  return fake.state().producers[`teammate|${thread}`]?.turn;
+}
+
+/** What the thread shows: message text, or a tool call's ID and status. */
+export function shown(fake: FakeDelta): string[] {
+  return fake
+    .shown()
+    .map((i) =>
+      i.kind === 'tool_call' ? `${i.id}:${i.status}` : (i.text ?? ''),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Reaching into a session
+
+// biome-ignore lint/suspicious/noExplicitAny: reaching into the controller
+type Internals = any;
+
+export const inside = (session: DeltaSession): Internals => session;
+
+export const answer = (text: string) => ({
+  role: 'assistant',
+  stopReason: 'stop',
+  content: [{type: 'text', text}],
+});
+
+export async function connected(session: DeltaSession): Promise<void> {
+  assert.equal(await session.connect(), true);
+  await waitFor(() => inside(session).threadIdle, 'the thread seen idle');
+}
+
+/** Waits until the session is connected and its store has nothing to send. */
+export async function drained(session: DeltaSession, what = 'drained') {
+  await waitFor(
+    () =>
+      session.status().connection === 'connected' &&
+      inside(session).store.drained,
+    what,
+  );
+}
+
+/** Waits until the session is connected and its status counts nothing queued. */
+export async function allSent(session: DeltaSession, what = 'drained') {
+  await waitFor(
+    () =>
+      session.status().connection === 'connected' &&
+      session.status().queued === 0,
+    what,
+  );
+}
+
+/** pi is killed: nothing more is written or sent, and its children die. */
+export function crash(fake: FakeDelta, session: DeltaSession): void {
+  const s = inside(session);
+  s.store.freeze();
+  s.journalBroken = true;
+  s.markStopped();
+  void s.sender?.stop(0);
+  void s.watch?.stop(0);
+  void s.mount?.stop();
+  fake.killLiveChildren();
+}
+
+// ---------------------------------------------------------------------------
+// A reply cut off by pi exiting
+
+/** What a record shows in the thread: a message ID or a tool call's state. */
+export function key(r: DeltaRecord): string | undefined {
+  const u = r.update as {
+    sessionUpdate: string;
+    messageId?: string;
+    toolCallId?: string;
+    status?: string;
+  };
+  if (u.messageId) return u.messageId;
+  if (u.sessionUpdate === 'tool_call_update') {
+    return `${u.toolCallId}:${u.status}`;
+  }
+  return undefined;
+}
+
+/** Message and tool-call records Delta wrote, in the order it wrote them. */
+export function written(fake: FakeDelta): string[] {
+  return (fake.producer('session-1')?.records ?? [])
+    .filter((r) => r.disposition === 'recorded')
+    .map(key)
+    .filter((k): k is string => k !== undefined);
+}
+
+const REPLY: Omit<DeltaRecord, 'sequence'>[] = [
+  {
+    schemaVersion: 1,
+    turnSequence: 1,
+    update: {
+      sessionUpdate: 'user_message',
+      messageId: 'pi-m90',
+      content: [{type: 'text', text: 'a question'}],
+    },
+  },
+  {
+    schemaVersion: 1,
+    turnSequence: 1,
+    update: {
+      sessionUpdate: 'agent_message',
+      messageId: 'pi-m91',
+      content: [{type: 'text', text: 'the reply'}],
+    },
+  },
+  {
+    schemaVersion: 1,
+    turnSequence: 1,
+    update: {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call-1',
+      name: 'read',
+      title: 'Read a.txt',
+      kind: 'read',
+      status: 'pending',
+      rawInput: {path: 'a.txt'},
+    },
+  },
+  {
+    schemaVersion: 1,
+    turnSequence: 1,
+    update: {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call-1',
+      status: 'completed',
+      content: [{type: 'content', content: {type: 'text', text: 'ok'}}],
+    },
+  },
+  {
+    schemaVersion: 1,
+    turnSequence: 1,
+    update: {
+      sessionUpdate: 'state_update',
+      state: 'idle',
+      stopReason: 'end_turn',
+    },
+  },
+];
+
+/** The thread should end up holding this, in this order, once each. */
+export const EXPECTED = [
+  'pi-m90',
+  'pi-m91',
+  'call-1:pending',
+  'call-1:completed',
+];
+
+/**
+ * A session whose turn's `running` reached Delta, and whose user message,
+ * reply, tool call and `idle` were then written to `thread append` (handed)
+ * but never acknowledged before pi exited (the e2e3 3b reproduction). With
+ * pi and its watch gone, Delta ends the turn. `handed: false` leaves them
+ * never handed instead.
+ */
+export async function cutShort(fake: FakeDelta, handed = true): Promise<void> {
+  const a = newSession(fake, {
+    checkout: REPO_CHECKOUT(fake.root),
+    pid: 3_999_950,
+  });
+  a.host.idle = false;
+  a.session.onAgentStart();
+  await waitFor(
+    () =>
+      a.session.status().queued === 0 &&
+      fake.producer('session-1')?.turn?.status === 'running',
+    'turn started in Delta',
+  );
+  await a.session.shutdown();
+  const journal = path.join(fake.stateDir, 'session-1.journal.jsonl');
+  const statePath = path.join(fake.stateDir, 'session-1.json');
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  const next = state.nextSequence as number;
+  appendFileSync(
+    journal,
+    REPLY.map((r, i) => `${JSON.stringify({...r, sequence: next + i})}\n`).join(
+      '',
+    ),
+  );
+  if (handed) {
+    state.sentThrough = next + REPLY.length - 1;
+    writeFileSync(statePath, JSON.stringify(state));
+  }
+  fake.supersede('session-1', 1);
+}
+
+/** The thread holds `EXPECTED` once, in order, in a turn that finished. */
+export function assertComplete(fake: FakeDelta): void {
+  assert.deepEqual(written(fake), EXPECTED, JSON.stringify(records(fake)));
+  const all = records(fake);
+  assert.ok(contiguous(all.map((r) => r.sequence)));
+  const reply = all.find(
+    (r) => r.disposition === 'recorded' && key(r) === 'pi-m91',
+  );
+  assert.ok(reply?.turnSequence && reply.turnSequence !== 1);
+  const start = all.find((r) => r.sequence === reply.turnSequence);
+  assert.equal(
+    (start?.update as {state?: string} | undefined)?.state,
+    'running',
+  );
+  assert.equal(fake.producer('session-1')?.turn?.status, 'finished');
+}
+
+// ---------------------------------------------------------------------------
+// Edit attribution (`thread capture`)
+
+/**
+ * Generous caps, so that a slow machine starting the fake doesn't count as a
+ * timeout. Tests of the caps set their own.
+ */
+export const CAPTURE_TIMING = {
+  ...FAST_TIMING,
+  captureStartTimeoutMs: 15_000,
+  captureStopTimeoutMs: 15_000,
+  captureMaxFailures: 3,
+};
+
+/** A connected session with its checkout mounted, in a run. */
+export async function mounted(
+  fake: FakeDelta,
+  sessions: DeltaSession[],
+  extra: Parameters<typeof privateSession>[2] = {},
+) {
+  const result = privateSession(fake, sessions, {
+    timing: CAPTURE_TIMING,
+    ...extra,
+  });
+  const {session, host} = result;
+  host.idle = false;
+  session.onAgentStart();
+  await waitFor(
+    () =>
+      session.status().connection === 'connected' &&
+      session.status().mount.state === 'mounted',
+    'the mount',
+  );
+  return result;
+}
+
+export const call = (toolCallId: string, toolName = 'bash') => ({
+  toolCallId,
+  toolName,
+});
+
+export const ended = (toolCallId: string, isError = false) => ({
+  toolCallId,
+  result: {content: [{type: 'text', text: 'done'}]},
+  isError,
+});
+
+export const captureCalls = (fake: FakeDelta) =>
+  fake.calls().filter((c) => c.includes('capture'));
+
+/** `start c1`, `stop c1`, ... in the order the commands were run. */
+export const commands = (fake: FakeDelta) =>
+  captureCalls(fake).map(
+    (c) => `${c[3]} ${c[c.indexOf('--tool-call-id') + 1]}`,
+  );
+
+export const captured = (fake: FakeDelta, toolCallId: string) =>
+  fake.state().captures?.find((c) => c.toolCallId === toolCallId);
+
+export const running = (fake: FakeDelta) =>
+  (fake.state().captures ?? [])
+    .filter((c) => c.startedAt !== undefined && c.endedAt === undefined)
+    .map((c) => c.toolCallId)
+    .sort();
+
+/** `thread capture` processes still running. */
+export const leftover = (fake: FakeDelta) =>
+  fake
+    .oneshotPids()
+    .filter((p) => p.command.startsWith('thread capture') && alive(p.pid));

@@ -1,174 +1,44 @@
-// A reply in flight when pi exits must not go missing from the thread: what
+// Recording again what Delta refused, or may have (SPEC.md section 6.5): a
+// reply in flight when pi exits must not go missing from the thread. What
 // Delta refuses as `fenced` without anyone having taken the turn over while
-// this pi process ran it is recorded again in a new turn, once, in order,
-// without interrupting anybody else's turn, and across a crash at any step.
+// this pi process ran it is recorded again in a new turn, once, in order, and
+// across a crash at any step.
+
 import assert from 'node:assert/strict';
 import {appendFileSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, it} from 'node:test';
-import type {DeltaRecord} from '../records.ts';
 import type {DeltaSession} from '../session.ts';
 import {
+  allSent,
+  answer,
+  assertComplete,
+  connected,
   contiguous,
+  crash,
+  cutShort,
+  dispositions,
+  drained,
+  EXPECTED,
   type FakeDelta,
+  inside,
+  isIdle,
+  key,
   newSession,
   privateSession,
   REPO_CHECKOUT,
+  type RecordingHost,
+  records,
+  runnings,
+  shown,
   simpleRun,
   sleep,
+  text,
+  turn,
   waitFor,
   withFake,
+  written,
 } from './helpers.ts';
-
-type Recorded = DeltaRecord & {disposition: string};
-
-/** What a record shows in the thread: a message ID or a tool call's state. */
-function key(r: DeltaRecord): string | undefined {
-  const u = r.update as {
-    sessionUpdate: string;
-    messageId?: string;
-    toolCallId?: string;
-    status?: string;
-  };
-  if (u.messageId) return u.messageId;
-  if (u.sessionUpdate === 'tool_call_update') {
-    return `${u.toolCallId}:${u.status}`;
-  }
-  return undefined;
-}
-
-/** Message and tool-call records Delta wrote, in the order it wrote them. */
-function written(fake: FakeDelta): string[] {
-  return (fake.producer('session-1')?.records ?? [])
-    .filter((r) => r.disposition === 'recorded')
-    .map(key)
-    .filter((k): k is string => k !== undefined);
-}
-
-function records(fake: FakeDelta): Recorded[] {
-  return fake.producer('session-1')?.records ?? [];
-}
-
-const REPLY: Omit<DeltaRecord, 'sequence'>[] = [
-  {
-    schemaVersion: 1,
-    turnSequence: 1,
-    update: {
-      sessionUpdate: 'user_message',
-      messageId: 'pi-m90',
-      content: [{type: 'text', text: 'a question'}],
-    },
-  },
-  {
-    schemaVersion: 1,
-    turnSequence: 1,
-    update: {
-      sessionUpdate: 'agent_message',
-      messageId: 'pi-m91',
-      content: [{type: 'text', text: 'the reply'}],
-    },
-  },
-  {
-    schemaVersion: 1,
-    turnSequence: 1,
-    update: {
-      sessionUpdate: 'tool_call_update',
-      toolCallId: 'call-1',
-      name: 'read',
-      title: 'Read a.txt',
-      kind: 'read',
-      status: 'pending',
-      rawInput: {path: 'a.txt'},
-    },
-  },
-  {
-    schemaVersion: 1,
-    turnSequence: 1,
-    update: {
-      sessionUpdate: 'tool_call_update',
-      toolCallId: 'call-1',
-      status: 'completed',
-      content: [{type: 'content', content: {type: 'text', text: 'ok'}}],
-    },
-  },
-  {
-    schemaVersion: 1,
-    turnSequence: 1,
-    update: {
-      sessionUpdate: 'state_update',
-      state: 'idle',
-      stopReason: 'end_turn',
-    },
-  },
-];
-
-/** The thread should end up holding this, in this order, once each. */
-const EXPECTED = ['pi-m90', 'pi-m91', 'call-1:pending', 'call-1:completed'];
-
-/**
- * A session whose turn's `running` reached Delta, and whose user message,
- * reply, tool call and `idle` were then written to `thread append` (handed)
- * but never acknowledged before pi exited (the e2e3 3b reproduction). With
- * pi and its watch gone, Delta ends the turn. `handed: false` leaves them
- * never handed instead.
- */
-async function cutShort(fake: FakeDelta, handed = true): Promise<void> {
-  const a = newSession(fake, {
-    checkout: REPO_CHECKOUT(fake.root),
-    pid: 3_999_950,
-  });
-  a.host.idle = false;
-  a.session.onAgentStart();
-  await waitFor(
-    () =>
-      a.session.status().queued === 0 &&
-      fake.producer('session-1')?.turn?.status === 'running',
-    'turn started in Delta',
-  );
-  await a.session.shutdown();
-  const journal = path.join(fake.stateDir, 'session-1.journal.jsonl');
-  const statePath = path.join(fake.stateDir, 'session-1.json');
-  const state = JSON.parse(readFileSync(statePath, 'utf8'));
-  const next = state.nextSequence as number;
-  appendFileSync(
-    journal,
-    REPLY.map((r, i) => `${JSON.stringify({...r, sequence: next + i})}\n`).join(
-      '',
-    ),
-  );
-  if (handed) {
-    state.sentThrough = next + REPLY.length - 1;
-    writeFileSync(statePath, JSON.stringify(state));
-  }
-  fake.supersede('session-1', 1);
-}
-
-/** Waits until the session is connected with nothing left to send. */
-async function drained(session: DeltaSession, what = 'drained') {
-  await waitFor(
-    () =>
-      session.status().connection === 'connected' &&
-      session.status().queued === 0,
-    what,
-  );
-}
-
-/** The thread holds `EXPECTED` once, in order, in a turn that finished. */
-function assertComplete(fake: FakeDelta): void {
-  assert.deepEqual(written(fake), EXPECTED, JSON.stringify(records(fake)));
-  const all = records(fake);
-  assert.ok(contiguous(all.map((r) => r.sequence)));
-  const reply = all.find(
-    (r) => r.disposition === 'recorded' && key(r) === 'pi-m91',
-  );
-  assert.ok(reply?.turnSequence && reply.turnSequence !== 1);
-  const start = all.find((r) => r.sequence === reply.turnSequence);
-  assert.equal(
-    (start?.update as {state?: string} | undefined)?.state,
-    'running',
-  );
-  assert.equal(fake.producer('session-1')?.turn?.status, 'finished');
-}
 
 /**
  * Simulates pi being killed: from the moment `when` says so, nothing more
@@ -211,12 +81,38 @@ function crashWhen(
   return {crashed: () => crashed};
 }
 
+/** A run with a tool call: its records, from `running` to `idle`, in order. */
+function toolRun(session: DeltaSession, host: RecordingHost, id: string) {
+  host.idle = false;
+  session.onAgentStart();
+  session.onMessageEnd({role: 'user', content: 'a question'});
+  session.onMessageEnd({
+    role: 'assistant',
+    stopReason: 'toolUse',
+    content: [{type: 'toolCall', id, name: 'bash', arguments: {command: 'ls'}}],
+  });
+  session.onToolStart({
+    toolCallId: id,
+    toolName: 'bash',
+    args: {command: 'ls'},
+  });
+  session.onToolEnd({
+    toolCallId: id,
+    toolName: 'bash',
+    result: {content: [{type: 'text', text: 'README'}]},
+    isError: false,
+  });
+  session.onMessageEnd(answer('after the tool'));
+  host.idle = true;
+  session.onAgentSettled({aborted: false});
+}
+
 describe('a reply in flight when pi exited (part 1)', () => {
   it('is recorded in a new turn, in order, once', async () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake);
       const {session, host} = privateSession(fake, sessions);
-      await drained(session);
+      await allSent(session);
       assertComplete(fake);
       assert.ok(
         host.notes.some((n) => /recorded as a new turn/.test(n.message)),
@@ -253,7 +149,7 @@ describe('a reply in flight when pi exited (part 1)', () => {
         await sleep(100);
         fake.script({});
         const {session} = privateSession(fake, sessions);
-        await drained(session, 'drained after the crash');
+        await allSent(session, 'drained after the crash');
         assertComplete(fake);
       });
     });
@@ -293,7 +189,7 @@ describe('a reply in flight when pi exited (part 1)', () => {
       fake.supersede('session-1', turn);
       fake.script({});
       const {session} = privateSession(fake, sessions);
-      await drained(session, 'drained after the crash');
+      await allSent(session, 'drained after the crash');
       await sleep(300);
       assert.equal(session.status().queued, 0);
       const shown = fake.shown().map((i) => `${i.id}:${i.status ?? i.text}`);
@@ -315,176 +211,11 @@ describe('a reply in flight when pi exited (part 1)', () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake);
       const {session} = privateSession(fake, sessions);
-      await drained(session);
+      await allSent(session);
       assert.deepEqual(written(fake), EXPECTED);
       const user = records(fake).filter((r) => key(r) === 'pi-m90');
       assert.equal(user.length, 1);
       assert.equal(user[0]?.turnSequence, 1);
-    });
-  });
-
-  it('waits for a teammate’s running turn to end before recording again', async () => {
-    await withFake(async (fake, sessions) => {
-      await cutShort(fake);
-      const thread = fake.threadOf('session-1') as string;
-      fake.teammateTurn(thread, 'running');
-      const {session, host} = privateSession(fake, sessions);
-      await waitFor(
-        () => session.status().connection === 'connected',
-        'connected',
-      );
-      await sleep(600);
-      const teammate = fake.state().producers[`teammate|${thread}`];
-      assert.equal(teammate?.turn?.status, 'running', 'not taken over');
-      assert.ok(!written(fake).includes('pi-m91'));
-      assert.ok(session.status().queued > 0);
-      // pi exiting meanwhile says the rest waits for that turn.
-      fake.teammateTurn(thread, 'idle');
-      await drained(session);
-      assertComplete(fake);
-      assert.equal(
-        fake.state().producers[`teammate|${thread}`]?.turn?.status,
-        'finished',
-      );
-      assert.ok(host.notes.every((n) => !/took over/.test(n.message)));
-    });
-  });
-
-  it('a never-handed rest also waits for a teammate’s turn (one policy)', async () => {
-    await withFake(async (fake, sessions) => {
-      await cutShort(fake, false);
-      const thread = fake.threadOf('session-1') as string;
-      fake.teammateTurn(thread, 'running');
-      const {session} = privateSession(fake, sessions);
-      await waitFor(
-        () => session.status().connection === 'connected',
-        'connected',
-      );
-      await sleep(600);
-      assert.equal(
-        fake.state().producers[`teammate|${thread}`]?.turn?.status,
-        'running',
-        'not taken over',
-      );
-      fake.teammateTurn(thread, 'idle');
-      await drained(session);
-      assertComplete(fake);
-    });
-  });
-
-  it('says at exit that records wait for someone else’s turn', async () => {
-    await withFake(async (fake, sessions) => {
-      await cutShort(fake);
-      const thread = fake.threadOf('session-1') as string;
-      fake.teammateTurn(thread, 'running');
-      const {session, host} = privateSession(fake, sessions);
-      await waitFor(
-        () =>
-          session.status().connection === 'connected' &&
-          !readFileSync(
-            path.join(fake.stateDir, 'session-1.journal.jsonl'),
-            'utf8',
-          ).includes('"fenced"'),
-        'the new turn journalled',
-      );
-      const started = Date.now();
-      await session.shutdown();
-      sessions.length = 0;
-      assert.ok(Date.now() - started < 1500, 'did not wait for the guard');
-      assert.match(
-        host.stderr[0] ?? '',
-        /not sent\. Resuming the session sends them, once nobody else is running a turn in the thread/,
-      );
-    });
-  });
-
-  it('a run of its own records the rest first, without waiting', async () => {
-    await withFake(async (fake, sessions) => {
-      await cutShort(fake);
-      const thread = fake.threadOf('session-1') as string;
-      fake.teammateTurn(thread, 'running');
-      const {session, host} = privateSession(fake, sessions);
-      await waitFor(
-        () => session.status().connection === 'connected',
-        'connected',
-      );
-      await sleep(300);
-      simpleRun(session, host, 'next prompt', 'next answer');
-      await drained(session);
-      const keys = written(fake);
-      assert.deepEqual(keys.slice(0, EXPECTED.length), EXPECTED);
-      assert.equal(keys.length, EXPECTED.length + 2);
-    });
-  });
-
-  it('records again what a teammate’s takeover refused after pi’s run had settled', async () => {
-    await withFake(async (fake, sessions) => {
-      fake.script({receiptDelayMs: 120});
-      const {session, host} = privateSession(fake, sessions);
-      simpleRun(session, host, 'a prompt', 'an answer');
-      await waitFor(
-        () => fake.producer('session-1')?.turn?.status === 'running',
-        'turn running in Delta',
-      );
-      const thread = fake.threadOf('session-1') as string;
-      fake.teammateTurn(thread, 'running');
-      await waitFor(
-        () => records(fake).some((r) => r.disposition === 'fenced'),
-        'a fenced record',
-      );
-      fake.script({});
-      await sleep(400);
-      assert.equal(
-        fake.state().producers[`teammate|${thread}`]?.turn?.status,
-        'running',
-        'not taken over',
-      );
-      fake.teammateTurn(thread, 'idle');
-      await drained(session);
-      const answers = records(fake).filter(
-        (r) =>
-          r.disposition === 'recorded' &&
-          r.update.sessionUpdate === 'agent_message',
-      );
-      assert.equal(answers.length, 1, JSON.stringify(records(fake)));
-      assert.equal(host.aborts, 0);
-    });
-  });
-
-  it('drops late output of a turn taken over while pi ran it, and says so', async () => {
-    await withFake(async (fake, sessions) => {
-      fake.script({receiptDelayMs: 150});
-      const {session, host} = privateSession(fake, sessions);
-      host.idle = false;
-      session.onAgentStart();
-      session.onMessageEnd({role: 'user', content: 'a prompt'});
-      session.onMessageEnd({
-        role: 'assistant',
-        content: [{type: 'text', text: 'partial work'}],
-        stopReason: 'toolUse',
-      });
-      await waitFor(
-        () => fake.producer('session-1')?.turn?.status === 'running',
-        'turn running in Delta',
-      );
-      fake.teammateTurn(fake.threadOf('session-1') as string, 'running');
-      await waitFor(() => host.aborts > 0, 'pi stopped');
-      host.idle = true;
-      session.onAgentSettled({aborted: true});
-      fake.script({});
-      await drained(session);
-      await sleep(300);
-      const answers = records(fake).filter(
-        (r) => r.update.sessionUpdate === 'agent_message',
-      );
-      assert.ok(answers.every((r) => r.disposition === 'fenced'));
-      assert.equal(answers.length, 1);
-      assert.ok(
-        host.notes.some((n) =>
-          /the rest of that turn is not in the thread/.test(n.message),
-        ),
-        JSON.stringify(host.notes),
-      );
     });
   });
 });
@@ -523,7 +254,7 @@ describe('the notice after recording again (R5-7)', () => {
       fake.crash();
       fake.script({});
       const {session, host} = privateSession(fake, sessions);
-      await drained(session);
+      await allSent(session);
       const notes = host.notes.map((n) => n.message);
       assert.ok(
         notes.some((m) => /may not have reached Delta/.test(m)),
@@ -540,7 +271,7 @@ describe('the notice after recording again (R5-7)', () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake);
       const {session, host} = privateSession(fake, sessions);
-      await drained(session);
+      await allSent(session);
       assert.ok(
         host.notes.some((n) => /Delta had ended a turn/.test(n.message)),
         JSON.stringify(host.notes),
@@ -552,11 +283,331 @@ describe('the notice after recording again (R5-7)', () => {
     await withFake(async (fake, sessions) => {
       await cutShort(fake, false);
       const {session, host} = privateSession(fake, sessions);
-      await drained(session);
+      await allSent(session);
       assert.ok(
         host.notes.some((n) => /Delta had ended a turn/.test(n.message)),
         JSON.stringify(host.notes),
       );
+    });
+  });
+});
+
+describe('a turn cut short by exit (L3)', () => {
+  /**
+   * A session whose turn reached Delta up to its user message, and whose
+   * reply and idle were journalled but never handed to `thread append`
+   * before pi exited. `handed` marks them handed but unacknowledged instead.
+   */
+  async function cutShort(
+    fake: Parameters<Parameters<typeof withFake>[0]>[0],
+    handed: boolean,
+  ): Promise<void> {
+    const a = newSession(fake, {
+      checkout: REPO_CHECKOUT(fake.root),
+      pid: 3_999_950,
+    });
+    a.host.idle = false;
+    a.session.onAgentStart();
+    a.session.onMessageEnd({role: 'user', content: 'a question'});
+    await waitFor(
+      () =>
+        a.session.status().queued === 0 &&
+        fake.producer('session-1')?.turn?.status === 'running',
+      'turn started in Delta',
+    );
+    await a.session.shutdown();
+    const journal = path.join(fake.stateDir, 'session-1.journal.jsonl');
+    const statePath = path.join(fake.stateDir, 'session-1.json');
+    const state = JSON.parse(readFileSync(statePath, 'utf8'));
+    const next = state.nextSequence as number;
+    appendFileSync(
+      journal,
+      `${JSON.stringify({
+        schemaVersion: 1,
+        sequence: next,
+        turnSequence: 1,
+        update: {
+          sessionUpdate: 'agent_message',
+          messageId: 'pi-m90',
+          content: [{type: 'text', text: 'the reply'}],
+        },
+      })}\n${JSON.stringify({
+        schemaVersion: 1,
+        sequence: next + 1,
+        turnSequence: 1,
+        update: {
+          sessionUpdate: 'state_update',
+          state: 'idle',
+          stopReason: 'end_turn',
+        },
+      })}\n`,
+    );
+    if (handed) {
+      state.sentThrough = next + 1;
+      writeFileSync(statePath, JSON.stringify(state));
+    }
+    // With pi and its watch gone, Delta ends the turn.
+    fake.supersede('session-1', 1);
+  }
+
+  it('sends the rest of the turn as a new turn, and nothing is fenced', async () => {
+    await withFake(async (fake, sessions) => {
+      await cutShort(fake, false);
+      const {session} = privateSession(fake, sessions);
+      await waitFor(
+        () =>
+          session.status().connection === 'connected' &&
+          session.status().queued === 0,
+        'drained',
+      );
+      const p = fake.producer('session-1');
+      const records = p?.records ?? [];
+      assert.ok(
+        records.every((r) => r.disposition === 'recorded'),
+        text(records),
+      );
+      const reply = records.find((r) => text(r).includes('the reply'));
+      assert.ok(reply);
+      assert.notEqual(reply.turnSequence, 1);
+      const fresh = records.find((r) => r.sequence === reply.turnSequence);
+      assert.equal(
+        (fresh?.update as {state?: string} | undefined)?.state,
+        'running',
+      );
+      assert.ok(isIdle(records.at(-1)));
+      assert.equal(records.at(-1)?.turnSequence, reply.turnSequence);
+      assert.equal(p?.turn?.status, 'finished');
+      assert.equal((reply.update as {messageId?: string}).messageId, 'pi-m90');
+      assert.ok(contiguous(records.map((r) => r.sequence)));
+    });
+  });
+
+  it('resends records already handed to Delta unchanged, then records them again', async () => {
+    await withFake(async (fake, sessions) => {
+      await cutShort(fake, true);
+      const {session} = privateSession(fake, sessions);
+      await waitFor(
+        () =>
+          session.status().connection === 'connected' &&
+          session.status().queued === 0,
+        'drained',
+      );
+      const records = fake.producer('session-1')?.records ?? [];
+      const replies = records.filter((r) => text(r).includes('the reply'));
+      assert.equal(replies[0]?.turnSequence, 1);
+      assert.equal(replies[0]?.disposition, 'fenced');
+      assert.equal(replies.length, 2);
+      assert.equal(replies[1]?.disposition, 'recorded');
+      assert.notEqual(replies[1]?.turnSequence, 1);
+    });
+  });
+});
+
+describe('recording again what Delta refused or may have refused (A1)', () => {
+  it('records a reply whose fenced receipt was lost (R3-2)', async () => {
+    await withFake(async (fake, sessions) => {
+      const {session} = privateSession(fake, sessions);
+      await connected(session);
+      const thread = session.status().threadId as string;
+      session.onAgentStart();
+      await waitFor(
+        () => inside(session).store.drained && turn(fake)?.status === 'running',
+        'pi turn acknowledged',
+      );
+      // Delta's answers stop reaching pi from here on.
+      inside(session).onReceipt = () => {};
+      fake.teammateTurn(thread, 'running');
+      session.onMessageEnd(answer('lost acknowledgement'));
+      session.onAgentSettled({aborted: false});
+      await waitFor(
+        () => dispositions(fake, 'lost acknowledgement').length === 1,
+        'the reply fenced at Delta',
+      );
+      await session.shutdown();
+      const {session: resumed} = privateSession(fake, sessions);
+      await waitFor(
+        () => resumed.status().connection === 'connected',
+        'resumed',
+      );
+      fake.teammateTurn(thread, 'idle');
+      await drained(resumed);
+      assert.deepEqual(dispositions(fake, 'lost acknowledgement'), [
+        'fenced',
+        'recorded',
+      ]);
+      assert.ok(shown(fake).includes('lost acknowledgement'));
+    });
+  });
+
+  it('shows nothing twice when what was sent again was stored', async () => {
+    await withFake(async (fake, sessions) => {
+      const a = newSession(fake, {
+        checkout: REPO_CHECKOUT(fake.root),
+        pid: 3_999_960,
+      });
+      sessions.push(a.session);
+      await connected(a.session);
+      a.session.onAgentStart();
+      await waitFor(
+        () => inside(a.session).store.drained,
+        'pi turn acknowledged',
+      );
+      inside(a.session).onReceipt = () => {};
+      toolRun(a.session, a.host, 'call-s');
+      a.session.onAgentStart();
+      await waitFor(
+        () =>
+          records(fake).filter((r) => r.disposition === 'recorded').length >= 8,
+        'everything stored at Delta',
+      );
+      // Killed with every answer unread; Delta ends its turn.
+      crash(fake, a.session);
+      const open = turn(fake)?.sequence as number;
+      fake.supersede('session-1', open);
+      const {session, host} = privateSession(fake, sessions);
+      await drained(session);
+      assert.deepEqual(shown(fake), [
+        'a question',
+        'call-s:completed',
+        'after the tool',
+      ]);
+      assert.equal(host.aborts, 0);
+      assert.ok(
+        host.notes.every((n) => !/took over/.test(n.message)),
+        JSON.stringify(host.notes),
+      );
+      simpleRun(session, host, 'next', 'next answer');
+      await drained(session);
+      assert.equal(turn(fake)?.status, 'finished');
+      // The run, the turn recorded again, the next run: nothing loops.
+      assert.ok(runnings(fake) <= 4, String(runnings(fake)));
+    });
+  });
+
+  it('drops an update to a tool call Delta already has, and stops there', async () => {
+    await withFake(async (fake, sessions) => {
+      // One receipt at a time, so a teammate can start a turn between the
+      // tool call's announcement and its updates.
+      fake.script({receiptDelayMs: 150});
+      const {session, host} = privateSession(fake, sessions);
+      await connected(session);
+      const thread = session.status().threadId as string;
+      toolRun(session, host, 'call-x');
+      await waitFor(
+        () =>
+          records(fake).some(
+            (r) =>
+              r.disposition === 'recorded' &&
+              r.update.sessionUpdate === 'tool_call_update',
+          ),
+        'the tool call stored',
+      );
+      fake.teammateTurn(thread, 'running');
+      await waitFor(
+        () => records(fake).some((r) => r.disposition === 'fenced'),
+        'a fenced record',
+      );
+      fake.script({});
+      fake.teammateTurn(thread, 'idle');
+      await drained(session);
+      await sleep(800);
+      // pi's run, and one turn for what was refused; not one per round.
+      assert.equal(runnings(fake), 2, JSON.stringify(records(fake)));
+      assert.ok(inside(session).store.drained);
+      assert.equal(host.aborts, 0);
+      const items = fake.shown();
+      assert.equal(items.filter((i) => i.id === 'call-x').length, 1);
+      assert.deepEqual(
+        items.filter((i) => i.kind !== 'tool_call').map((i) => i.text),
+        ['a question', 'after the tool'],
+      );
+    });
+  });
+});
+
+describe('a refusal is kept until its mark is on disk (A3)', () => {
+  it('is not acknowledged while the mark cannot be written (R3-3)', async () => {
+    await withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions);
+      await connected(session);
+      const thread = session.status().threadId as string;
+      session.onAgentStart();
+      await waitFor(
+        () => inside(session).store.drained && turn(fake)?.status === 'running',
+        'pi turn acknowledged',
+      );
+      const store = inside(session).store;
+      const mark = store.markFenced.bind(store);
+      let failing = true;
+      store.markFenced = (sequence: number) => {
+        const text = store.getRecord(sequence)?.update.content?.[0]?.text;
+        if (failing && text === 'lost mark') {
+          throw new Error('simulated EIO writing only the fence mark');
+        }
+        return mark(sequence);
+      };
+      fake.teammateTurn(thread, 'running');
+      session.onMessageEnd(answer('lost mark'));
+      session.onAgentSettled({aborted: false});
+      await waitFor(
+        () => dispositions(fake, 'lost mark').includes('fenced'),
+        'the reply fenced',
+      );
+      await sleep(300);
+      const sequence = records(fake).find(
+        (r) =>
+          (r.update as {content?: {text?: string}[]}).content?.[0]?.text ===
+          'lost mark',
+      )?.sequence as number;
+      assert.ok(store.ackedThrough < sequence, 'acknowledged without its mark');
+      assert.ok(
+        host.notes.some((n) => /journal/i.test(n.message)),
+        JSON.stringify(host.notes),
+      );
+      // The disk works again.
+      failing = false;
+      fake.teammateTurn(thread, 'idle');
+      await drained(session);
+      assert.deepEqual(dispositions(fake, 'lost mark').at(-1), 'recorded');
+    });
+  });
+
+  it('records the refusal after a restart when the mark never got written', async () => {
+    await withFake(async (fake, sessions) => {
+      const {session} = privateSession(fake, sessions);
+      await connected(session);
+      const thread = session.status().threadId as string;
+      session.onAgentStart();
+      await waitFor(
+        () => inside(session).store.drained && turn(fake)?.status === 'running',
+        'pi turn acknowledged',
+      );
+      const store = inside(session).store;
+      const mark = store.markFenced.bind(store);
+      store.markFenced = (sequence: number) => {
+        if (
+          store.getRecord(sequence)?.update.content?.[0]?.text === 'lost mark'
+        ) {
+          throw new Error('simulated EIO writing only the fence mark');
+        }
+        return mark(sequence);
+      };
+      fake.teammateTurn(thread, 'running');
+      session.onMessageEnd(answer('lost mark'));
+      session.onAgentSettled({aborted: false});
+      await waitFor(
+        () => dispositions(fake, 'lost mark').includes('fenced'),
+        'the reply fenced',
+      );
+      await session.shutdown();
+      const {session: resumed} = privateSession(fake, sessions);
+      await waitFor(
+        () => resumed.status().connection === 'connected',
+        'resumed',
+      );
+      fake.teammateTurn(thread, 'idle');
+      await drained(resumed);
+      assert.equal(dispositions(fake, 'lost mark').at(-1), 'recorded');
     });
   });
 });

@@ -1,101 +1,36 @@
 // Attributing edits to tool calls (`thread capture`), against the fake
-// `delta`.
+// `delta` (SPEC.md section 10). Ending captures is in
+// `attribution-end.test.ts`.
 
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, it} from 'node:test';
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
 import {EditCapture, READ_ONLY_TOOLS} from '../capture.ts';
-import {type CliResult, createDeltaCli} from '../cli.ts';
+import type {CliResult} from '../cli.ts';
 import {loadConfig} from '../config.ts';
 import type {DeltaSession} from '../session.ts';
 import {formatStatus} from '../slash.ts';
 import {
-  FAST_TIMING,
+  call,
+  captureCalls,
+  captured,
+  commands,
+  ended,
   type FakeDelta,
+  leftover,
+  mounted,
   privateSession,
   repoSettings,
+  running,
   sleep,
+  CAPTURE_TIMING as TIMING,
   testConfig,
   waitFor,
   withFake,
 } from './helpers.ts';
-
-/**
- * Generous caps, so that a slow machine starting the fake doesn't count as a
- * timeout. Tests of the caps set their own.
- */
-const TIMING = {
-  ...FAST_TIMING,
-  captureStartTimeoutMs: 15_000,
-  captureStopTimeoutMs: 15_000,
-  captureMaxFailures: 3,
-};
-
-/** A connected session with its checkout mounted, in a run. */
-async function mounted(
-  fake: FakeDelta,
-  sessions: DeltaSession[],
-  extra: Parameters<typeof privateSession>[2] = {},
-) {
-  const result = privateSession(fake, sessions, {timing: TIMING, ...extra});
-  const {session, host} = result;
-  host.idle = false;
-  session.onAgentStart();
-  await waitFor(
-    () =>
-      session.status().connection === 'connected' &&
-      session.status().mount.state === 'mounted',
-    'the mount',
-  );
-  return result;
-}
-
-const call = (toolCallId: string, toolName = 'bash') => ({
-  toolCallId,
-  toolName,
-});
-
-const ended = (toolCallId: string, isError = false) => ({
-  toolCallId,
-  result: {content: [{type: 'text', text: 'done'}]},
-  isError,
-});
-
-const captureCalls = (fake: FakeDelta) =>
-  fake.calls().filter((c) => c.includes('capture'));
-
-/** `start c1`, `stop c1`, ... in the order the commands were run. */
-const commands = (fake: FakeDelta) =>
-  captureCalls(fake).map(
-    (c) => `${c[3]} ${c[c.indexOf('--tool-call-id') + 1]}`,
-  );
-
-const captured = (fake: FakeDelta, toolCallId: string) =>
-  fake.state().captures?.find((c) => c.toolCallId === toolCallId);
-
-const running = (fake: FakeDelta) =>
-  (fake.state().captures ?? [])
-    .filter((c) => c.startedAt !== undefined && c.endedAt === undefined)
-    .map((c) => c.toolCallId)
-    .sort();
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** `thread capture` processes still running. */
-const leftover = (fake: FakeDelta) =>
-  fake
-    .oneshotPids()
-    .filter((p) => p.command.startsWith('thread capture') && alive(p.pid));
 
 const attributionNotes = (host: {notes: {message: string}[]}) =>
   host.notes.filter((n) => /attribut/i.test(n.message));
@@ -559,300 +494,6 @@ describe('EditCapture with a stub delta', () => {
     assert.equal(await capture.start('a', 'bash'), undefined);
     await capture.endAll();
   });
-});
-
-describe('nothing is left running', () => {
-  it('ends a capture whose tool is still running at shutdown', () =>
-    withFake(async (fake, sessions) => {
-      const {session} = await mounted(fake, sessions);
-      await session.onToolCall(call('a'));
-      await session.onToolCall(call('b'));
-      await session.shutdown();
-      assert.deepEqual(running(fake), []);
-      assert.deepEqual(leftover(fake), []);
-      assert.equal(session.onToolCall(call('c')), undefined);
-    }));
-
-  it('ends a capture still starting at shutdown', () =>
-    withFake(async (fake, sessions) => {
-      fake.script({capture: {startDelayMs: 500}});
-      const {session} = await mounted(fake, sessions);
-      const waiting = session.onToolCall(call('a'));
-      await session.shutdown();
-      await waiting;
-      assert.deepEqual(commands(fake), ['start a', 'stop a']);
-      assert.ok(captured(fake, 'a')?.endedAt);
-      assert.deepEqual(leftover(fake), []);
-    }));
-
-  it('shuts down, leaving no child, when both commands hang', () =>
-    withFake(async (fake, sessions) => {
-      fake.script({
-        capture: {
-          startReplyDelayMs: 60_000,
-          stopDelayMs: 60_000,
-          ignoreTerm: true,
-        },
-      });
-      const {session} = await mounted(fake, sessions, {
-        timing: {
-          ...TIMING,
-          captureStartTimeoutMs: 800,
-          captureStopTimeoutMs: 800,
-        },
-      });
-      const waiting = session.onToolCall(call('a'));
-      await waitFor(() => fake.oneshotPids().length === 1, 'the start');
-      const before = Date.now();
-      await session.shutdown();
-      assert.ok(Date.now() - before < 6000);
-      await waiting;
-      await waitFor(() => leftover(fake).length === 0, 'the children to die');
-    }));
-
-  it('ends a capture whose call never reported its end, when the run does', () =>
-    withFake(async (fake, sessions) => {
-      const {session, host} = await mounted(fake, sessions);
-      await session.onToolCall(call('a'));
-      host.idle = true;
-      session.onAgentSettled({aborted: true});
-      await waitFor(() => running(fake).length === 0, 'the stop');
-    }));
-
-  it('ends captures when the turn is taken over', () =>
-    withFake(async (fake, sessions) => {
-      const {session, host} = await mounted(fake, sessions);
-      await session.onToolCall(call('a'));
-      await waitFor(() => session.status().queued === 0, 'the turn');
-      const turn = session.status().openTurn?.sequence as number;
-      fake.supersede('session-1', turn);
-      await waitFor(() => host.aborts === 1, 'the abort');
-      await waitFor(() => running(fake).length === 0, 'the stop');
-      assert.equal(session.onToolCall(call('b')), undefined);
-    }));
-
-  it('ends captures when the connection is torn down mid-call', () =>
-    withFake(async (fake, sessions) => {
-      const {session} = await mounted(fake, sessions);
-      await session.onToolCall(call('a'));
-      await waitFor(() => session.status().queued === 0, 'the turn');
-      const next = fake.producer('session-1')?.nextSequence as number;
-      fake.script({
-        reject: [
-          {
-            sequence: next,
-            error: {code: 'reload_required', message: 'x', retryable: false},
-          },
-        ],
-      });
-      session.onMessageEnd({role: 'user', content: 'refused'});
-      await waitFor(() => session.status().connection === 'error', 'error');
-      await waitFor(() => running(fake).length === 0, 'the stop');
-      assert.equal(session.onToolCall(call('b')), undefined);
-    }));
-});
-
-describe('a stop that fails (C1)', () => {
-  const disconnect = {
-    code: 'disconnected',
-    message: 'temporary disconnect',
-    retryable: true,
-  };
-
-  /** The `--ended-at` of every `stop` run for the call, in order. */
-  const stopTimes = (fake: FakeDelta, id: string) =>
-    captureCalls(fake)
-      .filter((c) => c[3] === 'stop' && c.includes(id))
-      .map((c) => c[c.indexOf('--ended-at') + 1]);
-
-  /** No run of the owed stops is under way. */
-  const retryDone = (session: DeltaSession) =>
-    // biome-ignore lint/suspicious/noExplicitAny: reading the capture's state
-    !(session as any).capture.retrying;
-
-  /** A capture of `a` whose stop failed: open in Delta, owed by pi. */
-  async function owed(fake: FakeDelta, sessions: DeltaSession[]) {
-    const result = await mounted(fake, sessions);
-    const {session} = result;
-    await session.onToolCall(call('a'));
-    fake.script({capture: {stopError: disconnect}});
-    session.onToolEnd(ended('a'));
-    await waitFor(() => stopTimes(fake, 'a').length === 1, 'the stop');
-    await waitFor(() => leftover(fake).length === 0, 'it to exit');
-    // Owed once pi has its result, a moment after the process exits.
-    await waitFor(
-      () => session.status().attribution.state === 'stop_pending',
-      'the stop owed',
-    );
-    assert.deepEqual(running(fake), ['a']);
-    return result;
-  }
-
-  it('is run again, with the time the call ended (R3-7)', () =>
-    withFake(async (fake, sessions) => {
-      const {session, host} = await owed(fake, sessions);
-      assert.equal(session.status().attribution.state, 'stop_pending');
-      assert.match(
-        formatStatus(session.status()),
-        /^Edit attribution: unreliable: Delta hasn't been told that a tool call ended/m,
-      );
-      const notes = host.notes.filter((n) => /tool call ended/.test(n.message));
-      assert.equal(notes.length, 1, JSON.stringify(host.notes));
-      fake.script({});
-      host.idle = true;
-      session.onAgentSettled({aborted: false});
-      await waitFor(
-        () => session.status().attribution.state === 'on',
-        'the capture ended',
-      );
-      const times = stopTimes(fake, 'a');
-      assert.equal(times.length, 2);
-      assert.equal(times[1], times[0]);
-      assert.equal(String(captured(fake, 'a')?.endedAt), times[0]);
-      assert.deepEqual(running(fake), []);
-    }));
-
-  it('is run again when the session connects again', () =>
-    withFake(async (fake, sessions) => {
-      const {session, host} = await owed(fake, sessions);
-      host.idle = true;
-      session.onAgentSettled({aborted: false});
-      await waitFor(() => stopTimes(fake, 'a').length === 2, 'a retry');
-      await waitFor(() => retryDone(session), 'the retry to fail');
-      assert.equal(session.pause().ok, true);
-      await waitFor(() => stopTimes(fake, 'a').length === 3, 'one more');
-      await waitFor(() => retryDone(session), 'that to fail');
-      assert.deepEqual(running(fake), ['a']);
-      const before = stopTimes(fake, 'a').length;
-      fake.script({});
-      assert.equal(session.resume().ok, true);
-      await waitFor(() => running(fake).length === 0, 'the capture ended');
-      const times = stopTimes(fake, 'a');
-      assert.equal(times.length, before + 1);
-      assert.ok(times.every((t) => t === times[0]));
-    }));
-
-  it('is run again when asked while a run of it that fails is under way', () =>
-    withFake(async (fake, sessions) => {
-      const {session, host} = await owed(fake, sessions);
-      // The next stop fails after a while; any after it succeeds.
-      fake.script({
-        capture: {stopError: disconnect, stopErrorTimes: 1, stopDelayMs: 400},
-      });
-      host.idle = true;
-      session.onAgentSettled({aborted: false});
-      await waitFor(() => stopTimes(fake, 'a').length === 2, 'a retry');
-      // Asked again while that one is still running.
-      assert.equal(session.pause().ok, true);
-      await waitFor(() => running(fake).length === 0, 'the capture ended');
-      const times = stopTimes(fake, 'a');
-      assert.equal(times.length, 3);
-      assert.ok(times.every((t) => t === times[0]));
-      await waitFor(() => retryDone(session), 'the retries to settle');
-      assert.notEqual(session.status().attribution.state, 'stop_pending');
-    }));
-
-  it('is run again at shutdown, within the stop timeout', () =>
-    withFake(async (fake, sessions) => {
-      const {session} = await owed(fake, sessions);
-      fake.script({});
-      await session.shutdown();
-      sessions.length = 0;
-      assert.deepEqual(running(fake), []);
-      assert.equal(stopTimes(fake, 'a').length, 2);
-    }));
-});
-
-describe('a deltaBinary that is a wrapper script (C3)', () => {
-  /**
-   * A wrapper that runs a child instead of replacing itself with it. The
-   * child writes its pid to `started`, and `finished` 1.2 s later unless it
-   * is killed first.
-   */
-  function wrapper(fake: FakeDelta, command: string) {
-    const script = path.join(fake.root, 'wrapper.sh');
-    const child = path.join(fake.root, 'child.cjs');
-    const started = path.join(fake.root, 'started');
-    const finished = path.join(fake.root, 'finished');
-    writeFileSync(
-      child,
-      `const fs = require('node:fs');
-fs.writeFileSync(${JSON.stringify(started)}, String(process.pid));
-setTimeout(() => fs.writeFileSync(${JSON.stringify(finished)}, 'done'), 1200);
-`,
-    );
-    writeFileSync(
-      script,
-      `#!/bin/sh
-case " $* " in
-  *" ${command} "*) '${process.execPath}' '${child}' ;;
-esac
-exit 0
-`,
-      {mode: 0o700},
-    );
-    const cli = createDeltaCli({
-      binary: script,
-      source: 'pi',
-      acknowledge: 'server',
-      participateName: 'pi',
-      cwd: fake.root,
-    });
-    const childPid = () =>
-      existsSync(started) ? Number(readFileSync(started, 'utf8')) : undefined;
-    const cleanup = () => {
-      cli.close();
-      const pid = childPid();
-      if (pid && alive(pid)) process.kill(pid, 'SIGKILL');
-    };
-    return {cli, started, finished, childPid, cleanup};
-  }
-
-  it('leaves no child of it running after a capture start times out (R3-9)', () =>
-    withFake(async (fake) => {
-      const w = wrapper(fake, 'start');
-      try {
-        const capture = new EditCapture({
-          cli: w.cli,
-          enabled: true,
-          ownerPid: process.pid,
-          timing: {
-            captureStartTimeoutMs: 300,
-            captureStopTimeoutMs: 300,
-            captureMaxFailures: 3,
-          },
-          target: () => ({threadId: 'thread', externalId: 'session'}),
-          onTurnedOff: () => {},
-          onStopOwed: () => {},
-          now: Date.now,
-        });
-        await capture.start('untouched', 'write');
-        await capture.close();
-        assert.ok(existsSync(w.started), 'the child ran');
-        await waitFor(() => !alive(w.childPid() as number), 'the child killed');
-        await sleep(1400);
-        assert.ok(!existsSync(w.finished), 'the child went on running');
-      } finally {
-        w.cleanup();
-      }
-    }));
-
-  it('leaves no child of it running when pi shuts down', () =>
-    withFake(async (fake) => {
-      const w = wrapper(fake, 'status');
-      try {
-        const pending = w.cli.threadStatus('thread', 'session');
-        await waitFor(() => existsSync(w.started), 'the child started');
-        w.cli.close();
-        const result = await pending;
-        assert.equal(result.ok, false);
-        await waitFor(() => !alive(w.childPid() as number), 'the child killed');
-        await sleep(1400);
-        assert.ok(!existsSync(w.finished), 'the child went on running');
-      } finally {
-        w.cleanup();
-      }
-    }));
 });
 
 describe('the setting and status', () => {

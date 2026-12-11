@@ -1,22 +1,22 @@
 // The footer is redrawn whenever what it shows changes (S12.1), including
 // who can see the thread after sharing, unsharing, or a status read.
+
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 import type {DeltaSession} from '../session.ts';
+import {formatStatus} from '../slash.ts';
 import {
+  connected,
   FAST_TIMING,
   type FakeDelta,
+  footer,
   privateSession,
   type RecordingHost,
   simpleRun,
+  testConfig,
   waitFor,
   withFake,
 } from './helpers.ts';
-
-/** The footer as pi last drew it, not as the session would draw it now. */
-function footer(host: RecordingHost): string | undefined {
-  return host.statuses.at(-1);
-}
 
 async function synced(
   fake: FakeDelta,
@@ -130,5 +130,44 @@ describe('the footer follows the audience (R5-3)', () => {
       assert.equal(footer(host), 'Δ●');
       host.idle = true;
       session.onAgentSettled({aborted: false});
+    }));
+});
+
+describe('the footer setting', () => {
+  it('shows the state in words after the mark when set to words', async () => {
+    await withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions, {
+        config: testConfig(fake, {footer: 'words'}),
+      });
+      simpleRun(session, host, 'hello', 'hi');
+      await waitFor(
+        () =>
+          session.status().connection === 'connected' &&
+          session.status().queued === 0 &&
+          session.status().mount.state === 'mounted',
+        'synced',
+      );
+      assert.equal(session.statusLine(), 'Δ synced');
+      session.pause();
+      await waitFor(() => session.status().connection === 'paused', 'paused');
+      simpleRun(session, host, 'more', 'ok');
+      assert.match(session.statusLine() ?? '', /^Δ paused \(\d+ queued\)$/);
+    });
+  });
+});
+
+describe('a failure that can pass by itself never needs the user (R5-2)', () => {
+  it('shows that it is not connected from the first failure', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {...FAST_TIMING, retryBaseMs: 2000, retryMaxMs: 2000},
+      });
+      await connected(session);
+      assert.equal(footer(host), 'Δ●');
+      fake.script({offline: true});
+      // Before any retry: the first watch and append have just failed.
+      await waitFor(() => footer(host) === 'Δ○', 'the footer not connected');
+      assert.equal(session.status().connection, 'offline');
+      assert.doesNotMatch(formatStatus(session.status()), /Syncing: yes/);
     }));
 });

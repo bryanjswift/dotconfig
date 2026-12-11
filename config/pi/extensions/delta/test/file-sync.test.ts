@@ -1,0 +1,189 @@
+// Syncing the checkout's files: the worktree, and carrying on without it
+// (SPEC.md sections 5.5 and 5.6).
+
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
+import {
+  alive,
+  FAST_TIMING,
+  footer,
+  newSession,
+  privateSession,
+  REPO_CHECKOUT,
+  simpleRun,
+  stateFile,
+  waitFor,
+  withFake,
+} from './helpers.ts';
+
+describe('mounting', () => {
+  it('reuses the worktree bound to the checkout instead of creating another', async () => {
+    await withFake(async (fake, sessions) => {
+      const first = privateSession(fake, sessions, {sessionId: 'a'});
+      simpleRun(first.session, first.host, 'x', 'y');
+      await waitFor(
+        () => first.session.status().mount.state === 'mounted',
+        'first mount',
+      );
+      const second = privateSession(fake, sessions, {sessionId: 'b'});
+      simpleRun(second.session, second.host, 'x', 'y');
+      await waitFor(
+        () => second.session.status().mount.state === 'mounted',
+        'second mount',
+      );
+      const creates = fake
+        .calls()
+        .filter((c) => c.includes('worktree') && c.includes('create'));
+      assert.equal(creates.length, 1);
+      assert.equal(fake.state().worktrees[0]?.attached.length, 2);
+      assert.match(first.session.status().mount.reference ?? '', /^wt-2#/);
+    });
+  });
+
+  it('carries on as a conversation-only thread when the mount fails', async () => {
+    await withFake(async (fake, sessions) => {
+      fake.script({
+        mountError: {
+          code: 'worktree_conflict',
+          message: 'checkout is already bound to another worktree',
+          retryable: false,
+        },
+      });
+      const {session, host} = privateSession(fake, sessions);
+      simpleRun(session, host, 'x', 'y');
+      await waitFor(
+        () => session.status().mount.state === 'failed',
+        'mount failed',
+      );
+      assert.match(session.status().mount.reason ?? '', /already bound/);
+      await waitFor(() => session.status().queued === 0, 'drained');
+      assert.equal(session.status().connection, 'connected');
+      // Said in the footer, and once as a notice with the reason.
+      assert.equal(session.statusLine(), 'Δ◐');
+      const notices = host.notes.filter((n) =>
+        /file sync is off/.test(n.message),
+      );
+      assert.equal(notices.length, 1);
+      assert.match(notices[0]?.message ?? '', /already bound/);
+    });
+  });
+});
+
+describe('worktree binding (E2)', () => {
+  it('two sessions that list before either mounts end on the bound worktree', async () => {
+    await withFake(async (fake, sessions) => {
+      fake.script({mountDelayMs: 600});
+      const a = privateSession(fake, sessions, {sessionId: 'a'});
+      const b = privateSession(fake, sessions, {sessionId: 'b'});
+      simpleRun(a.session, a.host, 'x', 'y');
+      simpleRun(b.session, b.host, 'x', 'y');
+      await waitFor(
+        () =>
+          a.session.status().mount.state === 'mounted' &&
+          b.session.status().mount.state === 'mounted',
+        'both mounted',
+        15_000,
+      );
+      const state = fake.state();
+      const creates = fake
+        .calls()
+        .filter((c) => c.includes('worktree') && c.includes('create'));
+      assert.equal(creates.length, 2, 'both created one');
+      const ra = a.session.status().mount.reference;
+      assert.equal(ra, b.session.status().mount.reference);
+      const bound = Object.values(state.bindings ?? {});
+      assert.equal(bound.length, 1);
+      assert.ok(ra?.startsWith(`${bound[0]}#`), `${ra} vs ${bound[0]}`);
+      const attached = state.worktrees.map((w) => w.attached.length).sort();
+      assert.deepEqual(attached, [0, 2], 'the loser detached its own');
+      for (const id of ['a', 'b']) {
+        const saved = stateFile(fake, id).worktree as {reference: string};
+        assert.equal(saved.reference, ra);
+      }
+    });
+  });
+});
+
+describe('worktrees (L4)', () => {
+  it('reuses a worktree created before an exit that came before its mount was ready', async () => {
+    await withFake(async (fake, sessions) => {
+      fake.script({mountDelayMs: 1500});
+      const a = newSession(fake, {
+        checkout: REPO_CHECKOUT(fake.root),
+        pid: 3_999_940,
+      });
+      simpleRun(a.session, a.host, 'x', 'y');
+      await waitFor(
+        () =>
+          fake
+            .calls()
+            .some((c) => c.includes('mount') && c.includes('worktree')),
+        'mount started',
+      );
+      await a.session.shutdown();
+      const creates = () =>
+        fake
+          .calls()
+          .filter((c) => c.includes('worktree') && c.includes('create'));
+      assert.equal(creates().length, 1);
+      const created = fake.state().worktrees[0]?.id ?? '';
+      const {session} = privateSession(fake, sessions);
+      await waitFor(
+        () => session.status().mount.state === 'mounted',
+        'mounted',
+        15_000,
+      );
+      assert.equal(creates().length, 1, 'no second worktree');
+      assert.ok(
+        session.status().mount.reference?.startsWith(`${created}#`),
+        session.status().mount.reference,
+      );
+      assert.equal(stateFile(fake).worktreeCandidate, undefined);
+    });
+  });
+});
+
+describe('lifecycle (R15, R17, R18)', () => {
+  it('a mount that hangs is killed and counted, and gives up (R18)', async () => {
+    await withFake(async (fake, sessions) => {
+      fake.script({mountHang: true});
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {...FAST_TIMING, mountReadyTimeoutMs: 300},
+      });
+      simpleRun(session, host, 'a', 'b');
+      await waitFor(
+        () => session.status().mount.state === 'failed',
+        'mount failed',
+        15_000,
+      );
+      const pids = fake.state().pids.mount;
+      assert.ok(
+        pids.length >= 1 &&
+          pids.length <= FAST_TIMING.maxConsecutiveFailures + 1,
+      );
+      await waitFor(() => pids.every((p) => !alive(p)), 'mounts dead', 3000);
+    });
+  });
+});
+
+describe('a failure that can pass by itself never needs the user (R5-2)', () => {
+  it('starts file sync again after the mount gave up on errors that pass', () =>
+    withFake(async (fake, sessions) => {
+      // More failures than the mount's own retries.
+      fake.script({mountFailTimes: FAST_TIMING.maxConsecutiveFailures + 4});
+      const {session, host} = privateSession(fake, sessions);
+      simpleRun(session, host, 'a question', 'an answer');
+      await waitFor(
+        () => session.status().mount.state === 'failed',
+        'the mount gave up',
+      );
+      await waitFor(
+        () => session.status().mount.state === 'mounted',
+        'the mount started again',
+      );
+      assert.equal(footer(host), 'Δ●');
+      const notes = host.notes.filter((n) => /file sync/.test(n.message));
+      assert.equal(notes.length, 1, JSON.stringify(host.notes));
+      assert.match(notes[0]?.message ?? '', /pi keeps trying/);
+    }));
+});

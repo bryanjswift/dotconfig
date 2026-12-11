@@ -20,18 +20,13 @@ import {
   privateSession,
   REPO_CHECKOUT,
   type RecordingHost,
+  records,
   simpleRun,
   sleep,
   testConfig,
   waitFor,
   withFake,
 } from './helpers.ts';
-
-type Recorded = DeltaRecord & {disposition: string};
-
-function records(fake: FakeDelta): Recorded[] {
-  return fake.producer('session-1')?.records ?? [];
-}
 
 function messageId(r: DeltaRecord): string | undefined {
   return (r.update as {messageId?: string}).messageId;

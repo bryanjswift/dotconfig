@@ -13,6 +13,7 @@ import type {DeltaRecord} from '../records.ts';
 import type {DeltaSession} from '../session.ts';
 import {type SubagentRecorder, startSubagentRecorder} from '../subagents.ts';
 import {
+  alive,
   FAST_TIMING,
   type FakeDelta,
   newSession,
@@ -255,15 +256,6 @@ export function kinds(records: DeltaRecord[]): string[] {
   });
 }
 
-export function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function livePids(fake: FakeDelta, kind: 'watch' | 'append' | 'mount') {
   return fake.state().pids[kind].filter(alive);
 }
@@ -301,7 +293,7 @@ export function crash(fake: FakeDelta, parent: Parent): void {
     if (entry.session) all.push(entry.session);
   }
   for (const session of all) {
-    // biome-ignore lint/suspicious/noExplicitAny: as in rerecord.test.ts
+    // biome-ignore lint/suspicious/noExplicitAny: as `crash` in helpers.ts
     const s = session as any;
     s.store.freeze();
     s.journalBroken = true;
@@ -313,4 +305,23 @@ export function crash(fake: FakeDelta, parent: Parent): void {
   }
   // pi and every watch gone: Delta ends the subagents' running turns.
   fake.crash();
+}
+
+/** The recorder's entry for a subagent (its controller, whether closing). */
+export function entryOf(parent: Parent, sessionId: string) {
+  // biome-ignore lint/suspicious/noExplicitAny: watching the recorder's state
+  return (parent.recorder as any).entries.get(sessionId) as
+    | {session: unknown; closing: Promise<void> | undefined}
+    | undefined;
+}
+
+/** The texts a producer got recorded, in order. */
+export function recordedTexts(fake: FakeDelta, externalId: string): string[] {
+  return (fake.producer(externalId)?.records ?? [])
+    .filter((r) => r.disposition === 'recorded' && 'content' in r.update)
+    .map(
+      (r) =>
+        (r.update as {content: {type?: string; text?: string}[]}).content[0]
+          ?.text ?? '',
+    );
 }
