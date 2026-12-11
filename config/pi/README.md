@@ -58,6 +58,9 @@ The examples below assume this repository is checked out at
 pi loads each folder in `skills/` that holds a `SKILL.md`. These skills use
 pi's subagents or are about pi itself, so they live here instead of with the
 skills shared with Claude Code in [`../agents/skills`](../agents/skills).
+Skills that target both T3 Code and pi, such as `full-stop` and
+`review-loop`, live in `../agents/skills` even when they use pi's subagents,
+because T3 Code's agents load skills from there.
 
 - `council` asks Claude Fable, GPT Astra and Gemini Neon, as parallel
   subagents, for independent advice on a design decision, then reports where
