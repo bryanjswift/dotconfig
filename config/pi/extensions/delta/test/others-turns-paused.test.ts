@@ -319,7 +319,7 @@ function restThenRunTakingOver(fake: FakeDelta, thread: string): void {
   assert.equal(teammate(fake, thread)?.status, 'superseded');
 }
 
-describe('a run made while paused, resumed while the pause still sends', () => {
+describe('resumed while the pause still sends, with or without a run made while paused', () => {
   it('a run going records the rest first, without the teammate’s turn ending (S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
       try {
