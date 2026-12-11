@@ -1,6 +1,10 @@
 // Starting processes, and stopping them together with whatever they started.
 // Only processes this extension started may be stopped (SPEC.md S13.3,
 // L15.19). The timer helpers, `raceTimeout` and `sleep`, are here too.
+//
+// Not all stopping is here. `cli.ts` stops a one-shot command at its time
+// limit and when the session shuts down, and `housekeeping.ts` stops what a
+// pi that was killed left behind.
 
 import {
   type ChildProcess,

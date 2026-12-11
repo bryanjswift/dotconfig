@@ -501,7 +501,7 @@ export class DeltaSession {
   private access: string | undefined;
   private compatChecked = false;
   private nextConnectAt = 0;
-  // Timers (see the note above `raceTimeout` in cli.ts): each is cleared at
+  // Timers (see the note above `raceTimeout` in processes.ts): each is cleared at
   // shutdown, and all but `watchRestartTimer` (cleared by `teardownNow`) are
   // also unref'd, since firing late or never is harmless for them.
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
