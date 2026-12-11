@@ -503,12 +503,20 @@ function endRun(session: DeltaSession, host: RecordingHost): void {
   session.onAgentSettled({aborted: false});
 }
 
-/** Makes the next line the running `thread append` reads fail; waits for its restart. */
-async function failAppend(fake: FakeDelta): Promise<void> {
-  const appends = fake.state().pids.append.length;
-  fake.script({appendFailLines: 1});
+/**
+ * Makes the next line the running `thread append` reads fail, and waits for
+ * the session to start another, which answers as slowly.
+ */
+async function failAppend(
+  fake: FakeDelta,
+  session: DeltaSession,
+  receiptDelayMs: number,
+): Promise<void> {
+  const sender = inside(session).sender;
+  const first = sender.pid;
+  fake.script({appendFailLines: 1, receiptDelayMs});
   await waitFor(
-    () => fake.state().pids.append.length > appends,
+    () => sender.pid !== undefined && sender.pid !== first,
     'the append started again',
   );
 }
@@ -551,10 +559,10 @@ describe('a run while the rest waits for Delta’s receipts', () => {
       const {session, host, thread} = await awaitingReceipts(
         fake,
         sessions,
-        500,
+        300,
       );
       simpleRun(session, host, 'next prompt', 'next answer');
-      await failAppend(fake);
+      await failAppend(fake, session, 300);
       await receiptsIn(session);
       assert.ok(session.status().waitingForTurn, 'waiting');
       waitsForTeammate(fake, thread);
@@ -564,14 +572,14 @@ describe('a run while the rest waits for Delta’s receipts', () => {
     });
   });
 
-  it('a run still going when a failed append is started again records the rest first (S6.6)', async () => {
+  it('a run still going when a failed append is started again records the rest first, also when it ends before the receipts (S6.6)', async () => {
     await withFake(async (fake, sessions) => {
-      const {session, host} = await awaitingReceipts(fake, sessions, 500);
+      const {session, host} = await awaitingReceipts(fake, sessions, 300);
       startRun(session, host);
-      await failAppend(fake);
-      await receiptsIn(session);
-      assert.ok(!session.status().waitingForTurn, 'waiting');
+      await failAppend(fake, session, 300);
       endRun(session, host);
+      assert.notEqual(inside(session).settleFrom, undefined, 'receipts in');
+      // The teammate's turn never ends: the run alone lets the rest go.
       await allSent(session);
       restThenRun(fake);
     });
