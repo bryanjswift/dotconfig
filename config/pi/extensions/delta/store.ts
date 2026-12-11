@@ -45,7 +45,7 @@ import {
   writeSync,
 } from 'node:fs';
 import path from 'node:path';
-import {sleep} from './cli.ts';
+import {descendants, processCommands, sleep} from './cli.ts';
 import {type DeltaRecord, messageIdNumber} from './records.ts';
 
 export interface ChildRecord {
@@ -1127,6 +1127,13 @@ export interface ProcessOps extends LockOps {
    * missing or denied): then nothing can be verified, so nothing is killed.
    */
   commandLine(pid: number): Promise<string | undefined>;
+  /**
+   * What the process started, directly or not, with each one's command
+   * line; undefined when that can't be read.
+   */
+  descendants?(
+    pid: number,
+  ): Promise<{pid: number; command: string}[] | undefined>;
   kill(pid: number, signal: NodeJS.Signals): void;
 }
 
@@ -1148,6 +1155,32 @@ export const realProcessOps: ProcessOps = {
         resolve(undefined);
       }
     }),
+  descendants: (pid) =>
+    new Promise((resolve) => {
+      try {
+        execFile(
+          'ps',
+          ['-A', '-o', 'pid=,ppid=,command='],
+          {timeout: 5000, env: PS_ENV, maxBuffer: 16 * 1024 * 1024},
+          (err, stdout) => {
+            if (err) {
+              resolve(undefined);
+              return;
+            }
+            const table = String(stdout);
+            const lines = processCommands(table);
+            resolve(
+              descendants(pid, table).map((p) => ({
+                pid: p,
+                command: lines.get(p) ?? '',
+              })),
+            );
+          },
+        );
+      } catch {
+        resolve(undefined);
+      }
+    }),
   kill: (pid, signal) => {
     try {
       process.kill(pid, signal);
@@ -1157,12 +1190,55 @@ export const realProcessOps: ProcessOps = {
   },
 };
 
+/** Shells that run a `#!` script given as `<shell> [-flags] <script>`. */
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'mksh']);
+
+/** The arguments after `binary` when `text` runs it directly, or undefined. */
+function runsBinary(text: string, binary: string): string | undefined {
+  if (path.isAbsolute(binary) && text.startsWith(`${binary} `)) {
+    return text.slice(binary.length);
+  }
+  const space = text.search(/\s/);
+  const exe = space < 0 ? text : text.slice(0, space);
+  if (path.basename(exe) !== path.basename(binary)) return undefined;
+  return space < 0 ? '' : text.slice(space);
+}
+
+/**
+ * The arguments after `binary` when `text` is a shell running it as a
+ * script, as the system starts a `deltaBinary` that is a `#!/bin/sh`
+ * wrapper: `<shell> [-flags] <binary> <args>`. Not with `-c` or `-s`, where
+ * what follows isn't a script. A `binary` given as an absolute path must
+ * be the script's path exactly, since the system passes it on as given.
+ */
+function runsScript(text: string, binary: string): string | undefined {
+  const space = text.search(/\s/);
+  if (space < 0) return undefined;
+  const shell = text.slice(0, space);
+  if (!SHELLS.has(path.basename(shell))) return undefined;
+  let rest = text.slice(space).trimStart();
+  for (;;) {
+    const flag = /^(-[A-Za-z]+|--)(\s+|$)/.exec(rest);
+    if (!flag) break;
+    if (flag[1] !== '--' && /[cs]/.test(flag[1] as string)) return undefined;
+    rest = rest.slice(flag[0].length);
+    if (flag[1] === '--') break;
+  }
+  if (path.isAbsolute(binary)) {
+    return rest.startsWith(`${binary} `)
+      ? rest.slice(binary.length)
+      : undefined;
+  }
+  return runsBinary(rest, binary);
+}
+
 /**
  * Whether `command` (a `ps` command line) is the `delta` child recorded in
  * `child`. PIDs are reused, so only an exact match may be stopped: the
- * executable is the configured binary, the arguments hold `thread watch`
- * (or `thread append`, or `worktree mount`) as adjacent words, and they
- * hold the thread ID (or worktree reference) the child was started with.
+ * executable is the configured binary, or a shell running it as a script
+ * (`runsScript`); the arguments hold `thread watch` (or `thread append`, or
+ * `worktree mount`) as adjacent words, and they hold the thread ID (or
+ * worktree reference) the child was started with.
  */
 export function isDeltaChild(
   command: string,
@@ -1170,17 +1246,8 @@ export function isDeltaChild(
   child: ChildRecord,
 ): boolean {
   const text = command.trim();
-  let exe: string;
-  let rest: string;
-  if (path.isAbsolute(binary) && text.startsWith(`${binary} `)) {
-    exe = binary;
-    rest = text.slice(binary.length);
-  } else {
-    const space = text.search(/\s/);
-    exe = space < 0 ? text : text.slice(0, space);
-    rest = space < 0 ? '' : text.slice(space);
-  }
-  if (path.basename(exe) !== path.basename(binary)) return false;
+  const rest = runsBinary(text, binary) ?? runsScript(text, binary);
+  if (rest === undefined) return false;
   const args = rest.trim().split(/\s+/);
   const [first, second] =
     child.kind === 'watch'
@@ -1233,14 +1300,29 @@ export async function stopOrphans(
       gone.add(child.pid);
       continue;
     }
+    // What it started (a wrapper script's `delta`), listed before it is
+    // stopped: once it has exited they are no longer found under it.
+    const started = (await ops.descendants?.(child.pid)) ?? [];
     ops.kill(child.pid, 'SIGTERM');
+    for (const s of started) ops.kill(s.pid, 'SIGTERM');
     killed.push(child.pid);
-    if (!(await waitGone(child.pid, ops, 1000, signal))) {
+    const deadline = Date.now() + 1000;
+    let stopped = await waitGone(child.pid, ops, 1000, signal);
+    if (!stopped) {
       if (signal?.aborted) break;
       ops.kill(child.pid, 'SIGKILL');
-      if (!(await waitGone(child.pid, ops, 500, signal))) continue;
+      stopped = await waitGone(child.pid, ops, 500, signal);
     }
-    gone.add(child.pid);
+    for (const s of started) {
+      if (signal?.aborted) break;
+      const left = Math.max(0, deadline - Date.now());
+      if (await waitGone(s.pid, ops, left, signal)) continue;
+      // Killed only while it is still the process that was found.
+      if ((await ops.commandLine(s.pid)) === s.command) {
+        ops.kill(s.pid, 'SIGKILL');
+      }
+    }
+    if (stopped) gone.add(child.pid);
   }
   return {killed, gone};
 }

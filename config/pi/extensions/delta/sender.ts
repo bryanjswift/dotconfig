@@ -128,6 +128,11 @@ export class Sender {
     return this.child?.pid;
   }
 
+  /** SIGTERM to the child and what it started, at once; for `process` exit. */
+  killNow(): void {
+    this.child?.killNow('SIGTERM');
+  }
+
   /** Whether it can send: a child running, or a restart scheduled. */
   get canSend(): boolean {
     return (

@@ -81,8 +81,17 @@ export interface LineChild {
   /** Writes to stdin (only for children started with stdin). */
   write(data: string): void;
   endInput(): void;
+  /**
+   * Signals the child and what it started (a wrapper script's `delta`),
+   * found when it is first killed: each such process is signalled again
+   * only while its command line is the one it had then.
+   */
   kill(signal?: NodeJS.Signals): void;
+  /** `kill`, listing what it started synchronously; for `process` exit. */
+  killNow(signal: NodeJS.Signals): void;
   alive(): boolean;
+  /** Whether something it started, found by `kill`, is still running. */
+  startedAlive(): boolean;
   readonly exited: Promise<ChildExit>;
 }
 
@@ -358,6 +367,64 @@ export function descendants(pid: number, table: string): number[] {
 }
 
 const PS_ARGS = ['-A', '-o', 'pid=,ppid='];
+const PS_COMMAND_ARGS = ['-A', '-o', 'pid=,ppid=,command='];
+
+/** `pid -> command` from a table as `ps -A -o pid=,ppid=,command=` prints it. */
+export function processCommands(table: string): Map<number, string> {
+  const found = new Map<number, string>();
+  for (const line of table.split('\n')) {
+    const match = /^\s*(\d+)\s+\d+\s+(.*)$/.exec(line);
+    if (match) found.set(Number(match[1]), (match[2] ?? '').trim());
+  }
+  return found;
+}
+
+/** The process table, or '' where `ps` can't run; `sync` for exit. */
+function processTable(sync: boolean, done: (table: string) => void): void {
+  if (process.platform === 'win32') {
+    done('');
+    return;
+  }
+  if (sync) {
+    let table = '';
+    try {
+      table = execFileSync('ps', PS_COMMAND_ARGS, {
+        encoding: 'utf8',
+        timeout: 2000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+    } catch {
+      // only the child, then
+    }
+    done(table);
+    return;
+  }
+  try {
+    execFile(
+      'ps',
+      PS_COMMAND_ARGS,
+      {timeout: 2000, maxBuffer: 16 * 1024 * 1024},
+      (_err, stdout) => {
+        try {
+          done(String(stdout ?? ''));
+        } catch {
+          // never escape
+        }
+      },
+    );
+  } catch {
+    done('');
+  }
+}
+
+function pidExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
 
 /**
  * Kills `child` and whatever it started: a `deltaBinary` that is a wrapper
@@ -913,12 +980,63 @@ export function spawnLineChild(
       write() {},
       endInput() {},
       kill() {},
+      killNow() {},
       alive: () => false,
+      startedAlive: () => false,
       exited,
     };
   }
 
   const proc = child;
+  // What the child started, with each one's command line when found: a
+  // process is signalled only while it still has that command line, so a
+  // PID reused since is left alone.
+  const started = new Map<number, string>();
+  // Not yet reaped, so its PID is still its own. `done` comes later, once
+  // its output is closed too, which what it started may hold open.
+  const running = () => proc.exitCode === null && proc.signalCode === null;
+  const signalTree = (signal: NodeJS.Signals, table: string) => {
+    const now = processCommands(table);
+    // Listed before the child is signalled: what it started is no longer
+    // found under it once it has exited. Never once it has exited, since
+    // its PID may then be another process's.
+    if (running() && proc.pid !== undefined) {
+      for (const pid of descendants(proc.pid, table)) {
+        const command = now.get(pid);
+        if (command !== undefined && !started.has(pid)) {
+          started.set(pid, command);
+        }
+      }
+    }
+    try {
+      if (running()) proc.kill(signal);
+    } catch {
+      // gone
+    }
+    for (const [pid, command] of started) {
+      if (now.get(pid) !== command) {
+        started.delete(pid); // exited, or not known to be the same process
+        continue;
+      }
+      try {
+        process.kill(pid, signal);
+      } catch {
+        started.delete(pid);
+      }
+    }
+  };
+  const killTreeOf = (signal: NodeJS.Signals, sync: boolean) => {
+    if (proc.pid === undefined || process.platform === 'win32') {
+      try {
+        if (!done) proc.kill(signal);
+      } catch {
+        // gone
+      }
+      return;
+    }
+    if (!running() && started.size === 0) return;
+    processTable(sync, (table) => signalTree(signal, table));
+  };
   proc.on('error', (err) => {
     // Spawn failure (ENOENT). 'close' may or may not follow.
     setImmediate(() =>
@@ -976,23 +1094,27 @@ export function spawnLineChild(
       }
     },
     kill(signal: NodeJS.Signals = 'SIGTERM') {
-      try {
-        if (!done) proc.kill(signal);
-      } catch {
-        // ignore
-      }
+      killTreeOf(signal, false);
+    },
+    killNow(signal: NodeJS.Signals) {
+      killTreeOf(signal, true);
     },
     alive: () => !done,
+    startedAlive: () => [...started.keys()].some(pidExists),
     exited,
   };
 }
 
-/** SIGTERM, then SIGKILL if it hasn't exited after `graceMs`. */
+/**
+ * SIGTERM to the child and what it started, then SIGKILL to whatever of
+ * them hasn't exited after `graceMs`.
+ */
 export async function stopChild(
   child: LineChild | undefined,
   graceMs: number,
 ): Promise<void> {
   if (!child?.alive()) return;
+  const deadline = Date.now() + graceMs;
   child.kill('SIGTERM');
   const exited = await raceTimeout(
     child.exited.then(() => true),
@@ -1002,6 +1124,15 @@ export async function stopChild(
   if (!exited && child.alive()) {
     child.kill('SIGKILL');
     await raceTimeout(child.exited, 500, undefined);
+  }
+  // A wrapper script may exit at once and leave its `delta` stopping.
+  while (child.startedAlive() && Date.now() < deadline) {
+    await sleep(25);
+  }
+  if (child.startedAlive()) {
+    child.kill('SIGKILL');
+    const until = Date.now() + 500;
+    while (child.startedAlive() && Date.now() < until) await sleep(25);
   }
 }
 

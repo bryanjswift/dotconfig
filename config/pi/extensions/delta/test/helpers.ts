@@ -125,6 +125,22 @@ export class FakeDelta {
     chmodSync(this.binary, 0o755);
   }
 
+  /**
+   * A `deltaBinary` that is a wrapper script: `/bin/sh` runs the fake as its
+   * child instead of replacing itself with it, so killing the script alone
+   * leaves the fake running (live report, S13.3). The fake's PIDs in
+   * `state().pids` are the children's.
+   */
+  wrapper(): string {
+    const file = path.join(this.root, 'bin', 'delta-wrapper');
+    writeFileSync(
+      file,
+      `#!/bin/sh\nFAKE_DELTA_DIR='${this.dir}' '${process.execPath}' '${fakeScript}' "$@"\n`,
+    );
+    chmodSync(file, 0o755);
+    return file;
+  }
+
   script(value: Record<string, unknown>): void {
     writeFileSync(path.join(this.dir, 'script.json'), JSON.stringify(value));
   }

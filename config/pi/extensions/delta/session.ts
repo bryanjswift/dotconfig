@@ -699,13 +699,13 @@ export class DeltaSession {
     this.guard(() => this.onParentChanged());
 
   private readonly exitBackstop = () => {
-    for (const pid of [this.sender?.pid, this.watch?.pid, this.mount?.pid]) {
-      if (pid) {
-        try {
-          process.kill(pid, 'SIGTERM');
-        } catch {
-          // gone
-        }
+    // With whatever each started (a wrapper script's `delta`), listed with
+    // `ps` only for a child still there.
+    for (const part of [this.sender, this.watch, this.mount]) {
+      try {
+        part?.killNow();
+      } catch {
+        // exiting anyway
       }
     }
   };

@@ -397,7 +397,7 @@ as Delta intends, and a notice says so; the pi session still has it.
 | `recordSubagents`      | `true`      | Records each subagent as a child thread of the session's thread. See [Subagents](#subagents). |
 | `streamIntervalMs`     | `1000`      | How often a reply is sent while it streams, at most. 0 sends it only when it ends.            |
 | `participateName`      | `"pi"`      | The name collaborators see for this session.                                                  |
-| `deltaBinary`          | `"delta"`   | The `delta` executable to run.                                                                |
+| `deltaBinary`          | `"delta"`   | The `delta` executable to run, or a wrapper script that runs it.                              |
 | `stateDir`             | `"delta"`   | Where journals and state go, relative to `~/.pi/agent`.                                       |
 | `shutdownFlushMs`      | `15000`     | How long exiting pi waits for queued records to be acknowledged. 0 to 300000.                 |
 | `journalRetentionDays` | `30`        | Days without changes after which a never-shared session's journal is deleted. At least 1.     |

@@ -10,11 +10,15 @@ import {FakeDelta} from './helpers.ts';
 const child = path.join(import.meta.dirname, 'exit-child.ts');
 
 /** Milliseconds from `shutdown()` resolving to the process exiting. */
-function exitLag(kind: string, fake: FakeDelta): Promise<number> {
+function exitLag(
+  kind: string,
+  fake: FakeDelta,
+  binary = fake.binary,
+): Promise<number> {
   return new Promise((resolve, reject) => {
     const proc = spawn(
       process.execPath,
-      [child, kind, fake.binary, fake.stateDir, fake.root],
+      [child, kind, binary, fake.stateDir, fake.root],
       {stdio: ['ignore', 'pipe', 'pipe']},
     );
     let out = '';
@@ -63,6 +67,42 @@ describe('pi can exit right after shutdown (L1/V3)', () => {
       try {
         const lag = await exitLag(kind, fake);
         assert.ok(lag < 1000, `exited ${lag} ms after shutdown`);
+      } finally {
+        fake.cleanup();
+      }
+    });
+  }
+});
+
+/** The fake's long-lived processes still running. */
+function fakeAlive(fake: FakeDelta): number[] {
+  const {pids} = fake.state();
+  return [...pids.watch, ...pids.append, ...pids.mount].filter((pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+describe('pi exits with a deltaBinary that is a wrapper script (R5-5)', () => {
+  for (const kind of ['synced', 'exit-now']) {
+    it(`stops what the wrapper started (${kind})`, async () => {
+      const fake = new FakeDelta();
+      try {
+        const lag = await exitLag(kind, fake, fake.wrapper());
+        assert.ok(lag < 1000, `exited ${lag} ms after shutdown`);
+        const until = Date.now() + 2000;
+        while (fakeAlive(fake).length > 0 && Date.now() < until) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        assert.deepEqual(
+          fakeAlive(fake),
+          [],
+          JSON.stringify(fake.state().pids),
+        );
       } finally {
         fake.cleanup();
       }

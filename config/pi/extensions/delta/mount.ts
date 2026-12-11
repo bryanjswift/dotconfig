@@ -114,6 +114,11 @@ export class MountManager {
     return this.child?.pid;
   }
 
+  /** SIGTERM to the child and what it started, at once; for `process` exit. */
+  killNow(): void {
+    this.child?.killNow('SIGTERM');
+  }
+
   /** The running mount child, for the state file. */
   get childInfo(): {pid: number; reference: string} | undefined {
     const pid = this.child?.alive() ? this.child.pid : undefined;

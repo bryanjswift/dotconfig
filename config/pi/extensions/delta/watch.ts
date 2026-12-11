@@ -154,6 +154,11 @@ export class ThreadWatch {
     return this.child?.pid;
   }
 
+  /** SIGTERM to the child and what it started, at once; for `process` exit. */
+  killNow(): void {
+    this.child?.killNow('SIGTERM');
+  }
+
   get alive(): boolean {
     return this.child?.alive() ?? false;
   }

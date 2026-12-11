@@ -5,7 +5,9 @@
 //
 // Arguments: <case> <fake binary> <state dir> <checkout root>, where <case>
 // is `synced`, `manual`, `paused` or `offline` (synced, then Delta can't be
-// reached and a turn is queued while the session tries to reconnect).
+// reached and a turn is queued while the session tries to reconnect), or
+// `exit-now` (synced, then `process.exit()` without `shutdown()`, as when pi
+// ends on an error: only the exit backstop stops the `delta` processes).
 
 import {writeFileSync} from 'node:fs';
 import path from 'node:path';
@@ -78,7 +80,12 @@ session.onMessageEnd({
 host.idle = true;
 session.onAgentSettled({aborted: false});
 
-if (kind === 'synced' || kind === 'paused' || kind === 'offline') {
+if (
+  kind === 'synced' ||
+  kind === 'paused' ||
+  kind === 'offline' ||
+  kind === 'exit-now'
+) {
   await until(
     () =>
       session.status().queued === 0 &&
@@ -101,5 +108,9 @@ if (kind === 'offline') {
   session.onAgentSettled({aborted: false});
   await new Promise((r) => setTimeout(r, 500));
 }
-await session.shutdown();
-process.stdout.write('shutdown-done\n');
+if (kind === 'exit-now') {
+  process.stdout.write('shutdown-done\n', () => process.exit(0));
+} else {
+  await session.shutdown();
+  process.stdout.write('shutdown-done\n');
+}

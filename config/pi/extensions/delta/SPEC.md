@@ -378,7 +378,7 @@ When requirements conflict, the earlier one wins.
   opens any session, those of the session it opens before it connects, and
   only processes this extension started are ever stopped. A command that is
   stopped is stopped with whatever it started, so a `deltaBinary` may be a
-  wrapper script.
+  wrapper script (limit: L15.19).
 - **S13.4** `/reload`, `/new`, `/resume` and `/fork` leave exactly one set of
   `delta` processes for the session that is then current.
 - **S13.5** No error in the extension may reach pi as an uncaught error.
@@ -471,15 +471,19 @@ say that they exist.
   (S11.7) and its edits are attributed to no tool call. A subagent starts
   only from a reply of the session's model, which comes later than that, so
   this isn't expected to happen.
+- **L15.19** pi finds what a `deltaBinary` wrapper script started only when
+  it stops the wrapper. After pi was killed, the next pi recognises a
+  process it left only while that process is the wrapper itself, run by
+  `sh`, `bash`, `dash`, `zsh`, `ksh` or `mksh` as a `#!` line runs it. A
+  `delta` whose wrapper has already exited, or whose wrapper is in another
+  language, can't then be told apart from one somebody else runs, so it is
+  left running.
 
 ## 16. Where the code doesn't yet meet this document
 
-Kept current until empty. As of 2026-12-10, all found in the run against
-Delta described in section 17:
-
-- **S13.3** With a `deltaBinary` that is a wrapper script, the `delta thread
-  watch` it started outlives pi, and the next pi doesn't stop it either.
-  Commands that time out are stopped with what they started.
+Kept current until empty. As of 2026-12-10 it is empty: what the run
+against Delta described in section 17 found is fixed, though not yet
+checked against Delta again.
 
 ## 17. What has been checked against Delta itself
 
