@@ -561,13 +561,13 @@ export class DeltaSession {
    */
   private settleFrom: number | undefined;
   /**
-   * A run of its own that will be sent (`sendableRun`) started while
-   * `settleFrom` was set, or was open when this `thread append` started. It
-   * follows whatever those receipts lead to recording again and takes over
-   * anyway, so the wait that follows them ends (`checkGuard`), also once the
-   * run has settled. A run held by a pause doesn't count. Set afresh
-   * whenever a `thread append` starts, also after one failed, and cleared
-   * when the receipts are in or sending stops.
+   * Set only while `settleFrom` is: a run of its own that will be sent and
+   * comes after the records awaiting receipts (`runAfterSettle`) started, or
+   * was open when this `thread append` started. It follows whatever those
+   * records lead to recording again and takes over anyway, so the wait that
+   * follows them ends (`checkGuard`), also once the run has settled. Decided
+   * afresh whenever a `thread append` starts; cleared when the receipts are
+   * in or sending stops.
    */
   private runWhileSettling = false;
   /** This producer's turn as Delta last reported it (watch `ready`, `producer.turn`). */
@@ -943,9 +943,7 @@ export class DeltaSession {
       this.store.state.openTurn = {sequence, superseded: false};
       this.announced.clear();
       this.save();
-      if (this.settleFrom !== undefined && this.sendableRun() !== undefined) {
-        this.runWhileSettling = true;
-      }
+      if (this.runAfterSettle()) this.runWhileSettling = true;
       // A run of its own takes over whatever turn is running anyway, so
       // what waits to be recorded again goes ahead of it now.
       this.checkGuard();
@@ -2215,8 +2213,7 @@ export class DeltaSession {
     if (from === undefined || this.store.ackedThrough < from - 1) return;
     this.settleFrom = undefined;
     try {
-      // A run that started meanwhile releases the wait this may set.
-      this.reopenEndedTurns();
+      this.reopenEndedTurns(); // `runWhileSettling` may end the wait it sets
     } finally {
       this.runWhileSettling = false;
     }
@@ -2367,14 +2364,21 @@ export class DeltaSession {
     return open.sequence;
   }
 
+  /** pi's run will be sent and comes after what awaits receipts. */
+  private runAfterSettle(): boolean {
+    const run = this.sendableRun();
+    return run !== undefined && run >= (this.settleFrom ?? Infinity);
+  }
+
   /**
    * Opens the wait set by `reopenEndedTurns` or `guardBacklog` once nobody
    * else's turn can be taken over: the watch reports no turn running, or
    * pi's own run (which takes over anyway) comes after the records waiting,
-   * or started while they waited for receipts (`runWhileSettling`). A run
-   * held by a pause is never sent, so it takes nothing over. After a
-   * refusal only a watch started since counts: the one running then may
-   * not have reported the turn that caused it yet, and is replaced.
+   * or started while they waited for receipts, or was open after them when
+   * a `thread append` started (`runWhileSettling`). A run held by a pause
+   * takes nothing over until `/delta resume` releases it. After a refusal
+   * only a watch started since counts: the one running then may not have
+   * reported the turn that caused it yet, and is replaced.
    */
   private checkGuard(): void {
     const state = this.store.state;
@@ -2626,10 +2630,9 @@ export class DeltaSession {
         // not be in Delta: a turn it starts waits like a backlog's (S6.6).
         starting: () =>
           this.guard(() => {
-            // Only a run open now counts: one that ended while an append
-            // failed waits like the rest.
-            this.runWhileSettling =
-              this.settleFrom !== undefined && this.sendableRun() !== undefined;
+            // At each start (a connection's first, or after a failure or a
+            // rejection) only a run open now counts; one that has ended waits.
+            this.runWhileSettling = this.runAfterSettle();
             this.guardBacklog(this.deltaHasThrough() + 1);
           }),
       },

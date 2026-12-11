@@ -577,6 +577,56 @@ describe('a run while the rest waits for Delta’s receipts', () => {
     });
   });
 
+  it('a run Delta had before the connection was lost releases nothing once it has ended (S6.6)', async () => {
+    await withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions);
+      await connected(session);
+      const thread = session.status().threadId as string;
+      const s = inside(session);
+      host.idle = false;
+      session.onAgentStart();
+      await waitFor(
+        () => s.store.drained && turn(fake)?.status === 'running',
+        "pi's turn running in Delta",
+      );
+      // Its answer is handed to appends that fail until sending gives up.
+      fake.script({appendFailLines: 1000});
+      session.onMessageEnd(answer('handed answer'));
+      await waitFor(
+        () => session.status().connection !== 'connected',
+        'sending given up',
+      );
+      fake.script({receiptDelayMs: 600});
+      session.resume();
+      await waitFor(
+        () =>
+          session.status().connection === 'connected' &&
+          s.settleFrom !== undefined,
+        'reconnected, waiting for the receipt',
+      );
+      assert.ok(s.store.state.openTurn.sequence < s.settleFrom, 'run handed');
+      // The run ends in pi, then a teammate takes its turn over in Delta.
+      host.idle = true;
+      session.onAgentSettled({aborted: false});
+      fake.teammateTurn(thread, 'running');
+      await waitFor(
+        () => s.producerTurn?.status === 'superseded',
+        'the takeover seen',
+      );
+      assert.deepEqual(dispositions(fake, 'handed answer'), [], 'answered');
+      await receiptsIn(session);
+      assert.ok(session.status().waitingForTurn, 'waiting');
+      assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
+      assert.deepEqual(dispositions(fake, 'handed answer'), ['fenced']);
+      fake.teammateTurn(thread, 'idle');
+      await drained(session);
+      assert.deepEqual(dispositions(fake, 'handed answer'), [
+        'fenced',
+        'recorded',
+      ]);
+    });
+  });
+
   it('a run made while paused releases nothing, also once it has ended (S6.6, S9.1)', async () => {
     await withFake(async (fake, sessions) => {
       const {session, host, thread} = await awaitingReceipts(
