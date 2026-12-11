@@ -61,8 +61,6 @@
 // Delta is capturing the tool's edits by then (`capture.ts`). Teardown and
 // shutdown end every capture while the checkout is still mounted.
 
-import {realpathSync} from 'node:fs';
-import path from 'node:path';
 import {type Attribution, type CaptureTarget, EditCapture} from './capture.ts';
 import {
   type CliResult,
@@ -89,7 +87,6 @@ import {
   type ProcessOps,
   realProcessOps,
   removeStaleJournals,
-  savedChildState,
   stopOrphans,
 } from './housekeeping.ts';
 import {
@@ -120,6 +117,9 @@ import {
   withMessageId,
 } from './records.ts';
 import {ReplyStream} from './reply.ts';
+import type {Role} from './role.ts';
+import {SessionRole} from './role-session.ts';
+import {SubagentRole} from './role-subagent.ts';
 import {backoff, type Receipt, Sender} from './sender.ts';
 import {type ShareHost, shareThread, unshareThread} from './share.ts';
 import {
@@ -394,36 +394,6 @@ export function startDeltaSession(
   return new DeltaSession(options);
 }
 
-/**
- * Whether a session is a subagent's: its state says it was recorded as one
- * (`ChildThreadState`), or its file is where the subagents package keeps its
- * subagents' sessions. A subagent that was never recorded has no state, so
- * the state alone can't tell. pi's own forks also name a parent session in
- * their header, so the header doesn't count.
- */
-function isSubagentSession(stateDir: string, options: SessionOptions): boolean {
-  if (savedChildState(stateDir, options.sessionId)) return true;
-  const dir = options.subagentSessionsDir;
-  if (!dir || !options.sessionFile) return false;
-  return isInside(realPath(dir), realPath(path.dirname(options.sessionFile)));
-}
-
-function realPath(file: string): string {
-  try {
-    return realpathSync(file);
-  } catch {
-    return path.resolve(file);
-  }
-}
-
-function isInside(root: string, file: string): boolean {
-  const relative = path.relative(root, file);
-  return (
-    relative === '' ||
-    (!relative.startsWith('..') && !path.isAbsolute(relative))
-  );
-}
-
 /** Codes that are about the thread, not one record: never tombstone for these. */
 const THREAD_LEVEL_CODES = new Set([
   'not_shared',
@@ -459,6 +429,8 @@ export class DeltaSession {
   private readonly stderr: (line: string) => void;
   private host: Host | undefined;
   private readonly child: ChildOptions | undefined;
+  /** What differs between a session's controller and a subagent's (`role.ts`). */
+  private readonly role: Role;
   /** This session's side of recording its subagents (`subagent-link.ts`). */
   private readonly link: SubagentLink;
   /** A subagent's `worktree attach` is running. */
@@ -472,7 +444,7 @@ export class DeltaSession {
 
   private readonly ownerPid: number | undefined;
   private inert: boolean;
-  /** A subagent's session opened on its own (`isSubagentSession`). */
+  /** A subagent's session opened on its own (`Role.openedOnItsOwn`). */
   private readonly subagentSession: boolean;
   /** Shutdown has stopped everything (or is forcing it). Set by `markStopped`. */
   private stopped = false;
@@ -656,6 +628,20 @@ export class DeltaSession {
       notifyOnce: (key, message, level) => this.notifyOnce(key, message, level),
       reportError: (context, err) => this.reportError(context, err),
     });
+    // The one place that tells a subagent's controller from a session's.
+    const child = options.child;
+    this.role = child
+      ? new SubagentRole({store: () => this.store}, child.parent.link)
+      : new SessionRole(
+          {exitBackstop: this.exitBackstop},
+          {
+            stateDir: this.config.stateDir,
+            sessionId: options.sessionId,
+            sessionFile: options.sessionFile,
+            cwd: options.cwd,
+            subagentSessionsDir: options.subagentSessionsDir,
+          },
+        );
     this.pid = options.pid ?? process.pid;
     this.ops = options.processOps ?? realProcessOps;
     this.nowFn = options.now ?? Date.now;
@@ -668,10 +654,7 @@ export class DeltaSession {
         source: this.config.source,
         acknowledge: this.config.acknowledge,
         participateName: this.config.participateName,
-        // A subagent may work in a checkout of its own that pi removes when
-        // it is cancelled, before its records are sent: its commands run
-        // where its parent's do. Nothing of a subagent's needs its own.
-        cwd: options.child ? options.child.parent.link.cwd() : options.cwd,
+        cwd: this.role.commandCwd,
       });
     this.store = new SessionStore(this.config.stateDir, options.sessionId);
     this.capture = new EditCapture({
@@ -732,8 +715,7 @@ export class DeltaSession {
     // nor mounted; and one that was never recorded must not get a thread
     // now. Decided before the lock or the state is touched, so a recorded
     // subagent's state stays exactly as its parent left it.
-    this.subagentSession =
-      !this.child && isSubagentSession(this.config.stateDir, options);
+    this.subagentSession = this.role.openedOnItsOwn();
     if (this.subagentSession) {
       this.inert = true;
       this.ownerPid = undefined;
@@ -804,8 +786,7 @@ export class DeltaSession {
     // Before anything connects: a `thread append` left running could still
     // deliver records, and a watch keeps the old turn running.
     this.ownOrphansStopped = this.stopOwnOrphans();
-    // A subagent's children are stopped by the backstop of `subagents.ts`.
-    if (!this.child) process.on('exit', this.exitBackstop);
+    this.role.guardExit();
 
     if (this.sessionName) this.recordTitle(this.sessionName);
     this.refreshStatusLine();
@@ -990,11 +971,7 @@ export class DeltaSession {
       if (this.inert || this.stopped) return;
       switch (message.role) {
         case 'user': {
-          // A subagent's prompts come from the session that started it.
-          const update = userMessageUpdate(
-            message,
-            this.child?.parent.link.externalId(),
-          );
+          const update = userMessageUpdate(message, this.role.promptSender());
           if (!update) return;
           // Until a superseded run settles, a message pi delivers belongs to
           // that run: it carries the old turn, so Delta fences it.
@@ -2006,15 +1983,7 @@ export class DeltaSession {
       open,
       state.titleSent,
     );
-    const child = state.child;
-    if (child) {
-      // A new producer is a new child thread, under the parent's thread of
-      // now and without the old one's worktree: forgotten in the same save
-      // that starts the generation.
-      child.id = undefined;
-      child.worktree = undefined;
-      child.parentThread = undefined;
-    }
+    this.role.newGeneration(); // in the same save that starts it
     this.store.startGeneration(
       state.generation + 1,
       renumbered.records,
@@ -3431,7 +3400,7 @@ export class DeltaSession {
       clearTimeout(this.saveTimer);
       for (const w of this.ackWaiters) w.resolve(false);
       this.ackWaiters = [];
-      process.off('exit', this.exitBackstop);
+      this.role.close();
       this.child?.parent.link.unlisten(this.parentChanged);
       this.withHost((host) => host.setStatus(undefined));
       this.host = undefined;
@@ -3461,14 +3430,7 @@ export class DeltaSession {
     // after it; resuming the session sends it again.
     this.retryMarks();
     if (this.unmarked.size > 0) return true;
-    const child = this.child;
-    // Where the parent can't send, its subagents can't either.
-    if (child?.parent.link.cannotSend()) return true;
-    if (child && !this.store.state.threadId) {
-      // Waiting for the parent's thread helps only while the parent waits.
-      const parent = child.parent.link;
-      if (!parent.threadId() && parent.givesUp()) return true;
-    }
+    if (this.role.parentGivesUp()) return true;
     const state = this.store.state;
     if (state.paused && !this.pausePending) return !this.sender;
     if (!this.mode) return true;

@@ -23,6 +23,9 @@ tool's own `--help` output are fine to use.
 | ----------------------- | ------------------------------------------------------------------------------------------ |
 | `index.ts`              | Wiring only: pi events in, calls to the controller out.                                    |
 | `session.ts`            | The controller for one session: connecting, the thread, sending, sharing, pausing, status. |
+| `role.ts`               | What differs between a session's controller and a subagent's, asked wherever they differ.  |
+| `role-session.ts`       | That difference for a pi session's own controller.                                         |
+| `role-subagent.ts`      | That difference for a recorded subagent's controller: its child thread and its setup.      |
 | `reply.ts`              | Recording the model's reply: streaming it while it is written, then the finished message.  |
 | `footer.ts`             | The footer's text, from a plain description of the session's state.                        |
 | `share.ts`              | `/delta share` and `/delta unshare` once the thread exists, and what they report.          |
