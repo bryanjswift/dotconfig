@@ -1,0 +1,10 @@
+{
+  "issue": 10,
+  "title": "Split cli.ts by concern",
+  "baseTests": {
+    "waived": "The split moves what the tests import out of cli.ts and leaves no file that only re-exports, so the branch's tests can't load against the new code unchanged. The gate still requires every existing test to be present and passing, and accepts a changed test file only when nothing but its imports changed or its diff has been read."
+  },
+  "require": {
+    "maxLines": { "cli.ts": 750 }
+  }
+}

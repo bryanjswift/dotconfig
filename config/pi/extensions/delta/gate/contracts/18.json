@@ -1,0 +1,8 @@
+{
+  "issue": 18,
+  "title": "An answer about the old thread is applied after the session moves to a new one",
+  "require": {
+    "failsOnBase": true,
+    "defectGone": ["S12.2, S6.7"]
+  }
+}
