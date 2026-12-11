@@ -13,7 +13,7 @@
   },
   "ack": {
     "config/pi/extensions/delta/test/slash.test.ts": "da755efd7effec92",
-    "config/pi/extensions/delta/test/subagent-recording.test.ts": "ab9b4ee88aa7a3fe"
+    "config/pi/extensions/delta/test/subagent-recording.test.ts": "d3f0c8ca047a25a3"
   },
   "review": {
     "head": "3646d0b5f2d67b97f080a057f89cc45b16932a35",
