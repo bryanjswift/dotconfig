@@ -16,6 +16,7 @@ import {
   connected,
   cutShort,
   dispositions,
+  drained,
   EXPECTED,
   FAST_TIMING,
   type FakeDelta,
@@ -635,6 +636,57 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         await waitFor(() => session.status().waitingForTurn, 'waiting again');
         waitsForTeammate(fake, thread);
         await newRunLetsRestGo(fake, session, host, 2);
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('a run going when the append is started again, with the turn that waits already in Delta, records that turn first once resumed (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        // Delta stores pi's first run but prints no receipt, and the watch
+        // doesn't say so: the run waits once the append is started again.
+        fake.script({watchTurnHeld: true});
+        const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+        assert.equal(await session.connect(), true);
+        await drained(session);
+        const thread = session.status().threadId as string;
+        const s = inside(session);
+        fake.script({watchTurnHeld: true, silentReceipts: true});
+        startRun(session, host);
+        const first = s.store.state.openTurn.sequence as number;
+        endRun(session, host);
+        await waitFor(() => turn(fake)?.status === 'finished', 'run stored');
+        fake.teammateTurn(thread, 'running');
+        await appendStartedAgain(session);
+        assert.equal(s.store.state.guardFrom, first);
+        // A watch started now reports what Delta has of this session.
+        const lost = s.watch;
+        process.kill(lost.pid as number, 'SIGKILL');
+        await waitFor(
+          () =>
+            s.watch !== undefined &&
+            s.watch !== lost &&
+            s.readyProducer?.nextSequence > s.store.state.sentThrough,
+          'a watch reporting the run stored',
+        );
+        assert.equal(session.pause().ok, true);
+        await waitFor(() => s.pauseDraining, 'the pause draining');
+        host.idle = false;
+        session.onAgentStart();
+        session.onMessageEnd({role: 'user', content: 'held prompt'});
+        heldAndWaiting(session);
+        // Nothing after what Delta has starts a turn but the held run.
+        await appendStartedAgain(session);
+        session.onMessageEnd(answer('held answer'));
+        host.idle = true;
+        session.onAgentSettled({aborted: false});
+        assert.equal(session.resume().ok, true);
+        assert.equal(s.store.state.guardFrom, undefined, 'still waiting');
+        fake.script({});
+        await allSent(session);
+        assert.equal(teammate(fake, thread)?.status, 'superseded');
+        assert.ok(recordedAt(fake, 'held answer') >= 0, 'the run recorded');
       } finally {
         fake.script({});
       }
