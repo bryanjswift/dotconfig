@@ -1,0 +1,9 @@
+{
+  "issue": 12,
+  "title": "Separate subagent recording from the Delta session class",
+  "require": {
+    "maxLines": {
+      "session.ts": 3400
+    }
+  }
+}
