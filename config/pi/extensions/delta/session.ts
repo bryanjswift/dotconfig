@@ -1570,7 +1570,6 @@ export class DeltaSession {
     else this.setConn(this.sendingAllowed() ? 'idle' : 'manual');
   }
 
-  /** Retries a one-shot command on retryable errors (the app cold-starting). */
   /**
    * Runs a one-shot command, trying again on retryable errors while the
    * session runs and `current` (when given) holds: a command about a thread
