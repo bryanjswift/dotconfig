@@ -577,10 +577,11 @@ Kept current until empty. As of 2026-12-12:
   after the pause can be recorded, and one whose run starts after the resume
   not.
 - **S6.2** When `thread watch` keeps exiting right after it becomes ready,
-  the waits between tries to bring it back don't only grow. From the
-  session's start, a watch that has stayed up for 30 seconds, or `/delta
-  resume`, the session restarts the watch six times while it counts itself
-  connected, after waits that double from half a second to 16 seconds;
+  the waits between tries to bring it back don't only grow. In a session
+  that hasn't had to reconnect since it started, since a watch last stayed
+  up for 30 seconds, or since `/delta resume`, the session restarts the
+  watch six times while it counts itself connected, after waits that
+  double from half a second to 16 seconds;
   then it goes offline and tries to reconnect after waits that start again
   from half a second and double, capped at a minute. Seen only with a
   stand-in whose watch exits that way.
