@@ -460,7 +460,8 @@ describe('a one-shot command run by a wrapper script', () => {
         const table = execFileSync(
           'ps',
           ['-A', '-o', commands ? 'pid=,ppid=,command=' : 'pid=,ppid='],
-          {encoding: 'utf8', maxBuffer: 16 * 1024 * 1024},
+          // A `ps` that doesn't end fails the test instead of holding it.
+          {encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 10_000},
         );
         setTimeout(() => setImmediate(() => done(table)), 0);
         queueMicrotask(() =>
