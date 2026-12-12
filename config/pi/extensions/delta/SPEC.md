@@ -597,15 +597,18 @@ Kept current until empty. As of 2026-12-12:
   stand-in whose watch exits that way.
 - **S13.1, S13.2** pi's exit from a syncing session can wait on Delta
   beyond `shutdownFlushMs`, and take longer than the wait of S6.4. Before
-  that wait, and after it for any that failed, pi waits for the `delta`
-  commands that end the captures of tool calls for edit attribution
-  (section 10), within their own time limits. After it, pi waits for the
-  step under way and stops the session's `delta` processes and commands,
-  which can take seconds when one doesn't end as soon as it is asked to.
-  In print and JSON mode, which in pi 1.9.1 end without `process.exit()`
-  and so wait for every child process to end, pi also waits for a one-shot
-  `delta` command that shutdown sent only SIGTERM until it ends, and for a
-  read of the process table still under way after shutdown: one begun when
+  that wait begins, pi waits for the `delta` commands of the captures of
+  tool calls for edit attribution (section 10) to end: those under way,
+  those that end the captures still open, and one more try at each end
+  that failed earlier. One that reaches its time limit is killed then and
+  still waited for until it has ended. After the wait of S6.4, pi waits
+  for the step under way and stops the session's `delta` processes and
+  commands, which can take seconds when one doesn't end as soon as it is
+  asked to. In print and JSON mode, which in pi 1.9.1 end without
+  `process.exit()`, so that pi ends only once nothing it started is left
+  running or pending, pi also waits for a one-shot `delta` command that
+  shutdown sent only SIGTERM until it ends, and for any read of the
+  process table still under way after shutdown, such as one begun when
   shutdown stops again a `thread append` that an earlier stop hadn't
   finished with, or when a file-sync mount that never became ready, and
   was still running after its stop, reaches its time limit for becoming
