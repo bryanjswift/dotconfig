@@ -52,12 +52,13 @@
 // unacknowledged (checked afresh each time round, since a replaced record or
 // a new generation can add records), and a session without a thread connects
 // until it has one while a recorded subagent waits for it (`threadOwed`),
-// within `shutdownFlushMs`, giving up at once when waiting can't help
-// (signed out, an error, offline, paused, or never shared). Records waiting for nobody else to be running a turn don't
-// count while the watch reports one running, nor, from `shutdownStateWaitMs`
-// after the wait began, while the thread's state is unreported (`flushable`).
-// Only then does it stop the sender, then the watch and mount. Whatever is
-// left is reported on stderr and sent when the session is resumed.
+// within `shutdownFlushMs`, giving up at once when waiting can't help (signed
+// out, an error, offline, paused, or never shared). Records waiting for
+// nobody else to be running a turn don't count while the watch reports one
+// running, nor, from `shutdownStateWaitMs` after the wait began, while the
+// thread's state is unreported (`flushable`). Only then does it stop the
+// sender, then the watch and mount. Whatever is left is reported on stderr
+// and sent when the session is resumed.
 //
 // A recorded subagent's controller (`subagents.ts`) is this class too. What
 // differs between it and a session's is asked of the controller's role
