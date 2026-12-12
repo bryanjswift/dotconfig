@@ -214,14 +214,17 @@ describe('a session where no subagents package is found', () => {
     withGlobalRegistry(undefined, () =>
       withFake(async (fake, sessions) => {
         const earlier = startParent(fake, sessions, {pid: 3_999_970});
-        await parentReady(earlier);
-        // Delta stops answering appends for a while.
-        fake.script({receiptDelayMs: 5000});
-        new Subagent('child-1', earlier.root)
-          .load(earlier.registry)
-          .run('Offline task', 'Answer that waits');
-        await sleep(200);
-        await shutdown(earlier);
+        try {
+          await parentReady(earlier);
+          // Delta stops answering appends for a while.
+          fake.script({receiptDelayMs: 5000});
+          new Subagent('child-1', earlier.root)
+            .load(earlier.registry)
+            .run('Offline task', 'Answer that waits');
+          await sleep(200);
+        } finally {
+          await shutdown(earlier);
+        }
         assert.match(earlier.stderr.join('\n'), /not sent/);
         fake.killLiveChildren();
         fake.script({});
@@ -262,10 +265,14 @@ describe('a session where no subagents package is found', () => {
           stderr: (l) => said.push(l),
           commands: noCommands,
         });
-        assert.ok(recorder, 'the recorder started');
-        const registry = sharedRegistry();
-        assert.deepEqual([...registry.keys()], [registryKey('session-1')]);
-        await recorder.shutdown();
+        let registry: Registry | undefined;
+        try {
+          assert.ok(recorder, 'the recorder started');
+          registry = sharedRegistry();
+          assert.deepEqual([...registry.keys()], [registryKey('session-1')]);
+        } finally {
+          await recorder?.shutdown();
+        }
         assert.equal(registry.size, 0, 'no factory left');
         assert.equal(
           process.listenerCount('exit'),
