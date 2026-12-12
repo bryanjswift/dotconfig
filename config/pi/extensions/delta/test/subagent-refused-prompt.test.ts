@@ -96,10 +96,14 @@ function submittedAgain(child: Subagent): void {
   child.emit('input', {text: PROMPT, source: 'extension'});
 }
 
-/** The run of a prompt already submitted (`submittedAgain`) starts and ends. */
-function ran(child: Subagent, answer: string): void {
+/** The run of a prompt already submitted (`submittedAgain`) starts. */
+function runStarts(child: Subagent): void {
   child.idle = false;
   child.emit('agent_start');
+}
+
+/** The run that has started (`runStarts`) goes on and ends. */
+function runEnds(child: Subagent, answer: string): void {
   const user = {role: 'user', content: PROMPT};
   child.emit('message_start', {message: user});
   child.emit('message_end', {message: user});
@@ -131,11 +135,12 @@ function decision(parent: Parent, sessionId: string): unknown {
 /**
  * Nothing of the subagent exists in Delta or on this computer. Called once
  * the parent has shut down. A subagent that was wrongly recorded has had its
- * controller started as its run's events reached it, or as they were replayed
- * when the mode became known, and the controller writes its state file and
- * journals `agent_start` as it starts, without waiting on anything: the first
- * check fails then however slow the machine is. Shutdown also tries to send
- * its records, within a limit, which the other two checks would show.
+ * controller made as its run's events reached it, or as they were replayed
+ * when the mode became known. The controller saves its state file as it is
+ * made and journals the run's start when `agent_start` reaches it, neither
+ * waiting on Delta: the first check fails then however slow the machine or
+ * `delta` is. The other two show a thread or a `delta` command for it, where
+ * it got that far before shutdown gave up.
  */
 function assertNothingOf(fake: FakeDelta, sessionId: string): void {
   assert.deepEqual(stateFiles(fake, sessionId), [], 'no state or journal');
@@ -247,7 +252,7 @@ describe('a subagent whose prompt pi refuses before the session knows its mode, 
         assert.equal(
           child.callTool('call-1', 'read', {path: 'README.md'}),
           undefined,
-          'pi runs the tool at once',
+          'Delta adds no wait',
         );
         child.toolEnd('call-1', 'read', 'contents');
 
@@ -370,7 +375,10 @@ describe('a subagent whose prompt pi refuses, prompted again with a pause or res
         submittedAgain(child);
         assert.equal(decision(parent, 'child-1'), undefined);
         assert.equal(parent.session.pause().message, 'Delta paused.');
-        ran(child, 'Said after the pause');
+        runStarts(child);
+        // Decided as the run starts, not at a later event of it.
+        assert.equal(decision(parent, 'child-1'), 'skip');
+        runEnds(child, 'Said after the pause');
         assert.equal(decision(parent, 'child-1'), 'skip');
         await shutdown(parent);
 
@@ -395,7 +403,10 @@ describe('a subagent whose prompt pi refuses, prompted again with a pause or res
         submittedAgain(child);
         assert.equal(decision(parent, 'child-1'), undefined);
         assert.equal(parent.session.resume().ok, true);
-        ran(child, 'Said after the resume');
+        runStarts(child);
+        // Decided as the run starts, not at a later event of it.
+        assert.equal(decision(parent, 'child-1'), 'record');
+        runEnds(child, 'Said after the resume');
         await assertRecorded(fake, parent, 'Said after the resume');
         assert.deepEqual(parent.notes, []);
       });
