@@ -81,8 +81,7 @@ export function descendants(pid: number, table: string): number[] {
   return found;
 }
 
-const PS_ARGS = ['-A', '-o', 'pid=,ppid='];
-const PS_COMMAND_ARGS = ['-A', '-o', 'pid=,ppid=,command='];
+const PS_ARGS = ['-A', '-o', 'pid=,ppid=,command='];
 
 /** `pid -> command` from a table as `ps -A -o pid=,ppid=,command=` prints it. */
 export function processCommands(table: string): Map<number, string> {
@@ -94,41 +93,49 @@ export function processCommands(table: string): Map<number, string> {
   return found;
 }
 
-/** The process table, or '' where `ps` can't run; `sync` for exit. */
-function processTable(sync: boolean, done: (table: string) => void): void {
-  if (process.platform === 'win32') {
-    done('');
-    return;
-  }
-  if (sync) {
-    let table = '';
+/**
+ * Reads the process table, as `ps -A -o pid=,ppid=,command=` prints it, and
+ * calls `done` once with it, or with '' where it can't be read. The one the
+ * extension uses is `readProcessTable`; a test can give the CLI another.
+ */
+export type ProcessTableReader = (done: (table: string) => void) => void;
+
+/** Runs `ps`, which is killed after two seconds. */
+export const readProcessTable: ProcessTableReader = (done) => {
+  const end = (table: string) => {
     try {
-      table = execFileSync('ps', PS_COMMAND_ARGS, {
-        encoding: 'utf8',
-        timeout: 2000,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      });
+      done(table);
     } catch {
-      // only the child, then
+      // never escape
     }
-    done(table);
+  };
+  if (process.platform === 'win32') {
+    end('');
     return;
   }
   try {
     execFile(
       'ps',
-      PS_COMMAND_ARGS,
+      PS_ARGS,
       {timeout: 2000, maxBuffer: 16 * 1024 * 1024},
-      (_err, stdout) => {
-        try {
-          done(String(stdout ?? ''));
-        } catch {
-          // never escape
-        }
-      },
+      (_err, stdout) => end(String(stdout ?? '')),
     );
   } catch {
-    done('');
+    end('');
+  }
+};
+
+/** The process table read synchronously, or '' where it can't be; for exit. */
+function processTableNow(): string {
+  if (process.platform === 'win32') return '';
+  try {
+    return execFileSync('ps', PS_ARGS, {
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  } catch {
+    return ''; // only the process, then
   }
 }
 
@@ -141,60 +148,69 @@ function pidExists(pid: number): boolean {
   }
 }
 
-/**
- * Kills `child` and whatever it started: a `deltaBinary` that is a wrapper
- * script may run the CLI as its child rather than replace itself with it.
- * The processes are listed before any is killed, since a process whose
- * parent died is no longer found under it. Where they can't be listed (no
- * `ps`), only `child` is killed. `sync` lists them before returning, for
- * shutdown.
- */
-export function killTree(
+/** Reaped: from here on its PID may be another process's. */
+const hasExited = (child: ChildProcess) =>
+  child.exitCode !== null || child.signalCode !== null;
+
+/** `signal` to `child` and to `pids`, as far as each is still there. */
+function sendTo(
   child: ChildProcess,
+  pids: number[],
   signal: NodeJS.Signals,
-  sync = false,
 ): void {
-  const pid = child.pid;
-  const kill = (table: string) => {
-    const pids = pid === undefined ? [] : descendants(pid, table);
+  try {
+    child.kill(signal);
+  } catch {
+    // gone
+  }
+  for (const p of pids) {
     try {
-      child.kill(signal);
+      process.kill(p, signal);
     } catch {
       // gone
     }
-    for (const p of pids) {
-      try {
-        process.kill(p, signal);
-      } catch {
-        // gone
-      }
-    }
-  };
-  if (pid === undefined || process.platform === 'win32') {
-    kill('');
-    return;
   }
-  if (sync) {
-    let table = '';
-    try {
-      table = execFileSync('ps', PS_ARGS, {
-        encoding: 'utf8',
-        timeout: 2000,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      });
-    } catch {
-      // only the child, then
-    }
-    kill(table);
-    return;
-  }
-  try {
-    execFile('ps', PS_ARGS, {timeout: 2000}, (_err, stdout) =>
-      kill(String(stdout ?? '')),
-    );
-  } catch {
-    kill('');
-  }
+}
+
+/**
+ * Signals a one-shot command and whatever it started: a `deltaBinary` that
+ * is a wrapper script may run the CLI as its child rather than replace
+ * itself with it. Those are found with `read` before any is signalled,
+ * since a process whose parent died is no longer found under it. Nothing is
+ * signalled once the command is known to have exited, whether before the
+ * read or by the time it returns, since its PID may be another process's by
+ * then. Where `ps` can't run, the command alone is signalled. Resolves once
+ * the signal has been sent or isn't to be.
+ */
+export async function signalCommand(
+  child: ChildProcess,
+  signal: NodeJS.Signals,
+  read: ProcessTableReader,
+): Promise<void> {
+  if (hasExited(child)) return;
+  const pid = child.pid;
+  const table =
+    pid === undefined
+      ? ''
+      : await new Promise<string>((resolve) => {
+          try {
+            read(resolve);
+          } catch {
+            resolve('');
+          }
+        });
+  if (hasExited(child)) return;
+  sendTo(child, pid && table ? descendants(pid, table) : [], signal);
+}
+
+/** `signalCommand`, reading the process table synchronously: for shutdown. */
+export function signalCommandNow(
+  child: ChildProcess,
+  signal: NodeJS.Signals,
+): void {
+  if (hasExited(child)) return;
+  const pid = child.pid;
+  sendTo(child, pid ? descendants(pid, processTableNow()) : [], signal);
 }
 
 /**
@@ -214,7 +230,8 @@ export function cwdMissing(cwd: string | undefined): DeltaError | undefined {
 /**
  * Spawns a child directly (no shell, so `delta thread watch` sees pi as its
  * parent) with stdout piped. Every callback is guarded: an exception here
- * would otherwise reach pi's uncaughtException handler and exit pi.
+ * would otherwise reach pi's uncaughtException handler and exit pi. `read`
+ * reads the process table for its signals.
  */
 export function spawnLineChild(
   binary: string,
@@ -222,6 +239,7 @@ export function spawnLineChild(
   cwd: string | undefined,
   withStdin: boolean,
   handlers: LineHandlers,
+  read: ProcessTableReader = readProcessTable,
 ): LineChild {
   let child: ChildProcess | undefined;
   let done = false;
@@ -318,7 +336,8 @@ export function spawnLineChild(
       return;
     }
     if (!running() && started.size === 0) return;
-    processTable(sync, (table) => signalTree(signal, table));
+    if (sync) signalTree(signal, processTableNow());
+    else read((table) => signalTree(signal, table));
   };
   proc.on('error', (err) => {
     // Spawn failure (ENOENT). 'close' may or may not follow.

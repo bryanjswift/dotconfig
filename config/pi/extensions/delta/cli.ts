@@ -16,9 +16,12 @@ import {
 } from './delta-output.ts';
 import {
   cwdMissing,
-  killTree,
   type LineChild,
   type LineHandlers,
+  type ProcessTableReader,
+  readProcessTable,
+  signalCommand,
+  signalCommandNow,
   spawnLineChild,
 } from './processes.ts';
 
@@ -170,6 +173,8 @@ export interface CliOptions {
   cwd?: string;
   /** Per one-shot command. */
   timeoutMs?: number;
+  /** How the process table is read; `readProcessTable` unless a test says. */
+  processTable?: ProcessTableReader;
 }
 
 // ---------------------------------------------------------------------------
@@ -188,6 +193,7 @@ export const ONE_SHOT_TIMEOUT_MS = 60_000;
 export function createDeltaCli(options: CliOptions): DeltaCli {
   const {binary, source} = options;
   const timeout = options.timeoutMs ?? ONE_SHOT_TIMEOUT_MS;
+  const read = options.processTable ?? readProcessTable;
 
   // One-shot commands in flight, so shutdown can stop them.
   const inflight = new Set<ChildProcess>();
@@ -218,22 +224,22 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
         return;
       }
       let child: ChildProcess | undefined;
-      // Killed at the time limit with whatever it started (`killTree`).
+      // Killed at the time limit with whatever it started
+      // (`signalCommand`, which signals none once it has exited).
       let timedOut = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       // Stopped by its caller (`OneShotStop`); both cleared once it exits.
       let aborted = false;
       let killTimer: ReturnType<typeof setTimeout> | undefined;
-      // Not sent to one that has exited: its PID may be another's by then.
-      const exited = (c: ChildProcess) =>
-        c.exitCode !== null || c.signalCode !== null;
       const onAbort = () => {
-        if (!child || exited(child)) return;
+        if (!child || child.exitCode !== null || child.signalCode !== null) {
+          return;
+        }
         const started = child;
         aborted = true;
-        killTree(started, 'SIGTERM');
+        void signalCommand(started, 'SIGTERM', read);
         killTimer = setTimeout(() => {
-          if (!exited(started)) killTree(started, 'SIGKILL');
+          void signalCommand(started, 'SIGKILL', read);
         }, stop?.graceMs ?? 0);
       };
       try {
@@ -328,7 +334,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       const started = child;
       timer = setTimeout(() => {
         timedOut = true;
-        killTree(started, limit.killSignal);
+        void signalCommand(started, limit.killSignal, read);
       }, limit.timeoutMs);
       timer.unref?.();
     });
@@ -448,6 +454,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       options.cwd,
       withStdin,
       handlers,
+      read,
     );
 
   return {
@@ -604,7 +611,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
 
     close() {
       closed = true;
-      for (const child of inflight) killTree(child, 'SIGTERM', true);
+      for (const child of inflight) signalCommandNow(child, 'SIGTERM');
       inflight.clear();
     },
 

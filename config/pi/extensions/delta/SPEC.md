@@ -622,11 +622,8 @@ Kept current until empty. As of 2026-12-12:
 - **S13.3** pi can signal processes this extension didn't start, once a
   process ID it holds has passed to another process. To stop a one-shot
   `delta` command it reads the process table and then signals each process
-  listed under the command's ID. At the command's time limit and at shutdown
-  it doesn't first check that the command is still running; when file sync
-  stops it checks only before the read. If the command has exited and its ID
-  has been reused by the time of the read, those processes are the new
-  one's. What a long-lived child started is signalled again by ID while a
+  listed under the command's ID.
+  What a long-lived child started is signalled again by ID while a
   process with that ID has the command line it had when found, so one that
   has taken the ID with the same command line is signalled too. Any ID read
   from the process table can also be reused before it is signalled. And the
