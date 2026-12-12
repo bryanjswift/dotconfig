@@ -168,15 +168,25 @@ describe('a mount that fails', () => {
     withFake(async (fake, sessions) => {
       // More failures than the mount's own retries.
       fake.script({mountFailTimes: FAST_TIMING.maxConsecutiveFailures + 4});
-      const {session, host} = privateSession(fake, sessions);
+      // A mount slow to become ready is rightly stopped and tried again
+      // once it misses its limit, which isn't what this test is about: the
+      // limit is longer than the test's two waits together, so a machine
+      // that slow ends in the test's own wait.
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {...FAST_TIMING, mountReadyTimeoutMs: 150_000},
+      });
       // What the session's current mount reports, each time it reports it
       // (`lastMount`), with the mount that reported it and what the session
-      // then shows in its status: the session shows `failed` only until it
-      // starts a new mount, which a test reading the status now and then
-      // can miss.
+      // shows in its status once it has dealt with the report: the session
+      // shows `failed` only until it starts a new mount, which a test
+      // reading the status now and then can miss. The status is read in a
+      // microtask, once the session's handler of the report has returned
+      // and before any timer can run, so before the restart it schedules,
+      // a timer of at least `retryBaseMs`: anyone reading the status in
+      // that time sees the same.
       const s = inside(session);
       assert.ok(Object.hasOwn(s, 'lastMount'), 'the session has no lastMount');
-      const reported: {state: string; mount: unknown; shown: string}[] = [];
+      const reported: {state: string; mount: unknown; shown?: string}[] = [];
       let last = s.lastMount;
       Object.defineProperty(s, 'lastMount', {
         configurable: true,
@@ -185,10 +195,13 @@ describe('a mount that fails', () => {
         set: (value: {state: string}) => {
           last = value;
           if (s.mount?.state !== value.state) return; // one let go of
-          reported.push({
+          const report: (typeof reported)[number] = {
             state: value.state,
             mount: s.mount,
-            shown: session.status().mount.state,
+          };
+          reported.push(report);
+          queueMicrotask(() => {
+            report.shown = session.status().mount.state;
           });
         },
       });
