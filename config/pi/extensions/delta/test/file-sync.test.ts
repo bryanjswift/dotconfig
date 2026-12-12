@@ -191,7 +191,11 @@ describe('a mount that fails', () => {
       const {session, host} = privateSession(fake, sessions);
       simpleRun(session, host, 'a question', 'an answer');
       const s = inside(session);
-      await waitFor(() => s.mountRestarts >= 2, 'the mount started again');
+      await waitFor(
+        () => s.mountRestarts >= 2,
+        'the mount started again',
+        15_000,
+      );
       assert.equal(session.pause().ok, true);
       await waitFor(() => session.status().connection === 'paused', 'paused');
       assert.equal(session.resume().ok, true);

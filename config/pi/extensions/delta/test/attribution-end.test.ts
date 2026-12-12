@@ -184,12 +184,13 @@ describe('a stop that fails', () => {
       await waitFor(() => stopTimes(fake, 'a').length === 2, 'a retry');
       await waitFor(() => retryDone(session), 'the retry to fail');
       assert.equal(session.pause().ok, true);
-      await waitFor(() => stopTimes(fake, 'a').length === 3, 'one more');
-      await waitFor(() => retryDone(session), 'that to fail');
-      // Stopped, so that the resume connects afresh.
+      // Stopped, so that the resume connects afresh. The pause ran the stop
+      // again as it stopped, and that failed too.
       await waitFor(() => session.status().connection === 'paused', 'paused');
+      assert.ok(retryDone(session), 'a retry still running');
       assert.deepEqual(running(fake), ['a']);
       const before = stopTimes(fake, 'a').length;
+      assert.ok(before > 2, 'not run again by the pause');
       fake.script({});
       assert.equal(session.resume().ok, true);
       await waitFor(() => running(fake).length === 0, 'the capture ended');
