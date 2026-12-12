@@ -592,8 +592,8 @@ Kept current until empty. As of 2026-12-12:
   restarts the watch while it counts itself connected, from the restarted
   watch being ready until its exit is handled; and when a try to reconnect
   gets as far as connected, from then until the watch's exit is handled.
-  It shows not connected throughout such a moment while `thread append`
-  has lost Delta and not yet heard from it again. Seen only with a
+  It shows not connected throughout such a moment while the session
+  still counts `thread append` as having lost Delta. Seen only with a
   stand-in whose watch exits that way.
 - **S13.1, S13.2** pi's exit from a syncing session can wait on Delta
   beyond `shutdownFlushMs`, and take longer than the wait of S6.4. Before
