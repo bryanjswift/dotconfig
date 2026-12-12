@@ -26,6 +26,7 @@ import {
   type FakeDelta,
   newSession,
   REPO_CHECKOUT,
+  simpleRun,
   sleep,
   testConfig,
   waitFor,
@@ -72,15 +73,15 @@ const unreadable: Commands = () => {
 };
 
 /**
- * Runs `fn` as in a process where `pi-shared`'s map is `existing`, or hasn't
- * been made, and puts back what was there.
+ * Runs `fn` as in a process where what is under `pi-shared`'s symbol is
+ * `existing`, or nothing is, and puts back what was there.
  */
 async function withGlobalRegistry(
-  existing: Registry | undefined,
+  existing: unknown,
   fn: () => Promise<void>,
 ): Promise<void> {
   const saved = shared[SYMBOL];
-  if (existing) shared[SYMBOL] = existing;
+  if (existing !== undefined) shared[SYMBOL] = existing;
   else delete shared[SYMBOL];
   try {
     await fn();
@@ -213,14 +214,17 @@ describe('a session where no subagents package is found', () => {
     withGlobalRegistry(undefined, () =>
       withFake(async (fake, sessions) => {
         const earlier = startParent(fake, sessions, {pid: 3_999_970});
-        await parentReady(earlier);
-        // Delta stops answering appends for a while.
-        fake.script({receiptDelayMs: 5000});
-        new Subagent('child-1', earlier.root)
-          .load(earlier.registry)
-          .run('Offline task', 'Answer that waits');
-        await sleep(200);
-        await shutdown(earlier);
+        try {
+          await parentReady(earlier);
+          // Delta stops answering appends for a while.
+          fake.script({receiptDelayMs: 5000});
+          new Subagent('child-1', earlier.root)
+            .load(earlier.registry)
+            .run('Offline task', 'Answer that waits');
+          await sleep(200);
+        } finally {
+          await shutdown(earlier);
+        }
         assert.match(earlier.stderr.join('\n'), /not sent/);
         fake.killLiveChildren();
         fake.script({});
@@ -261,10 +265,14 @@ describe('a session where no subagents package is found', () => {
           stderr: (l) => said.push(l),
           commands: noCommands,
         });
-        assert.ok(recorder, 'the recorder started');
-        const registry = sharedRegistry();
-        assert.deepEqual([...registry.keys()], [registryKey('session-1')]);
-        await recorder.shutdown();
+        let registry: Registry | undefined;
+        try {
+          assert.ok(recorder, 'the recorder started');
+          registry = sharedRegistry();
+          assert.deepEqual([...registry.keys()], [registryKey('session-1')]);
+        } finally {
+          await recorder?.shutdown();
+        }
         assert.equal(registry.size, 0, 'no factory left');
         assert.equal(
           process.listenerCount('exit'),
@@ -296,6 +304,7 @@ describe('a session whose recording of subagents never starts', () => {
           commands: packageCommands,
         });
         assert.equal(recorder, undefined);
+        assert.equal(shared[SYMBOL], undefined, 'no registry was made');
         assert.equal(
           subagentsLine(formatStatus(session.status())),
           'Subagents: not recorded in this session',
@@ -303,6 +312,202 @@ describe('a session whose recording of subagents never starts', () => {
       }),
     ));
 });
+
+describe('a session whose recorder of subagents throws as it starts', () => {
+  /** A registry whose `set` throws, as one that something foreign made may. */
+  class Refusing extends Map<string, ExtensionFactory> {
+    override set(): this {
+      throw new Error('registry is read-only');
+    }
+  }
+
+  it('says why subagents are not recorded and what to do, and keeps syncing (S11.11, S12.2, S12.4)', () =>
+    withFake(async (fake, sessions) => {
+      const checkout = root(fake);
+      const {session, host} = newSession(fake, {
+        sessionFile: PARENT_FILE,
+        checkout: REPO_CHECKOUT(checkout),
+      });
+      sessions.push(session);
+      const stderr: string[] = [];
+      const listeners = process.listenerCount('exit');
+      let recorder: ReturnType<typeof startSubagentRecorder>;
+      assert.doesNotThrow(() => {
+        recorder = startSubagentRecorder({
+          parent: session,
+          config: testConfig(fake),
+          sessionId: 'session-1',
+          sessionFile: PARENT_FILE,
+          cwd: checkout,
+          notify: () => {},
+          stderr: (l) => stderr.push(l),
+          registry: new Refusing(),
+          commands: packageCommands,
+        });
+      }, 'starting the recorder');
+      assert.equal(recorder, undefined);
+      assert.equal(
+        subagentsLine(formatStatus(session.status())),
+        'Subagents: not recorded in this session: recording subagents failed to start (Error: registry is read-only). Start pi again, and if it keeps failing set recordSubagents to false in delta.json',
+      );
+      assert.deepEqual(stderr, [
+        'Delta: recording subagents failed to start (Error: registry is read-only)',
+      ]);
+      assert.equal(process.listenerCount('exit'), listeners);
+      // The session itself records as it does without subagents.
+      simpleRun(session, host, 'A prompt', 'An answer');
+      await waitFor(
+        () =>
+          session.status().connection === 'connected' &&
+          session.status().queued === 0,
+        'the session connected and sent its records',
+      );
+      assert.ok(session.status().threadId, 'the session has a thread');
+      assert.equal(session.status().error, undefined);
+    }));
+
+  it('says so even when what was thrown has no text (S11.11)', () =>
+    withFake(async (fake, sessions) => {
+      /** A registry whose `set` throws a value that can't be made a string. */
+      class Throwing extends Map<string, ExtensionFactory> {
+        override set(): this {
+          throw Object.create(null);
+        }
+      }
+      const {session} = newSession(fake, {sessionFile: PARENT_FILE});
+      sessions.push(session);
+      const stderr: string[] = [];
+      let recorder: ReturnType<typeof startSubagentRecorder>;
+      assert.doesNotThrow(() => {
+        recorder = startSubagentRecorder({
+          parent: session,
+          config: testConfig(fake),
+          sessionId: 'session-1',
+          sessionFile: PARENT_FILE,
+          cwd: fake.root,
+          notify: () => {},
+          stderr: (l) => stderr.push(l),
+          registry: new Throwing(),
+          commands: packageCommands,
+        });
+      }, 'starting the recorder');
+      assert.equal(recorder, undefined);
+      assert.equal(
+        subagentsLine(formatStatus(session.status())),
+        'Subagents: not recorded in this session: recording subagents failed to start (an error that has no text). Start pi again, and if it keeps failing set recordSubagents to false in delta.json',
+      );
+      assert.deepEqual(stderr, [
+        'Delta: recording subagents failed to start (an error that has no text)',
+      ]);
+    }));
+});
+
+describe('a session where what stands in the registry’s place is not a map', () => {
+  /** An object that looks enough like a map to be written to. */
+  const calls: unknown[][] = [];
+  const mapLike = {
+    set: (...args: unknown[]) => calls.push(args),
+    get: () => undefined,
+    delete: () => false,
+  };
+  const cases: [string, () => unknown, string][] = [
+    ['a plain object', () => ({}), 'Object'],
+    ['a Set', () => new Set(['x']), 'Set'],
+    ['a string', () => 'registry', 'string'],
+    ['an object with the methods of a map', () => mapLike, 'Object'],
+  ];
+  for (const [what, make, type] of cases) {
+    it(`leaves ${what} as it is, records nothing, and says what to do (S11.12, S12.2, S12.4)`, () => {
+      calls.length = 0;
+      const foreign = make();
+      const before = foreign instanceof Set ? [...foreign] : undefined;
+      return withGlobalRegistry(foreign, () =>
+        withFake(async (fake, sessions) => {
+          const {session} = newSession(fake, {sessionFile: PARENT_FILE});
+          sessions.push(session);
+          const stderr: string[] = [];
+          const listeners = process.listenerCount('exit');
+          const recorder = startSubagentRecorder({
+            parent: session,
+            config: testConfig(fake),
+            sessionId: 'session-1',
+            sessionFile: PARENT_FILE,
+            cwd: fake.root,
+            notify: () => {},
+            stderr: (l) => stderr.push(l),
+            commands: packageCommands,
+          });
+          // A recorder that started all the same would leave its listener.
+          await recorder?.shutdown();
+          assert.equal(recorder, undefined);
+          assert.equal(shared[SYMBOL], foreign, 'the same value is there');
+          assert.deepEqual(calls, [], 'nothing was written to it');
+          if (foreign instanceof Set) assert.deepEqual([...foreign], before);
+          const reason = `another extension stored a value of type ${type}, not a Map, under Symbol.for('@nicknisi/pi-shared/child-extensions'), where the subagents package keeps the extensions its subagents load; it was left as it is`;
+          assert.equal(
+            subagentsLine(formatStatus(session.status())),
+            `Subagents: not recorded in this session: ${reason}. Update or remove the extension that stored it, then start pi again`,
+          );
+          assert.deepEqual(stderr, [`Delta: ${reason}`]);
+          assert.equal(process.listenerCount('exit'), listeners);
+        }),
+      );
+    });
+  }
+
+  it('says so through the entry file, and leaves the value as it is (S11.12, S12.2)', async () => {
+    const foreign = {made: 'by another extension'};
+    let held: unknown;
+    const result = await startedWith(
+      'registry-8',
+      foreign,
+      packageCommands,
+      () => {
+        held = shared[SYMBOL];
+      },
+    );
+    assert.match(
+      result.line ?? '',
+      /^Subagents: not recorded in this session: .*type Object, not a Map, under Symbol\.for\('@nicknisi\/pi-shared\/child-extensions'\).*\. Update or remove the extension/,
+    );
+    assert.equal(held, foreign);
+    assert.equal(result.during, undefined, 'no map was made');
+    assert.deepEqual(foreign, {made: 'by another extension'});
+  });
+
+  it('makes the registry where null stands, as pi-shared does (S11.1)', () =>
+    withGlobalRegistry(null, () =>
+      withFake(async (fake, sessions) => {
+        const {session} = newSession(fake, {sessionFile: PARENT_FILE});
+        sessions.push(session);
+        const recorder = startSubagentRecorder({
+          parent: session,
+          config: testConfig(fake),
+          sessionId: 'session-1',
+          sessionFile: PARENT_FILE,
+          cwd: fake.root,
+          notify: () => {},
+          commands: packageCommands,
+        });
+        try {
+          assert.ok(recorder, 'the recorder started');
+          assert.ok(shared[SYMBOL] instanceof Map, 'a map is there');
+          assert.deepEqual(
+            [...(shared[SYMBOL] as Registry).keys()],
+            [registryKey('session-1')],
+          );
+          assert.equal(session.status().subagents.state, 'on');
+        } finally {
+          await recorder?.shutdown();
+        }
+      }),
+    ));
+});
+
+/** The keys of what is under the symbol, if it is a map. */
+function keysOf(value: unknown): string[] | undefined {
+  return value instanceof Map ? [...value.keys()] : undefined;
+}
 
 /**
  * Loads the entry file with a stub `pi` whose `getCommands` is `getCommands`
@@ -312,9 +517,15 @@ describe('a session whose recording of subagents never starts', () => {
  */
 async function startedWith(
   sessionId: string,
-  existing: Registry | undefined,
+  existing: unknown,
   getCommands: Commands | undefined,
-): Promise<{line: string | undefined; during: string[]; after: string[]}> {
+  /** Called while the session runs, after `/delta status`. */
+  inspect?: () => void,
+): Promise<{
+  line: string | undefined;
+  during: string[] | undefined;
+  after: string[] | undefined;
+}> {
   type Handler = (event: unknown, ctx: unknown) => unknown;
   const handlers = new Map<string, Handler>();
   let command: ((args: string, ctx: unknown) => Promise<void>) | undefined;
@@ -343,18 +554,19 @@ async function startedWith(
       getSessionFile: () => `/tmp/${sessionId}.jsonl`,
     },
   };
-  let during: string[] = [];
-  let afterwards: string[] = [];
+  let during: string[] | undefined;
+  let afterwards: string[] | undefined;
   await withGlobalRegistry(existing, async () => {
     process.env.PI_DELTA = '1';
     extension(pi as unknown as ExtensionAPI);
     try {
       await handlers.get('session_start')?.({type: 'session_start'}, ctx);
       await command?.('status', ctx);
-      during = [...sharedRegistry().keys()];
+      inspect?.();
+      during = keysOf(shared[SYMBOL]);
     } finally {
       await handlers.get('session_shutdown')?.({type: 'session_shutdown'}, ctx);
-      afterwards = [...sharedRegistry().keys()];
+      afterwards = keysOf(shared[SYMBOL]);
       delete process.env.PI_DELTA;
     }
   });
@@ -399,6 +611,18 @@ describe('/delta status as a session starts', () => {
       after: [],
     });
   });
+
+  for (const name of ['fleet', 'patches']) {
+    const sessionId = `registry-only-${name}`;
+    it(`says no subagents package was found when pi has only its ${name} command, and registers all the same (S11.1, S12.2)`, async () => {
+      const only: Commands = () => [{name, source: 'extension'}];
+      assert.deepEqual(await startedWith(sessionId, undefined, only), {
+        line: NOT_FOUND,
+        during: [registryKey(sessionId)],
+        after: [],
+      });
+    });
+  }
 
   it('says no subagents package was found when another extension had made the registry and pi has none of its commands (S12.2)', async () => {
     const key = registryKey('registry-4');

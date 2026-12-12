@@ -177,8 +177,8 @@ export interface StatusError {
 /** Subagents' child threads, for `/delta status`. */
 export type SubagentStatus =
   | {state: 'off_by_setting'}
-  /** Recording them never started. */
-  | {state: 'unavailable'}
+  /** Recording them never started, for `problem` when there is one. */
+  | {state: 'unavailable'; problem?: StatusError}
   /** None seen yet, and the subagents package wasn't found, which is a guess. */
   | {state: 'no_package'}
   | {

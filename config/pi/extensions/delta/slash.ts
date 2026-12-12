@@ -239,8 +239,12 @@ function describeSubagents({subagents}: StatusSnapshot): string {
   switch (subagents.state) {
     case 'off_by_setting':
       return 'not recorded (recordSubagents is false in delta.json)';
-    case 'unavailable':
-      return 'not recorded in this session';
+    case 'unavailable': {
+      const {problem} = subagents;
+      if (!problem) return 'not recorded in this session';
+      const fix = problem.fix ? `. ${problem.fix}` : '';
+      return `not recorded in this session: ${problem.message}${fix}`;
+    }
     case 'no_package':
       return 'none seen yet (no subagents package found)';
     case 'on': {
