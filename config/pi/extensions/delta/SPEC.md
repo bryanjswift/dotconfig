@@ -443,7 +443,7 @@ When requirements conflict, the earlier one wins.
   opens any session, those of the session it opens before it connects, and
   only processes this extension started are ever stopped. A command that is
   stopped is stopped with whatever it started, so a `deltaBinary` may be a
-  wrapper script (limit: L15.19).
+  wrapper script (limit: L15.19). (Limit: L15.20.)
 - **S13.4** `/reload`, `/new`, `/resume` and `/fork` leave exactly one set of
   `delta` processes for the session that is then current.
 - **S13.5** No error in the extension may reach pi as an uncaught error.
@@ -577,6 +577,21 @@ say that they exist.
   `delta` whose wrapper has already exited, or whose wrapper is in another
   language, can't then be told apart from one somebody else runs, so it is
   left running.
+- **L15.20** To stop a `delta` process together with what it started
+  (S13.3), pi reads the process table and then signals processes by their
+  IDs. The operating system gives no way to signal an ID only while it
+  still belongs to the process that was read about, so a signal can reach
+  another process that was given the ID in the meantime. For that, the
+  process read about has to exit, and its ID has to be given to a new
+  process, after the read saw it and before the signal. This holds for
+  what a read found under a process being stopped: for a one-shot command,
+  what the table its signal uses lists under it; for a long-lived child,
+  what pi remembers a read having found under it, signalled while the
+  table the signal uses shows it with the command line pi recorded for it.
+  After pi was killed, it holds too for what the next pi stops: the
+  processes the record names, once a read has shown each one's command
+  line, and what a read found under them. A process this pi started itself
+  isn't signalled by an ID read from the table.
 
 ## 16. Where the code doesn't yet meet this document
 
@@ -640,8 +655,7 @@ Kept current until empty. As of 2026-12-12:
   process ID it holds has passed to another process. What a long-lived
   child started is signalled again by ID while a
   process with that ID has the command line it had when found, so one that
-  has taken the ID with the same command line is signalled too. Any ID read
-  from the process table can also be reused before it is signalled. And the
+  has taken the ID with the same command line is signalled too. And the
   record a killed pi leaves can name a `deltaBinary` wrapper script (L15.19)
   that had already exited while the `delta` it started kept its output open.
   The next pi signals whatever then has that ID if its command line passes a
@@ -650,6 +664,29 @@ Kept current until empty. As of 2026-12-12:
   absolute path), and looks for the recorded command and thread or worktree
   among its arguments, which a command run by hand can pass; it doesn't
   check again before it signals.
+- **S13.3** When the process table can't be read in time, a command that
+  is stopped can be stopped without what it started. A read gives a table
+  only when `ps` exits successfully and its whole table, of at most
+  16 MiB, has been read. A read has a timer of two seconds, after which
+  the signals still waiting for it go without a table, and one of two and
+  a half seconds, after which it is given up on if it is still under way.
+  Neither bounds the time that passes: both act late when pi is held up.
+  Once signals have gone without a table that way, a further signal to
+  the same process that would wait for a read gets no table at once,
+  until the read has ended or been given up on. The signals sent at once,
+  to one-shot commands at shutdown and to long-lived children at exit,
+  read the table synchronously when they need one, and set `ps` a time
+  limit of two seconds. A signal that gets no table goes to nothing but
+  the process itself, for a one-shot command and for a long-lived child
+  alike. A long-lived child keeps what an earlier read found under it,
+  and signals those again only with a signal that gets a table, while
+  that table shows each with the command line pi recorded for it. The
+  next pi, stopping what a killed pi left, sets the `ps` that lists what
+  a recorded process started a time limit of five seconds, and signals
+  nothing but the recorded process when that gives no whole table. So the
+  `delta` that a `deltaBinary` wrapper script (L15.19) started can be
+  left running: once the wrapper has exited, that `delta` is no longer
+  found under it.
 
 ## 17. What has been checked against Delta itself
 
