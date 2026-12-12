@@ -134,7 +134,9 @@ describe('reading the process table', () => {
 
   it('ends a read only once ps has ended or been given up on, also when ps closes its output and keeps running', () =>
     withPs(
-      `echo $$ > "$PIDFILE"\nprintf '  10 1\\n'\nexec >&- 2>&-\nexec /bin/sleep 30`,
+      // It says its PID only once its output is closed, so a PID read
+      // means the read met a `ps` with its output closed and still running.
+      `printf '  10 1\\n'\nexec >&- 2>&-\necho $$ > "$PIDFILE"\nexec /bin/sleep 30`,
       async (pidFile) => {
         const signals = recordSignals();
         let ps: number | undefined;
