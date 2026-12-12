@@ -506,10 +506,35 @@ say that they exist.
   though nothing about it is printed at exit (S3.5).
 - **L15.18** A subagent's thread can't be set up before the session knows
   whether it syncs, which it learns by examining the checkout in the moment
-  after pi starts. A subagent's tool call made in that moment doesn't wait
-  (S11.7) and its edits are attributed to no tool call. A subagent starts
-  only from a reply of the session's model, which comes later than that, so
-  this isn't expected to happen.
+  after pi starts (`git` is given up to ten seconds for each of its
+  commands). A subagent starts in one of these ways, and some can start in
+  that moment:
+  - pi resumes a run that its last exit cut off, as it opens the session
+    (where pi has a UI).
+  - `&agent prompt` starts one, and so does `/again`. Given as the first
+    prompt on pi's command line, it starts in that moment; typed, it comes
+    after startup, so only when examining the checkout is slow.
+  - A reply of the session's model starts one with the `dispatch` tool. That
+    comes later than the moment, unless examining the checkout is slow.
+  - `fleet`, as a tool or a command, and `/patches` start none. Code that
+    uses the subagents runtime itself, such as `runWorkflow` of `pi-shared`,
+    would start them like `dispatch` does; nothing in this setup calls it.
+
+  What holds for a subagent that starts in that moment, for its whole run:
+  - One with nothing recorded here yet (a new run, or a resumed run that has
+    no state here and no earlier message) is not recorded yet. What it says
+    is kept in memory, and it has no journal, state file or thread, until
+    the session knows. Then it is recorded, or not, as S11.2 says of the
+    session at that point. When it is, its thread is created as a child of
+    the session's thread once that exists, and what it said is sent in order,
+    once.
+  - A resumed run that was recorded continues its thread at once, whatever
+    the mode turns out to be (S11.5).
+  - Its tool calls made in that moment don't wait (S11.7): pi runs the tool
+    at once, and the call is recorded in its thread but never attributed
+    afterwards, so its edits are attributed to no tool call (L15.13). Calls
+    made after the session knows its mode are handled as S11.7 says.
+
 - **L15.19** pi finds what a `deltaBinary` wrapper script started only when
   it stops the wrapper. After pi was killed, the next pi recognises a
   process it left only while that process is the wrapper itself, run by
