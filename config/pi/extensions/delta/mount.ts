@@ -458,6 +458,7 @@ export class MountManager {
     clearTimeout(this.retryTimer);
     clearTimeout(this.stableTimer);
     clearTimeout(this.readyTimer);
+    this.readyTimer = undefined;
     if (this.stopping) this.endWaitWithin(waitMs);
     else this.stopping = this.stopAll(waitMs);
     await this.stopping;

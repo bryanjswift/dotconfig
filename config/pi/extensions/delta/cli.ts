@@ -197,6 +197,11 @@ export interface CliOptions {
   timeoutMs?: number;
   /** How the process table is read; `readProcessTable` unless a test says. */
   processTable?: ProcessTableReader;
+  /**
+   * How long a one-shot command's signal waits for its read of the process
+   * table; `LOOKUP_MS` unless a test says.
+   */
+  lookupMs?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -270,7 +275,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       let child: ChildProcess | undefined;
       // Signalled with whatever it started, found by reading the process
       // table (`signalCommand`) one read at a time.
-      const lookup = new Lookup(read, false);
+      const lookup = new Lookup(read, false, options.lookupMs);
       // Killed at the time limit; cleared once it ends.
       let timedOut = false;
       let timer: ReturnType<typeof setTimeout> | undefined;

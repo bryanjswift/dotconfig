@@ -236,11 +236,14 @@ function processTableNow(commands: boolean): string {
 export class Lookup {
   private readonly read: ProcessTableReader;
   private readonly commands: boolean;
+  private readonly limitMs: number;
   private current: Promise<string | undefined> | undefined;
 
-  constructor(read: ProcessTableReader, commands: boolean) {
+  /** `limitMs` stands in for `LOOKUP_MS` where a test gives it. */
+  constructor(read: ProcessTableReader, commands: boolean, limitMs?: number) {
     this.read = read;
     this.commands = commands;
+    this.limitMs = limitMs ?? LOOKUP_MS;
   }
 
   table(): Promise<string | undefined> {
@@ -255,7 +258,7 @@ export class Lookup {
     const step = new Promise<string | undefined>((resolve) => {
       const limit = setTimeout(
         () => afterDue(() => resolve(undefined)),
-        LOOKUP_MS,
+        this.limitMs,
       );
       void read.then((table) => {
         clearTimeout(limit);

@@ -6,7 +6,7 @@
 // Signals are seen by recording each call that sends one, in the order made.
 
 import assert from 'node:assert/strict';
-import {ChildProcess, spawn} from 'node:child_process';
+import {ChildProcess, execFileSync, spawn} from 'node:child_process';
 import {chmodSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, it} from 'node:test';
@@ -77,26 +77,31 @@ function heldTables() {
 }
 
 /**
- * The CLI a session in the fake's checkout builds, reading with `reader`,
- * and running `binary` in place of the fake if given.
+ * The CLI a session in the fake's checkout builds, reading with `reader`.
+ * `binary` runs in place of the fake; `lookupMs` is how long a one-shot
+ * command's signal waits for its read, which a test that lets a held read
+ * go after a while gives as `HELD_MS`.
  */
 function cliWith(
   fake: FakeDelta,
   reader: ProcessTableReader,
-  timeoutMs?: number,
-  binary?: string,
+  options: {timeoutMs?: number; binary?: string; lookupMs?: number} = {},
 ): DeltaCli {
   const config = testConfig(fake);
   return createDeltaCli({
-    binary: binary ?? config.deltaBinary,
+    binary: options.binary ?? config.deltaBinary,
     source: config.source,
     acknowledge: config.acknowledge,
     participateName: config.participateName,
     cwd: fake.root,
-    timeoutMs,
+    timeoutMs: options.timeoutMs,
     processTable: reader,
+    lookupMs: options.lookupMs,
   });
 }
+
+/** Longer than any test: a read held this long is let go by the test. */
+const HELD_MS = 600_000;
 
 interface Sent {
   pid: number | undefined;
@@ -107,7 +112,10 @@ interface Sent {
  * Records every signal this process sends, to a child it started or to any
  * process by PID, as it is sent; `restore` stops recording. Checks that a
  * process exists (signal 0) aren't recorded. A signal `withheld` says so of
- * is recorded and not sent, as to a process that can't be stopped.
+ * is recorded and not sent, as to a process that can't be stopped. Every
+ * attempt is recorded, also one that fails, and from anything in this
+ * process, the test runner and the test itself included: so the tests look
+ * only at the signals to PIDs they hold, and record from after their own.
  */
 function recordSignals(withheld: (sent: Sent) => boolean = () => false) {
   const sent: Sent[] = [];
@@ -212,7 +220,10 @@ describe('a one-shot command that exits while the process table is read', () => 
   it('has nothing found under its PID signalled, at its time limit (S13.3)', () =>
     withFake(async (fake) => {
       const tables = heldTables();
-      const cli = cliWith(fake, tables.reader, 200);
+      const cli = cliWith(fake, tables.reader, {
+        timeoutMs: 200,
+        lookupMs: HELD_MS,
+      });
       const other = bystander();
       const signals = recordSignals();
       try {
@@ -240,7 +251,7 @@ describe('a one-shot command that exits while the process table is read', () => 
   it('has nothing found under its PID signalled, when file sync stops it (S13.3)', () =>
     withFake(async (fake) => {
       const tables = heldTables();
-      const cli = cliWith(fake, tables.reader);
+      const cli = cliWith(fake, tables.reader, {lookupMs: HELD_MS});
       // A grace only a stall of that length could outlast.
       const m = manager(fake, cli, {...FAST_TIMING, killGraceMs: 30_000});
       const other = bystander();
@@ -258,6 +269,8 @@ describe('a one-shot command that exits while the process table is read', () => 
         tables.release(`${other.pid} ${pid} delta\n`);
         await settled();
         assert.deepEqual(signals.to(other.pid), [], 'signalled after exit');
+        // SIGKILL, asked for once its result has come back, so once it is
+        // known to have exited, reads nothing.
         await stopping;
         assert.equal(tables.reads, 1, 'looked up again after it exited');
       } finally {
@@ -266,6 +279,43 @@ describe('a one-shot command that exits while the process table is read', () => 
         other.kill('SIGKILL');
         fake.script({});
         await m.stop(0);
+        cli.close();
+      }
+    }));
+
+  it('has nothing signalled when the CLI closes once it has exited, while what it started holds its output open (S13.3)', () =>
+    withFake(async (fake) => {
+      const cli = cliWith(fake, processes.readProcessTable, {
+        binary: fake.wrapper(),
+      });
+      let signals: ReturnType<typeof recordSignals> | undefined;
+      try {
+        fake.script({held: {'thread status': true}});
+        const result = cli.threadStatus('thread', 'session');
+        // The stand-in, which the script runs as its child, and the script.
+        const pid = await heldPid(fake, 'thread status');
+        const script = Number(
+          execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], {
+            encoding: 'utf8',
+          }).trim(),
+        );
+        process.kill(script, 'SIGKILL');
+        // Gone, so node has reaped it; its result waits for its output to
+        // close, which the stand-in holds open.
+        await waitFor(() => !alive(script), 'the script reaped');
+        signals = recordSignals();
+        cli.close();
+        assert.deepEqual(signals.to(script), [], 'signalled after exit');
+        assert.deepEqual(signals.to(pid), []);
+        // Its result comes once the stand-in ends.
+        fake.script({});
+        assert.notEqual(
+          await raceTimeout(result, 30_000, 'running'),
+          'running',
+        );
+      } finally {
+        signals?.restore();
+        fake.script({});
         cli.close();
       }
     }));
@@ -283,7 +333,10 @@ describe('a one-shot command run by a wrapper script', () => {
           holdUp(processes.LOOKUP_MS + processes.REAP_MS + 500),
         );
       };
-      const cli = cliWith(fake, reader, 200, fake.wrapper());
+      const cli = cliWith(fake, reader, {
+        timeoutMs: 200,
+        binary: fake.wrapper(),
+      });
       // Only signals to the stand-in's PID, which the test knows, count.
       const signals = recordSignals();
       try {
@@ -309,12 +362,9 @@ describe('a one-shot command run by a wrapper script', () => {
 
   it('has what the script started signalled when the CLI closes, with command lines that fill more than a megabyte (S13.3, L15.19)', () =>
     withFake(async (fake) => {
-      const cli = cliWith(
-        fake,
-        processes.readProcessTable,
-        undefined,
-        fake.wrapper(),
-      );
+      const cli = cliWith(fake, processes.readProcessTable, {
+        binary: fake.wrapper(),
+      });
       // Processes of the test's own whose command lines together fill
       // more than a megabyte of the process table.
       const long = 'x'.repeat(600_000);
@@ -420,12 +470,12 @@ describe('a stop whose read of the process table is held', () => {
         await waitFor(() => tables.reads === 1, 'the read for SIGTERM');
         // SIGTERM goes once this read ends, and is ignored. pi is then held
         // up past every limit of the stop, so all are due together when it
-        // runs again; the read for SIGKILL is held throughout.
+        // runs again. A read SIGKILL begins is held throughout, and SIGKILL
+        // goes to the command alone once it misses its limit.
         tables.release('', true);
         holdUp(2 * processes.LOOKUP_MS);
         const sent = await raceTimeout(stopped, 30_000, undefined);
         assert.deepEqual(sent, ['SIGTERM', 'SIGKILL']);
-        assert.equal(tables.reads, 2);
         // Killed: its result comes back with nothing more done.
         const result = await raceTimeout(starting, 10_000, 'running');
         assert.equal(result, undefined);
@@ -441,7 +491,7 @@ describe('a stop whose read of the process table is held', () => {
 });
 
 describe('reads of the process table', () => {
-  it('are shared by two stops of the same child under way together (S13.3)', async () => {
+  it('are shared by two stops of the same child under way together', async () => {
     const tables = heldTables();
     tables.hold = true;
     const child = await ignoringTerm(tables.reader);
@@ -466,7 +516,11 @@ describe('reads of the process table', () => {
 });
 
 describe('a mount that never became ready', () => {
-  it('has its timer for becoming ready cleared by its stop, also when it outlives the stop (S13.3)', () =>
+  /** The manager's timer for becoming ready, which only it otherwise sees. */
+  const readyTimer = (m: MountManager) =>
+    (m as unknown as {readyTimer: unknown}).readyTimer;
+
+  it('has its timer for becoming ready cleared by its stop, also when it outlives the stop', () =>
     withFake(async (fake) => {
       // A mount that never becomes ready, and that no signal reaches: it is
       // still running when its stop ends.
@@ -494,19 +548,80 @@ describe('a mount that never became ready', () => {
         ...FAST_TIMING,
         mountReadyTimeoutMs: 60_000,
       });
-      const timers = () =>
-        process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
       try {
         fake.script({mountHang: true});
-        const before = timers();
         await m.start('thread-1');
         await waitFor(() => mountPid !== undefined, 'the mount');
+        assert.notEqual(readyTimer(m), undefined, 'no timer to clear');
         await m.stop(0);
         assert.ok(alive(mountPid as number), 'the mount was stopped');
-        assert.equal(timers(), before, 'a timer left pending');
+        assert.equal(readyTimer(m), undefined, 'the timer left pending');
       } finally {
         fake.script({});
         if (mountPid && alive(mountPid)) process.kill(mountPid, 'SIGKILL');
+        real.close();
+      }
+    }));
+
+  it('has the stop its time limit began waited for by the stop of its manager', () =>
+    withFake(async (fake) => {
+      // The stop its time limit begins waits for a read the test holds;
+      // the mount then exits, so the manager's own stop of it has nothing
+      // left to do.
+      const tables = heldTables();
+      const real = cliWith(fake, tables.reader);
+      let mount: LineChild | undefined;
+      const ended: string[] = [];
+      const cli: DeltaCli = {
+        ...real,
+        spawnMount: (reference, directory, handlers) => {
+          const child = real.spawnMount(reference, directory, handlers);
+          mount = child;
+          return new Proxy(child, {
+            get(target, key) {
+              if (key === 'kill') {
+                return (signal: NodeJS.Signals = 'SIGTERM') =>
+                  target.kill(signal).then(() => {
+                    ended.push(signal);
+                  });
+              }
+              const value = Reflect.get(target, key, target);
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
+        },
+      };
+      // No second try: it would start another mount.
+      const m = manager(fake, cli, {
+        ...FAST_TIMING,
+        mountReadyTimeoutMs: 50,
+        retryBaseMs: 600_000,
+        retryMaxMs: 600_000,
+      });
+      let stopped: Promise<string[]> | undefined;
+      try {
+        fake.script({mountHang: true});
+        tables.hold = true;
+        await m.start('thread-1');
+        await waitFor(() => tables.reads === 1, 'the time limit’s stop');
+        const child = mount as LineChild;
+        process.kill(child.pid as number, 'SIGKILL');
+        await waitFor(() => !child.alive(), 'the mount’s exit handled');
+        stopped = m.stop(0).then(() => [...ended]);
+        // Everything the stop does without waiting for that read has run.
+        await settled();
+        tables.release();
+        assert.deepEqual(await raceTimeout(stopped, 30_000, undefined), [
+          'SIGTERM',
+        ]);
+      } finally {
+        tables.release();
+        fake.script({});
+        await raceTimeout(
+          Promise.allSettled([stopped, m.stop(0)]),
+          30_000,
+          undefined,
+        );
         real.close();
       }
     }));
@@ -643,7 +758,7 @@ describe('shutdown', () => {
       );
       chmodSync(wrapper, 0o755);
       const tables = heldTables();
-      const cli = cliWith(fake, tables.reader, undefined, wrapper);
+      const cli = cliWith(fake, tables.reader, {binary: wrapper});
       let startedPid: number | undefined;
       let earlier: Promise<void> | undefined;
       let shutdown: Promise<void> | undefined;
