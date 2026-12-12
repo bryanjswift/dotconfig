@@ -1165,9 +1165,9 @@ export class DeltaSession {
    * not paused, nor pausing; undefined until the mode is known
    * (`whenModeReady`). The answer holds for the subagent's whole run.
    * `startedPaused` is whether the session was paused or pausing when the
-   * subagent started, for one that started before the mode was known (L15.18):
-   * the pause belongs to the moment it started, the mode to the moment it
-   * is known.
+   * subagent's run started: for one that started before the mode was known
+   * (L15.18), the pause belongs to the moment it started, the mode to the
+   * moment it is known.
    */
   subagentPolicy(
     startedPaused = this.store.state.paused,

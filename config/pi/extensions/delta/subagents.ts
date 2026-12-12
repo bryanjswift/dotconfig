@@ -19,7 +19,7 @@
 //
 // A subagent belongs to this session when its session's header names this
 // session's file as `parentSession`; others are ignored. Whether it is
-// recorded is decided once, at its first event, and never changes:
+// recorded is decided once, when its run starts, and never changes:
 //
 // - recorded when this session syncs then (it has, or is in a mode that will
 //   get, a thread, and it is neither paused nor pausing): it is recorded
@@ -27,12 +27,15 @@
 //   pauses this session's thread, not the subagent's;
 // - otherwise nothing: no journal, no state file, no thread later.
 //
-// Its events wait in memory while this session's mode is still being worked
-// out. When its first event comes before that, whether this session is paused
-// or pausing is taken at that first event (`startedPaused`), and whether it
-// syncs once the mode is known: a pause that comes meanwhile doesn't stop the
-// subagent, and a resume doesn't start it. A run pi resumes keeps the
-// decision it got when it started: recorded when it has state here, not
+// Its run starts at its first event other than a prompt: pi may refuse a
+// prompt (no model, no auth) and run nothing, and the prompt can be
+// submitted again later. Whether this session is paused or pausing is taken
+// at that moment (`startedPaused`), whether or not the mode is known yet, and
+// whether it syncs once the mode is known: its events wait in memory until
+// then. A pause that comes between the start and the mode doesn't stop the
+// subagent, and a resume doesn't start it. One whose run hasn't started when
+// the mode becomes known is decided when it starts. A run pi resumes keeps
+// the decision it got when it started: recorded when it has state here, not
 // otherwise.
 //
 // A recorded subagent gets a controller of its own: a `DeltaSession` with
@@ -168,8 +171,8 @@ interface Entry {
   /** It has state here: how it records was settled when it first started. */
   saved: boolean;
   /**
-   * Whether this session was paused when the subagent started, kept only for
-   * one that started before the mode was known; otherwise undefined.
+   * Whether this session was paused or pausing when the subagent's run
+   * started; undefined until then, and for one decided by its saved state.
    */
   startedPaused: boolean | undefined;
   /** From its first prompt. */
@@ -432,9 +435,14 @@ export class SubagentRecorder {
           this.problem(`the subagent extension failed: ${String(err)}`);
         }
       };
-      // A prompt only names the subagent's thread: nothing is set up until
-      // its run starts, since pi may still refuse the prompt (no model, no
-      // auth) and then runs nothing.
+      // A prompt gives a subagent that has no name one for its thread, when
+      // one can be taken from the prompt's text. When it is the first the
+      // recorder hears of a subagent session with history, it also finds
+      // the decision that history gives (`entryFor`): recorded when it has
+      // state here, not recorded when it has a message saved and no state.
+      // One with neither isn't decided until its run starts, and a prompt
+      // makes no controller, since pi may still refuse the prompt (no
+      // model, no auth) and then runs nothing.
       pi.on('input', (event, ctx) => {
         try {
           const text = typeof event?.text === 'string' ? event.text : '';
@@ -502,7 +510,7 @@ export class SubagentRecorder {
         cwd: ctx.cwd,
         decision: undefined,
         saved: false,
-        startedPaused: this.modeKnown ? undefined : this.options.parent.paused,
+        startedPaused: undefined,
         name: prompt ? (deriveTitle(prompt) ?? '') : '',
         session: undefined,
         closing: undefined,
@@ -524,8 +532,21 @@ export class SubagentRecorder {
     return entry;
   }
 
+  /**
+   * The subagent's run has started: an event of it other than a prompt came.
+   * Whether this session is paused counts as it is now, also before the mode
+   * is known (S11.2).
+   */
+  private runStarted(entry: Entry): void {
+    if (entry.decision !== undefined || entry.startedPaused !== undefined) {
+      return;
+    }
+    entry.startedPaused = this.options.parent.paused;
+  }
+
   /** Runs `apply` on the entry's controller, or keeps it until there is one. */
   private deliver(entry: Entry, apply: (session: DeltaSession) => void): void {
+    this.runStarted(entry);
     if (entry.decision === 'skip') return;
     const session = this.sessionOf(entry);
     if (session) apply(session);
@@ -543,6 +564,7 @@ export class SubagentRecorder {
     entry: Entry,
     event: ToolCallEvent,
   ): Promise<void> | undefined {
+    this.runStarted(entry);
     if (entry.decision === 'skip') return undefined;
     const closing = entry.closing;
     if (!closing) return this.sessionOf(entry)?.onToolCall(event);
@@ -563,11 +585,15 @@ export class SubagentRecorder {
     );
   }
 
-  /** The decision, once this session's mode is known. */
+  /**
+   * The decision, once this session's mode is known. One whose run hasn't
+   * started (pi refused its prompt) is decided when it starts.
+   */
   private decided(entry: Entry): void {
     try {
       if (this.closed) return;
       if (entry.decision === undefined && this.modeKnown) {
+        if (entry.startedPaused === undefined) return;
         const policy = this.options.parent.subagentPolicy(entry.startedPaused);
         if (policy === undefined) return;
         entry.decision = policy;
@@ -599,7 +625,8 @@ export class SubagentRecorder {
     if (this.closed || entry.closing) return undefined;
     if (entry.session) return entry.session;
     if (entry.decision === undefined) {
-      if (!this.modeKnown) return undefined;
+      if (!this.modeKnown || entry.startedPaused === undefined)
+        return undefined;
       const policy = this.options.parent.subagentPolicy(entry.startedPaused);
       if (policy === undefined) return undefined;
       entry.decision = policy;
