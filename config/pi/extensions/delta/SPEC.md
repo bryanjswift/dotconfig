@@ -586,14 +586,15 @@ Kept current until empty. As of 2026-12-12:
   reconnect follow waits of their own, which double up to a minute and
   start from half a second when the session hasn't had to reconnect in
   that time. Seen only with a stand-in whose watch exits that way.
-- **S12.1** When `thread watch` keeps exiting right after it becomes ready
-  while `thread append` works, the footer shows the session as syncing for
-  a moment each time the watch comes back, between showing it not
-  connected: when the session restarts the watch while it counts itself
-  connected, from the restarted watch being ready until its exit is
-  handled; and when a try to reconnect gets as far as connected, from then
-  until the watch's exit is handled. Seen only with a stand-in whose watch
-  exits that way.
+- **S12.1** When `thread watch` keeps exiting right after it becomes
+  ready, the footer can show the session as syncing for a moment each time
+  the watch comes back, between showing it not connected: when the session
+  restarts the watch while it counts itself connected, from the restarted
+  watch being ready until its exit is handled; and when a try to reconnect
+  gets as far as connected, from then until the watch's exit is handled.
+  It shows not connected throughout such a moment while `thread append`
+  has lost Delta and not yet heard from it again. Seen only with a
+  stand-in whose watch exits that way.
 - **S13.1, S13.2** pi's exit from a syncing session can wait on Delta
   beyond `shutdownFlushMs`, and take longer than the wait of S6.4. Before
   that wait, and after it for any that failed, pi waits for the `delta`
