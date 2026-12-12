@@ -297,6 +297,7 @@ describe('a session whose recording of subagents never starts', () => {
           commands: packageCommands,
         });
         assert.equal(recorder, undefined);
+        assert.equal(shared[SYMBOL], undefined, 'no registry was made');
         assert.equal(
           subagentsLine(formatStatus(session.status())),
           'Subagents: not recorded in this session',
