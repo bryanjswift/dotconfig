@@ -1,0 +1,9 @@
+{
+  "issue": 52,
+  "title": "Whether the session was paused is read when a subagent's prompt is submitted, not when its run starts",
+  "require": {
+    "failsOnBase": true,
+    "covers": ["S11.2"],
+    "defectGone": ["S11.2"]
+  }
+}
