@@ -650,10 +650,13 @@ describe('a paused session at exit', () => {
         detect.release();
       }
       assertNoThread(fake);
-      assert.ok(
-        stateFiles(fake, 'child-1').length > 0,
-        'its records kept for later',
+      const journal = readFileSync(
+        path.join(fake.stateDir, 'child-1.journal.jsonl'),
+        'utf8',
       );
+      for (const text of ['Task left unsent', 'Answer left unsent']) {
+        assert.ok(journal.includes(text), `"${text}" kept for later`);
+      }
     });
   });
 });
