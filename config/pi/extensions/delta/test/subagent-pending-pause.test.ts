@@ -20,13 +20,12 @@ import {
 } from './subagent-harness.ts';
 
 /**
- * Two of the extension's own time limits, made long so that neither runs out
- * on a loaded machine and only a wrong decision shows:
- * `captureStartTimeoutMs`, which a recorded subagent's tool call waits for
- * `delta` within, and `pauseDrainMs`, which a pause that takes effect sends
- * the rest of the run within.
+ * `pauseDrainMs`, which a pause that takes effect sends the rest of the run
+ * within, made long so that it doesn't run out on a loaded machine and only
+ * a wrong decision shows. `startParent` makes `captureStartTimeoutMs`, which
+ * a recorded subagent's tool call waits for `delta` within, long already.
  */
-const TIMING = {captureStartTimeoutMs: 15_000, pauseDrainMs: 15_000};
+const TIMING = {pauseDrainMs: 15_000};
 
 /** The session's own run is under way: it has an open turn to pause in. */
 function beginRun(parent: Parent, prompt: string): void {

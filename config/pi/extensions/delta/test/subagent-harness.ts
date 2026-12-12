@@ -14,6 +14,7 @@ import type {DeltaSession, SessionOptions} from '../session.ts';
 import {type SubagentRecorder, startSubagentRecorder} from '../subagents.ts';
 import {
   alive,
+  CAPTURE_TIMING,
   FAST_TIMING,
   type FakeDelta,
   newSession,
@@ -202,7 +203,19 @@ export function startParent(
   const checkoutRoot = root(fake);
   const sessionId = options.sessionId ?? 'session-1';
   const sessionFile = options.sessionFile ?? PARENT_FILE;
-  const timing = {...FAST_TIMING, ...options.timing};
+  // A subagent's tool call waits for `thread capture start` at most
+  // `captureStartTimeoutMs`: as long here as `CAPTURE_TIMING` makes it, so
+  // that this limit isn't the one a slow start of the fake reaches. The
+  // call still waits no longer than `childConnectWaitMs`, five seconds
+  // here as by default, for its thread's setup and the capture's start
+  // together: when those haven't both finished by then, the call goes
+  // ahead, and the capture may not be running yet. A test can set either
+  // limit itself.
+  const timing = {
+    ...FAST_TIMING,
+    captureStartTimeoutMs: CAPTURE_TIMING.captureStartTimeoutMs,
+    ...options.timing,
+  };
   const {session, host} = newSession(fake, {
     sessionId,
     checkout: REPO_CHECKOUT(checkoutRoot),

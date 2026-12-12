@@ -168,16 +168,62 @@ describe('a mount that fails', () => {
     withFake(async (fake, sessions) => {
       // More failures than the mount's own retries.
       fake.script({mountFailTimes: FAST_TIMING.maxConsecutiveFailures + 4});
-      const {session, host} = privateSession(fake, sessions);
+      // A mount slow to become ready is rightly stopped and tried again
+      // once it misses its limit, which isn't what this test is about: the
+      // limit is longer than the test's two waits together, so a machine
+      // that slow ends in the test's own wait.
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {...FAST_TIMING, mountReadyTimeoutMs: 150_000},
+      });
+      // What the session's current mount reports, each time it reports it
+      // (`lastMount`), with the mount that reported it and what the session
+      // shows in its status once it has dealt with the report: the session
+      // shows `failed` only until it starts a new mount, which a test
+      // reading the status now and then can miss. The status is read in a
+      // microtask, once the session's handler of the report has returned
+      // and before any timer can run, so before the restart it schedules,
+      // a timer of at least `retryBaseMs`: anyone reading the status in
+      // that time sees the same.
+      const s = inside(session);
+      assert.ok(Object.hasOwn(s, 'lastMount'), 'the session has no lastMount');
+      const reported: {state: string; mount: unknown; shown?: string}[] = [];
+      let last = s.lastMount;
+      Object.defineProperty(s, 'lastMount', {
+        configurable: true,
+        enumerable: true,
+        get: () => last,
+        set: (value: {state: string}) => {
+          last = value;
+          if (s.mount?.state !== value.state) return; // one let go of
+          const report: (typeof reported)[number] = {
+            state: value.state,
+            mount: s.mount,
+          };
+          reported.push(report);
+          queueMicrotask(() => {
+            report.shown = session.status().mount.state;
+          });
+        },
+      });
       simpleRun(session, host, 'a question', 'an answer');
+      // Each wait spans many `delta` starts, one after another.
       await waitFor(
-        () => session.status().mount.state === 'failed',
+        () => reported.some((r) => r.state === 'failed'),
         'the mount gave up',
+        60_000,
       );
       await waitFor(
         () => session.status().mount.state === 'mounted',
         'the mount started again',
+        60_000,
       );
+      const gaveUp = reported.find((r) => r.state === 'failed');
+      assert.notEqual(
+        s.mount,
+        gaveUp?.mount,
+        'mounted by the one that gave up',
+      );
+      assert.equal(gaveUp?.shown, 'failed', 'what /delta status showed');
       assert.equal(footer(host), 'Δ●');
       const notes = host.notes.filter((n) => /file sync/.test(n.message));
       assert.equal(notes.length, 1, JSON.stringify(host.notes));

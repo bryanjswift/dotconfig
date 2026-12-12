@@ -202,8 +202,6 @@ describe('a subagent that starts before its session knows its mode', () => {
       const held = heldMode(fake);
       const parent = startParent(fake, sessions, {
         detectCheckout: held.detectCheckout,
-        // The later call is to be attributed however slowly `delta` starts.
-        timing: {captureStartTimeoutMs: 15_000},
       });
       await guarded(parent, held, async () => {
         parentWithRun(parent);
