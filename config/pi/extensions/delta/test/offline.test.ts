@@ -33,32 +33,39 @@ interface TimerCall {
   early: boolean;
   /** Its callback has been entered. */
   entered: boolean;
+  /** When it was entered, in the order callbacks were entered. */
+  order: number;
   /** It was entered before the test's timer of the same length ran. */
   tooSoon: boolean;
   /** It was cleared before its callback was entered. */
   cleared: boolean;
-  /**
-   * The test's timer 5 ms longer than it, set just after it, has run, and
-   * so has every timer due by then.
-   */
+  /** The check after the test's timer 5 ms longer, set after it, has run. */
   late: boolean;
-  /** By then it had been neither entered nor cleared. */
+  /** That check found it neither entered nor cleared. */
   tooLate: boolean;
+  /** Called just before its callback is entered, and just after it returns. */
+  onEnter?: () => void;
+  onReturn?: () => void;
 }
 
 /**
  * Runs `fn` with `globalThis.setTimeout` and `clearTimeout` replaced by
  * ones that record each call, keyed by the handle they return (the real
- * one), and restores them however `fn` ends.
+ * one), and restores them once `fn` settles, whether it resolves or
+ * throws.
  *
  * Just before each timer it sets one of the test's own for the same length,
- * and just after it one for 5 ms more. Node runs timers of the same length
- * in the order they were set, so a callback entered before the first has
- * run was entered before its delay ended, however much time passed between
- * setting the two. The second starts no sooner than the timer itself, so
- * when it has run, and every timer then due has run too (`setImmediate`),
- * the timer's own delay has ended and its callback must have been entered:
- * time passing between setting the two only makes that check more lenient.
+ * and just after it one for 5 ms more. What they establish is the order in
+ * which Node runs callbacks, not how much time passed. Node runs timers of
+ * the same length in the order they were set, so a callback entered before
+ * the first was entered before its delay ended, however much time passed
+ * between setting the two. The second starts no sooner than the timer
+ * itself, so by the time it is due the timer is due too, and Node runs both
+ * in that pass of its timers; the check waits for the end of that pass
+ * (`setImmediate`). A timer whose callback hasn't run by then wasn't run
+ * when it was due. Time passing between setting the two only makes that
+ * check more lenient, and a stall that brings both due in one pass passes
+ * a callback that ran well after its delay in elapsed time.
  */
 async function recordTimers<T>(
   fn: (calls: WeakMap<object, TimerCall>) => Promise<T>,
@@ -66,6 +73,7 @@ async function recordTimers<T>(
   const realSet = globalThis.setTimeout;
   const realClear = globalThis.clearTimeout;
   const calls = new WeakMap<object, TimerCall>();
+  let entries = 0;
   const set = (
     callback: (...args: unknown[]) => void,
     delay = 0,
@@ -77,6 +85,7 @@ async function recordTimers<T>(
       delay,
       early: false,
       entered: false,
+      order: 0,
       tooSoon: false,
       cleared: false,
       late: false,
@@ -89,9 +98,12 @@ async function recordTimers<T>(
     }
     const handle = realSet(
       (...a: unknown[]) => {
+        call.onEnter?.();
         call.entered = true;
+        call.order = ++entries;
         call.tooSoon = probed && !call.early;
         callback(...a);
+        call.onReturn?.();
       },
       delay,
       ...args,
@@ -129,6 +141,8 @@ async function recordTimers<T>(
 interface Decision {
   /** Starts the watch again within the connection, or reconnects later. */
   kind: 'restart' | 'reconnect';
+  /** Its kind and number among decisions of that kind, for messages. */
+  name: string;
   /**
    * The wait it decided on: for a restart, the one its timing gives the
    * failure's count, `retryBaseMs` doubling up to `retryMaxMs`; for a
@@ -139,8 +153,17 @@ interface Decision {
   timer: TimerCall | undefined;
   /** Its connection as it showed it once it had decided. */
   shown: string;
+  /**
+   * Once its timer's callback returned, whether it had started what comes
+   * next: a reconnect, a try to connect (`connectQueued`); a restart, work
+   * on the session's queue (`opChain`), which is all a restart starts
+   * before it returns.
+   */
+  queued: boolean | undefined;
   /** A reconnect: it ran `delta auth status` after its timer ran. */
   tried: boolean;
+  /** `thread watch` launches since its timer ran and before the next's. */
+  launches: number;
 }
 
 /** A clock for a session's `now` that keeps the time it last gave. */
@@ -161,29 +184,45 @@ const FIELDS = [
   'watchRestartTimer',
   'nextConnectAt',
   'reconnectTimer',
+  'connectQueued',
+  'opChain',
 ];
+
+/** How long `followWatchExits` waits for the last try and its watch. */
+const LAST_TRY_MS = 30_000;
 
 /**
  * Starts a session whose watch exits right after it is ready, and follows
  * what it decides each time, until it has decided on `reconnects`
  * reconnects and has had to start each of their timers, and until it has
- * then tried the last of them. Everything is seen on the session's side,
- * so nothing depends on how long `delta` takes to start:
+ * then tried the last of them and launched its watch. Everything is seen on
+ * the session's side, so nothing but the test's own waits depends on how
+ * long `delta` takes to start:
  *
  * - Each decision is the handle the session keeps of the timer for its
  *   wait (`watchRestartTimer`, `reconnectTimer`), with the `setTimeout`
  *   call that made it (`recordTimers`).
- * - Its `delta` is a `cli` that counts the watches it launches and sees
- *   each `auth status`, with which every try to connect begins.
+ * - Its `delta` is a `cli` that sees each `auth status`, with which every
+ *   try to connect begins, and each `thread watch` launch, which it counts
+ *   against the decision whose timer ran last (or the first connection,
+ *   before any has).
  *
  * `problems` lists each decision whose timer wasn't set for its wait, ran
- * before its wait or not by 5 ms after it, or was cleared, and each watch
- * launched beyond what the decisions allow: one for the first connection
- * and one for each restart or reconnect once its timer ran. The session
- * also launches one more rightly when a watch misses its readiness limit
- * (the test's is a minute), when it replaces a stale watch (after somebody
- * else takes over a turn, which nobody does here), and when Delta has more
- * of the session than it knows of (here nothing else writes the thread).
+ * before its wait or not when it was due, was cleared, or started nothing
+ * when it ran, and each launch beyond the first since a decision's timer
+ * ran, or before any had. Each restart and reconnect here leads to exactly
+ * one, and the last wait is for the last one's: a restart starts the
+ * watch, and a reconnect's try reaches it, as no `delta` command fails in
+ * this fixture. The session rightly launches another when a watch misses
+ * its readiness limit (`slowLimits` puts that past these waits), when it
+ * replaces a stale watch (after somebody else takes over a turn, which
+ * nobody does here), and when Delta has more of the session than it knows
+ * of (nothing else writes the thread here).
+ *
+ * `timing` must make the session wait for its watch to become ready, and
+ * keep its count of failures (`stableMs`), for longer than these waits
+ * (`slowLimits`), so that on a machine slow enough to reach either limit
+ * the test ends in its own wait instead.
  */
 async function followWatchExits(
   fake: FakeDelta,
@@ -194,7 +233,7 @@ async function followWatchExits(
   return recordTimers(async (calls) => {
     const list: Decision[] = [];
     const problems: string[] = [];
-    let launches = 0;
+    let firstLaunches = 0;
     const config = testConfig(fake);
     const real = createDeltaCli({
       binary: config.deltaBinary,
@@ -211,11 +250,18 @@ async function followWatchExits(
         return real.authStatus();
       },
       spawnWatch: (...args) => {
-        launches++;
-        const begun = list.filter((d) => d.timer?.entered).length;
-        if (launches > 1 + begun) {
+        let last: Decision | undefined;
+        for (const d of list) {
+          if (d.timer?.entered && d.timer.order > (last?.timer?.order ?? 0)) {
+            last = d;
+          }
+        }
+        const n = last ? ++last.launches : ++firstLaunches;
+        if (n > 1) {
           problems.push(
-            `watch ${launches} launched with ${begun} restarts and reconnects begun`,
+            last
+              ? `watch launch ${n} since ${last.name}'s timer ran`
+              : `watch launch ${n} before any restart or reconnect began`,
           );
         }
         return real.spawnWatch(...args);
@@ -231,18 +277,33 @@ async function followWatchExits(
     for (const name of FIELDS) {
       assert.ok(Object.hasOwn(s, name), `the session has no ${name}`);
     }
+    const count = {restart: 0, reconnect: 0};
     const decided = (kind: Decision['kind'], handle: unknown) => {
       const n = s.watchFailures as number;
-      list.push({
+      const timer = calls.get(handle as object);
+      const d: Decision = {
         kind,
+        name: `${kind} ${++count[kind]}`,
         wait:
           kind === 'restart'
             ? Math.min(timing.retryMaxMs, timing.retryBaseMs * 2 ** (n - 1))
             : (s.nextConnectAt as number) - clock.last,
-        timer: calls.get(handle as object),
+        timer,
         shown: session.status().connection,
+        queued: undefined,
         tried: false,
-      });
+        launches: 0,
+      };
+      list.push(d);
+      if (!timer) return;
+      let chain: unknown;
+      timer.onEnter = () => {
+        chain = s.opChain;
+      };
+      timer.onReturn = () => {
+        d.queued =
+          kind === 'reconnect' ? s.connectQueued === true : s.opChain !== chain;
+      };
     };
     for (const [name, kind] of [
       ['watchRestartTimer', 'restart'],
@@ -282,29 +343,46 @@ async function followWatchExits(
     });
     if (all().length === 0) {
       await waitFor(
-        () => reconnecting().every((d) => d.tried),
-        'a try after the last wait',
-        30_000,
-      );
+        () =>
+          reconnecting().every((d) => d.tried) &&
+          counted().every((d) => d.launches > 0),
+        'a try after the last wait, and its watch',
+        LAST_TRY_MS,
+      ).catch((err: Error) => {
+        throw new Error(`${err.message}, after ${describeAll(counted())}`);
+      });
     }
-    return {session, host, list: counted(), problems: all()};
+    return {
+      session,
+      host,
+      list: counted(),
+      problems: all(),
+    };
   });
 }
 
-/** Each decision whose timer wasn't set for its wait or didn't keep to it. */
+/**
+ * Each decision whose timer wasn't set for its wait, didn't keep to it, or
+ * started nothing when it ran.
+ */
 function mistimed(list: Decision[]): string[] {
-  const count = {restart: 0, reconnect: 0};
   return list
     .map((d) => {
-      const which = `${d.kind} ${++count[d.kind]}`;
-      if (!d.timer) return `${which}'s timer wasn't set with setTimeout`;
+      if (!d.timer) return `${d.name}'s timer wasn't set with setTimeout`;
       if (d.timer.delay !== d.wait) {
-        return `${which} set a ${d.timer.delay} ms timer for its ${d.wait} ms wait`;
+        return `${d.name} set a ${d.timer.delay} ms timer for its ${d.wait} ms wait`;
       }
-      if (d.timer.tooSoon) return `${which} began before its ${d.wait} ms wait`;
-      if (d.timer.cleared) return `${which}'s timer was cleared`;
+      if (d.timer.tooSoon) {
+        return `${d.name} began before its ${d.wait} ms wait`;
+      }
+      if (d.timer.cleared) return `${d.name}'s timer was cleared`;
       if (d.timer.tooLate) {
-        return `${which} hadn't begun 5 ms after its ${d.wait} ms wait`;
+        return `${d.name}'s timer hadn't run once the test's timer 5 ms longer, set after it, had run`;
+      }
+      if (d.queued === false) {
+        return d.kind === 'reconnect'
+          ? `${d.name}'s timer ran without queueing a try to connect`
+          : `${d.name}'s timer ran without queueing a start of the watch`;
       }
       return '';
     })
@@ -315,10 +393,16 @@ function mistimed(list: Decision[]): string[] {
 function describeAll(list: Decision[]): string {
   if (list.length === 0) return 'no decisions';
   return list
-    .map(
-      (d) =>
-        `${d.kind} ${d.wait} ms${d.timer?.entered ? '' : ' (timer not run)'}${d.kind === 'reconnect' && d.timer?.entered && !d.tried ? ' (not tried)' : ''}`,
-    )
+    .map((d) => {
+      const notes = [
+        d.timer?.entered ? '' : 'timer not run',
+        d.kind === 'reconnect' && d.timer?.entered && !d.tried
+          ? 'not tried'
+          : '',
+        d.timer?.entered && d.launches === 0 ? 'no watch' : '',
+      ].filter(Boolean);
+      return `${d.kind} ${d.wait} ms${notes.length ? ` (${notes.join(', ')})` : ''}`;
+    })
     .join(', ');
 }
 
@@ -331,15 +415,21 @@ function grows(waits: number[], cap: number): boolean {
   return waits.every((w, i) => i === 0 || w > (waits[i - 1] ?? 0) || w === cap);
 }
 
-/**
- * The session's watch must become ready within this however slowly `delta`
- * starts: one that misses it is stopped and started again, which isn't what
- * these tests are about.
- */
-const READY_MS = 60_000;
-
 /** Long enough for many `delta` starts one after another on a slow machine. */
 const MANY_STARTS_MS = 120_000;
+
+/**
+ * Limits of the session's own that would end the watch tests' subject
+ * early, set longer than the longest they wait (`MANY_STARTS_MS` and then
+ * `LAST_TRY_MS`): the time a watch has to become ready, past which it is
+ * rightly stopped and started again, and the time a watch has to stay up
+ * before the counts of failures start again (`stableMs`).
+ */
+const SLOW_LIMIT_MS = MANY_STARTS_MS + LAST_TRY_MS + 30_000;
+const slowLimits = {
+  watchReadyTimeoutMs: SLOW_LIMIT_MS,
+  stableMs: SLOW_LIMIT_MS,
+};
 
 describe('thread append exiting', () => {
   it('resends after the sender restarts, with no gaps (S6.2)', async () => {
@@ -396,7 +486,7 @@ describe('a failure that can pass by itself never needs the user', () => {
   it('a watch that exits right after ready is not restarted in a busy loop (S6.2)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({watchExitAfterReady: true});
-      const timing = {...FAST_TIMING, watchReadyTimeoutMs: READY_MS};
+      const timing = {...FAST_TIMING, ...slowLimits};
       // Its restarts within the connection, then eight reconnects whose wait
       // grows from `retryBaseMs` to its cap (`reconnectMaxMs`): 20, 40, 80,
       // 160, 320, then 400 ms.
@@ -492,7 +582,7 @@ describe('a failure that can pass by itself never needs the user', () => {
       const timing = {
         ...FAST_TIMING,
         reconnectMaxMs: cap,
-        watchReadyTimeoutMs: READY_MS,
+        ...slowLimits,
       };
       // Its restarts within the connection, then seven reconnects whose wait
       // grows from `retryBaseMs` to the cap: 20, 40, 80, 160, then 300 ms.
