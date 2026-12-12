@@ -169,20 +169,45 @@ describe('a mount that fails', () => {
       // More failures than the mount's own retries.
       fake.script({mountFailTimes: FAST_TIMING.maxConsecutiveFailures + 4});
       const {session, host} = privateSession(fake, sessions);
+      // What the session's current mount reports, each time it reports it
+      // (`lastMount`), with the mount that reported it: a mount's `failed`
+      // lasts only until the session starts a new one, which a test reading
+      // the state now and then can miss.
+      const s = inside(session);
+      const reported: {state: string; mount: unknown}[] = [];
+      let last = s.lastMount;
+      Object.defineProperty(s, 'lastMount', {
+        configurable: true,
+        enumerable: true,
+        get: () => last,
+        set: (value: {state: string}) => {
+          last = value;
+          if (s.mount?.state !== value.state) return; // one let go of
+          reported.push({state: value.state, mount: s.mount});
+        },
+      });
       simpleRun(session, host, 'a question', 'an answer');
-      const notes = () => host.notes.filter((n) => /file sync/.test(n.message));
-      // Giving up shows a notice, which stays: the mount's `failed` lasts
-      // only until it is started again, `retryBaseMs` later. Each wait spans
-      // a couple of dozen `delta` starts, one after another.
-      await waitFor(() => notes().length > 0, 'the mount gave up', 60_000);
+      // Each wait spans many `delta` starts, one after another.
+      await waitFor(
+        () => reported.some((r) => r.state === 'failed'),
+        'the mount gave up',
+        60_000,
+      );
       await waitFor(
         () => session.status().mount.state === 'mounted',
         'the mount started again',
         60_000,
       );
+      const gaveUp = reported.find((r) => r.state === 'failed');
+      assert.notEqual(
+        s.mount,
+        gaveUp?.mount,
+        'mounted by the one that gave up',
+      );
       assert.equal(footer(host), 'Δ●');
-      assert.equal(notes().length, 1, JSON.stringify(host.notes));
-      assert.match(notes()[0]?.message ?? '', /pi keeps trying/);
+      const notes = host.notes.filter((n) => /file sync/.test(n.message));
+      assert.equal(notes.length, 1, JSON.stringify(host.notes));
+      assert.match(notes[0]?.message ?? '', /pi keeps trying/);
     }));
 
   it('waits the shortest time again before starting file sync after /delta resume (S5.6, S9.4)', () =>
