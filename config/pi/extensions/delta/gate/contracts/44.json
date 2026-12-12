@@ -1,0 +1,8 @@
+{
+  "issue": 44,
+  "title": "Recording a subagent doesn't depend on the order pi loads extensions in",
+  "require": {
+    "failsOnBase": true,
+    "covers": ["S11.1", "S11.12"]
+  }
+}
