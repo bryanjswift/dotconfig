@@ -577,14 +577,15 @@ Kept current until empty. As of 2026-12-12:
   after the pause can be recorded, and one whose run starts after the resume
   not.
 - **S6.2** When `thread watch` keeps exiting right after it becomes ready,
-  the waits between tries to bring it back don't only grow. In a session
-  that hasn't restarted its watch or had to reconnect since it started,
-  since a watch last stayed up for 30 seconds, or since `/delta resume`,
-  the session restarts the watch six times while it counts itself
-  connected, after waits that double from half a second to 16 seconds;
-  then it goes offline and tries to reconnect after waits that start again
-  from half a second and double, capped at a minute. Seen only with a
-  stand-in whose watch exits that way.
+  the waits between tries to bring it back don't only grow. Counted from
+  when pi opened the session, from when a watch last stayed up for 30
+  seconds or from the last `/delta resume`, whichever came last, the
+  session answers the watch's first six exits by starting it again while
+  it counts itself connected, after waits that double from half a second
+  to 16 seconds. At the seventh it goes offline, and its tries to
+  reconnect follow waits of their own, which double up to a minute and
+  start from half a second when the session hasn't had to reconnect in
+  that time. Seen only with a stand-in whose watch exits that way.
 - **S12.1** When `thread watch` keeps exiting right after it becomes ready
   while `thread append` works, the footer shows the session as syncing for
   a moment each time the watch comes back, between showing it not
