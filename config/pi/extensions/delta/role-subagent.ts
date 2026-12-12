@@ -183,8 +183,11 @@ export class SubagentRole implements Role {
       const parentThread = info.parentThread ?? this.link.threadId();
       if (!parentThread) {
         host.setConn('idle'); // connects when the parent's thread exists
+        // Whose records wait for it: the parent makes it, if it may.
+        this.link.needThread(this);
         return false;
       }
+      this.link.noLongerNeeds(this);
       const externalId = host.externalId();
       const worktree = this.link.worktree();
       const created = await host.call(() =>
@@ -365,6 +368,7 @@ export class SubagentRole implements Role {
 
   close(): void {
     this.link.unlisten(this.parentChanged);
+    this.link.noLongerNeeds(this);
   }
 
   /**

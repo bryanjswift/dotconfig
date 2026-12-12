@@ -381,6 +381,18 @@ When requirements conflict, the earlier one wins.
   Where nothing is stored, or `null`, the extension makes the map as the
   package does (S11.1). Where something else that isn't a map is stored, no
   subagent of the session is recorded, and S11.11 says so.
+- **S11.13** A session that has no thread yet makes it when a recorded
+  subagent's records need it (S11.1), also when the session has recorded
+  nothing of its own, and as it would for a record of its own: only once
+  it knows that it syncs (L15.18), not while it is paused (counted from
+  the moment `/delta pause` is run, as in S11.2), and never for a
+  subagent that isn't recorded. While Delta can't be reached it tries
+  again as S6.2 says, and pi's exit waits for the thread and the
+  subagent's records as S6.4 says. This holds also for records a
+  subagent left unsent (S11.8). Until the session records something of
+  its own, its thread has the name Delta gives a new thread; the
+  session's title is sent with its first prompt, and its records go to
+  the same thread.
 
 ## 12. What the user sees
 
@@ -726,7 +738,9 @@ Against the real service, through pi, as of 2026-12-11:
   `zsh`, `ksh` or `mksh`; file sync being started again while the session
   stays connected (S5.6); how long Delta takes to report whether a turn is
   running in the thread once the watch has started, which decides how long
-  pi's exit waits for that report (S6.4); and, on pi 1.9,
+  pi's exit waits for that report (S6.4); a session that has recorded
+  nothing of its own making its thread for a recorded subagent
+  (S11.13); and, on pi 1.9,
   whatever the 1.9.1 entry above doesn't name.
 - **Seen once and not explained:** attaching the checkout to the new thread
   of S6.7 failed straight after the thread was created (Delta answered that

@@ -29,6 +29,11 @@ export interface LinkHost {
   stopped(): boolean;
   /** Attaches `reference` to thread `target`, retried as any command is. */
   attach(reference: string, target: string): Promise<CliResult<unknown>>;
+  /**
+   * A recorded subagent waits for the session's thread: the session
+   * connects, if it may, as it would for a record of its own.
+   */
+  threadNeeded(): void;
   notifyOnce(
     key: string,
     message: string,
@@ -49,6 +54,11 @@ export class SubagentLink {
    * attached: they get it once it is (`attachFinished`).
    */
   private readonly attaches = new Set<string>();
+  /**
+   * Recorded subagents' controllers whose records wait for the session's
+   * thread, which their own threads are made under (`needThread`).
+   */
+  private readonly needing = new Set<object>();
   /** What `/delta status` says about subagents. */
   private info: () => SubagentStatus;
   /**
@@ -85,6 +95,15 @@ export class SubagentLink {
     this.attachFinished();
   }
 
+  /**
+   * A recorded subagent's records wait for the session's thread, which the
+   * session doesn't have: whether it connects for them is the session's to
+   * decide, as for a record of its own (S11.13).
+   */
+  threadWanted(): boolean {
+    return this.needing.size > 0;
+  }
+
   // -------------------------------------------------------------------------
   // For a subagent's controller
 
@@ -94,6 +113,21 @@ export class SubagentLink {
 
   unlisten(listener: () => void): void {
     this.listeners.delete(listener);
+  }
+
+  /**
+   * `who`, a recorded subagent's controller, has records for a thread of
+   * its own and the session has no thread to make it under: the session
+   * is asked to connect, and keeps counting `who` until `noLongerNeeds`.
+   */
+  needThread(who: object): void {
+    this.needing.add(who);
+    this.host.threadNeeded();
+  }
+
+  /** `who` has its thread, or has shut down. */
+  noLongerNeeds(who: object): void {
+    this.needing.delete(who);
   }
 
   /**

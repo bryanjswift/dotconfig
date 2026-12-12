@@ -50,9 +50,10 @@
 //
 // Shutdown keeps the sender and the watch until nothing sendable is left
 // unacknowledged (checked afresh each time round, since a replaced record or
-// a new generation can add records), within `shutdownFlushMs`, giving up at
-// once when waiting can't help (signed out, an error, offline, paused, or
-// never shared). Records waiting for nobody else to be running a turn don't
+// a new generation can add records), and a session without a thread connects
+// until it has one while a recorded subagent waits for it (`threadOwed`),
+// within `shutdownFlushMs`, giving up at once when waiting can't help
+// (signed out, an error, offline, paused, or never shared). Records waiting for nobody else to be running a turn don't
 // count while the watch reports one running, nor, from `shutdownStateWaitMs`
 // after the wait began, while the thread's state is unreported (`flushable`).
 // Only then does it stop the sender, then the watch and mount. Whatever is
@@ -660,6 +661,7 @@ export class DeltaSession {
       stopped: () => this.stopped,
       attach: (reference, target) =>
         this.call(() => this.cli.worktreeAttach(reference, target)),
+      threadNeeded: () => this.maybeConnect(),
       notifyOnce: (key, message, level) => this.notifyOnce(key, message, level),
       reportError: (context, err) => this.reportError(context, err),
     });
@@ -1404,12 +1406,18 @@ export class DeltaSession {
     return !!s.threadId && !s.paused && this.mode?.mode === 'manual';
   }
 
+  /**
+   * Connects when the session may and has a reason to: something queued, a
+   * thread to keep up, or a recorded subagent waiting for the thread.
+   */
   private maybeConnect(): void {
     if (!this.mode || !this.sendingAllowed()) return;
     if (this.connectQueued) return;
     if (this.conn === 'connected' && this.sender?.canSend) return;
     if (this.nowFn() < this.nextConnectAt) return;
-    if (this.store.queued === 0 && !this.store.state.threadId) return;
+    if (this.store.queued === 0 && !this.store.state.threadId) {
+      if (!this.threadOwed()) return;
+    }
     this.connectQueued = true;
     void this.serial(
       'Delta connect failed',
@@ -1424,6 +1432,17 @@ export class DeltaSession {
       },
       undefined,
     );
+  }
+
+  /**
+   * The session has no thread, and a recorded subagent's records wait for
+   * it (S11.13). Not while paused, nor pausing: for this the session counts
+   * as paused from the moment `/delta pause` is run, as it does for whether
+   * a subagent is recorded (S11.2).
+   */
+  private threadOwed(): boolean {
+    const state = this.store.state;
+    return !state.threadId && !state.paused && this.link.threadWanted();
   }
 
   /** Creates the thread if needed and starts the watch, sender and mount. */
@@ -3367,8 +3386,9 @@ export class DeltaSession {
 
   /**
    * Waits, until `deadline`, until nothing sendable (everything but held
-   * records) is unacknowledged, connecting first if a connection is due.
-   * Checked afresh each time round: a replaced `idle` or a new generation
+   * records) is unacknowledged and no recorded subagent waits for the
+   * thread, connecting first if a connection is due. Checked afresh each
+   * time round: a replaced `idle` or a new generation
    * adds records. Returns early when waiting can't help. Records waiting for
    * nobody else to be running a turn are waited for only until
    * `shutdownStateWaitMs` from now while the thread's state is unreported.
@@ -3377,11 +3397,13 @@ export class DeltaSession {
     this.stateWaitEnds = this.nowFn() + this.timing.shutdownStateWaitMs;
     const left = () => deadline - this.nowFn();
     if (left() > 0) await raceTimeout(this.modeReady, left(), undefined);
+    // A recorded subagent's records also wait for the thread (S11.13).
+    const done = () => this.flushable() === 0 && !this.threadOwed();
     for (;;) {
-      if (this.flushable() === 0) return;
+      if (done()) return;
       if (left() <= 0 || this.shutdownGivesUp()) return;
       this.maybeConnect();
-      await this.waitUntil(() => this.flushable() === 0, Math.min(50, left()));
+      await this.waitUntil(done, Math.min(50, left()));
     }
   }
 
