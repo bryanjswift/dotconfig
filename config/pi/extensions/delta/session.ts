@@ -1146,17 +1146,28 @@ export class DeltaSession {
    * syncs (it has a thread, or a mode or share that will get it one) and is
    * not paused, nor pausing; undefined until the mode is known
    * (`whenModeReady`). The answer holds for the subagent's whole run.
+   * `startedPaused` is whether the session was paused or pausing when the
+   * subagent started, for one that started before the mode was known (L15.18):
+   * the pause belongs to the moment it started, the mode to the moment it
+   * is known.
    */
-  subagentPolicy(): 'record' | 'skip' | undefined {
+  subagentPolicy(
+    startedPaused = this.store.state.paused,
+  ): 'record' | 'skip' | undefined {
     if (this.inert || this.stopped || this.closing) return 'skip';
     if (this.journalBroken || !this.config.recordSubagents) return 'skip';
     // `delta` can't be run here: nothing would be sent (S3.5).
     if (this.deltaMissing) return 'skip';
     const state = this.store.state;
-    if (state.paused) return 'skip';
+    if (startedPaused) return 'skip';
     if (state.threadId || state.shared) return 'record';
     if (!this.mode) return undefined;
     return this.mode.mode === 'manual' ? 'skip' : 'record';
+  }
+
+  /** The session is paused, or pausing. */
+  get paused(): boolean {
+    return this.store.state.paused;
   }
 
   /** Resolves once the mode is known (at once for an inactive controller). */

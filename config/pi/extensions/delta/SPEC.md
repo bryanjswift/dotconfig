@@ -314,7 +314,10 @@ When requirements conflict, the earlier one wins.
   thinking, replies, tool calls and results. Two sessions in one pi process
   each record their own subagents.
 - **S11.2** Whether a subagent is recorded is decided when it starts and never
-  changes. Started while its parent session is syncing and not paused, it
+  changes. For one that starts before its session knows whether it syncs
+  (L15.18), whether the session syncs is settled when the session knows, and
+  whether the session was paused is as it was when the subagent started.
+  Started while its parent session is syncing and not paused, it
   records until it finishes, whatever the parent does afterwards, including
   `/delta pause`: a subagent's thread is a separate conversation. Started
   while the parent is paused or not syncing, it records nothing, keeps no
@@ -506,10 +509,43 @@ say that they exist.
   though nothing about it is printed at exit (S3.5).
 - **L15.18** A subagent's thread can't be set up before the session knows
   whether it syncs, which it learns by examining the checkout in the moment
-  after pi starts. A subagent's tool call made in that moment doesn't wait
-  (S11.7) and its edits are attributed to no tool call. A subagent starts
-  only from a reply of the session's model, which comes later than that, so
-  this isn't expected to happen.
+  after pi starts (`git` is given up to ten seconds for each of its
+  commands). A subagent starts in one of these ways, and some can start in
+  that moment:
+  - pi resumes a run that its last exit cut off, as it opens a session. This
+    needs a UI.
+  - `&agent prompt` starts one. It needs a UI. As the first prompt on pi's
+    command line it starts in that moment; typed, it comes after startup, so
+    only when examining the checkout is slow.
+  - `/again` starts one at the same moments as `&`. It needs a UI, and an
+    earlier run of `&` or `/again` in the session that has ended.
+  - A reply of the session's model starts one with the `dispatch` tool, with
+    or without a UI. That comes later than the moment, unless examining the
+    checkout is slow.
+  - `fleet`, as a tool or a command, and `/patches` start none. Code that
+    uses the subagents runtime itself, such as `runWorkflow` of `pi-shared`,
+    would start them like `dispatch` does; nothing in this setup calls it.
+
+  What holds for a subagent that starts in that moment, for its whole run:
+  - One with nothing recorded here yet (a new run, or a resumed run that has
+    no state here and no earlier message) is not recorded yet. What it says
+    is kept in memory, and it has no journal, state file or thread, until
+    the session knows. Then it is recorded, or not, as S11.2 says. When it is,
+    its thread is created as a child of the session's thread once that
+    exists, and what it said is sent in order, once. One that started while
+    the session wasn't paused is recorded although the session was paused
+    before it knew. A pause that took effect before the mode was known sends
+    nothing of what came before it, and makes no thread, until
+    `/delta resume`. Under a thread the session already had from an earlier
+    run, the subagent's thread is then made at once and records while the
+    session stays paused; otherwise what it says stays in its journal,
+    unsent, until the session has a thread, as it does once it is resumed.
+  - A resumed run that was recorded continues its thread at once, whatever
+    the mode turns out to be (S11.5).
+  - Its tool calls made in that moment don't wait (S11.7): pi runs the tool
+    at once, and the call is recorded in its thread but never attributed
+    afterwards, so its edits are attributed to no tool call (L15.13). Calls
+    made after the session knows its mode are handled as S11.7 says.
 - **L15.19** pi finds what a `deltaBinary` wrapper script started only when
   it stops the wrapper. After pi was killed, the next pi recognises a
   process it left only while that process is the wrapper itself, run by

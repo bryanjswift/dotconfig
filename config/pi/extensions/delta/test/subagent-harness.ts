@@ -10,7 +10,7 @@ import type {
   ExtensionFactory,
 } from '@earendil-works/pi-coding-agent';
 import type {DeltaRecord} from '../records.ts';
-import type {DeltaSession} from '../session.ts';
+import type {DeltaSession, SessionOptions} from '../session.ts';
 import {type SubagentRecorder, startSubagentRecorder} from '../subagents.ts';
 import {
   alive,
@@ -119,6 +119,14 @@ export class Subagent {
   }
 
   async tool(id: string, name: string, args: unknown): Promise<void> {
+    await this.callTool(id, name, args);
+  }
+
+  /**
+   * A tool call as `tool` makes it, returning what pi is given to wait for
+   * before it runs the tool: undefined when it isn't asked to wait.
+   */
+  callTool(id: string, name: string, args: unknown): unknown {
     const message = {
       role: 'assistant',
       content: [{type: 'toolCall', id, name, arguments: args}],
@@ -127,7 +135,11 @@ export class Subagent {
     this.emit('message_start', {message});
     this.emit('message_end', {message});
     this.emit('tool_execution_start', {toolCallId: id, toolName: name, args});
-    await this.emit('tool_call', {toolCallId: id, toolName: name, input: args});
+    return this.emit('tool_call', {
+      toolCallId: id,
+      toolName: name,
+      input: args,
+    });
   }
 
   toolEnd(id: string, name: string, text: string): void {
@@ -182,6 +194,8 @@ export function startParent(
     sessionFile?: string;
     /** Shared with another parent, as two sessions in one process share it. */
     registry?: Map<string, ExtensionFactory>;
+    /** Examines the checkout; a test holds it to hold the mode unknown. */
+    detectCheckout?: SessionOptions['detectCheckout'];
   } = {},
 ): Parent {
   if (options.manual) repoSettings(fake, {mode: 'manual'});
@@ -196,6 +210,7 @@ export function startParent(
     pid: options.pid,
     config: options.config,
     timing,
+    ...(options.detectCheckout && {detectCheckout: options.detectCheckout}),
   });
   sessions.push(session);
   const registry = options.registry ?? new Map<string, ExtensionFactory>();
