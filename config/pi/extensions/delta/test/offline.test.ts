@@ -165,8 +165,8 @@ interface Decision {
   tried: boolean;
   /** `thread watch` launches since its timer ran and before the next's. */
   launches: number;
-  /** The last of those launches exited before it had said it was ready. */
-  unready: boolean;
+  /** The last of those launches: whether it exited before it said `ready`. */
+  lastLaunch: {unready: boolean} | undefined;
 }
 
 /** A clock for a session's `now` that keeps the time it last gave. */
@@ -198,35 +198,37 @@ const LAST_TRY_MS = 30_000;
  * Starts a session whose watch exits right after it is ready, and follows
  * what it decides each time, until it has decided on `reconnects`
  * reconnects and has had to start each of their timers, and until it has
- * then tried the last of them and launched its watch. Everything is seen on
- * the session's side, so that a `delta` that is slow to start only makes
- * the test's own waits longer:
+ * then tried the last of them and launched its watch. The helper sees what
+ * the session does, and its waits allow for a `delta` that is slow to
+ * start:
  *
  * - Each decision is the handle the session keeps of the timer for its
  *   wait (`watchRestartTimer`, `reconnectTimer`), with the `setTimeout`
  *   call that made it (`recordTimers`).
- * - Its `delta` is a `cli` that sees each `auth status`, which every try
- *   to connect runs, and each `thread watch` launch, which it counts
- *   against the decision whose timer ran last (or the first connection,
- *   before any has).
+ * - Its `delta` is a `cli` that sees each `auth status`, by which the
+ *   helper knows a try to reconnect has got as far as sign-in, and each
+ *   `thread watch` launch, which it counts against the decision whose
+ *   timer ran last (or the first connection, before any has).
  *
  * `problems` lists each decision whose timer wasn't set for its wait, ran
  * before its wait or not when it was due, was cleared, or started nothing
  * when it ran, and each launch beyond the first since a decision's timer
- * ran, or before any had. Each restart and reconnect here leads to exactly
- * one, and the last wait is for the last one's: a restart starts the
- * watch, and a reconnect's try reaches it, unless a `delta` command fails,
- * which nothing here asks the stand-in to do. A stand-in starved of the
- * processor can still fail by itself (it breaks a lock on its state that
- * has been held for two seconds, and a command is stopped at its time
- * limit). A watch that exits before it has said it is ready is rightly
- * started again: a launch that follows such an exit is listed as the
- * stand-in's failure, not as the session's. A try that doesn't reach the
- * watch ends in the last wait. The session rightly launches another when a
- * watch misses its readiness limit (`slowLimits` puts that past these
- * waits), when it replaces a stale watch (after somebody else takes over a
- * turn, which nobody does here), and when Delta has more of the session
- * than it knows of (nothing else writes the thread here).
+ * ran, or before any had. While the stand-in does what it is asked, each
+ * restart and reconnect here leads to exactly one, and the helper's last
+ * wait is for the last one's. Nothing here asks the stand-in to fail a
+ * command, but starved of the processor it can: a lock on its state that
+ * has been held for two seconds can be broken by another of its
+ * processes, and the session stops a command at its time limit. The
+ * session then takes another path, which can be a right one: a try to
+ * connect starts again a watch that exited before it said `ready`, when
+ * the exit is one that can pass by itself. So a launch whose predecessor
+ * under the same decision exited before it said `ready` is listed as
+ * that, in words that don't say whose fault it is. The session also
+ * rightly launches another watch when one
+ * misses its readiness limit (`slowLimits` puts that past these waits),
+ * when it replaces a stale watch (after somebody else takes over a turn,
+ * which nobody does here), and when Delta has more of the session than it
+ * knows of (nothing else writes the thread here).
  *
  * `timing` must make the session wait for its watch to become ready, and
  * keep its count of failures (`stableMs`), for longer than these waits
@@ -243,7 +245,10 @@ async function followWatchExits(
     const list: Decision[] = [];
     const problems: string[] = [];
     // The first connection's launches, counted as a decision's are.
-    const first = {launches: 0, unready: false};
+    const first: Pick<Decision, 'launches' | 'lastLaunch'> = {
+      launches: 0,
+      lastLaunch: undefined,
+    };
     const config = testConfig(fake);
     const real = createDeltaCli({
       binary: config.deltaBinary,
@@ -273,12 +278,14 @@ async function followWatchExits(
             ? `since ${last.name}'s timer ran`
             : 'before any restart or reconnect began';
           problems.push(
-            since.unready
-              ? `the stand-in's watch exited before it was ready (launch ${n - 1} ${when}): the stand-in failed, not the session`
+            since.lastLaunch?.unready
+              ? `watch launch ${n} ${when}, after launch ${n - 1} exited before it said ready`
               : `watch launch ${n} ${when}`,
           );
         }
-        since.unready = false;
+        // This launch alone: a later launch asks only about the one before it.
+        const launch = {unready: false};
+        since.lastLaunch = launch;
         let ready = false;
         return real.spawnWatch(threadId, externalId, {
           onJson: (value) => {
@@ -286,7 +293,7 @@ async function followWatchExits(
             handlers.onJson(value);
           },
           onExit: (exit) => {
-            if (!ready) since.unready = true;
+            if (!ready) launch.unready = true;
             handlers.onExit(exit);
           },
         });
@@ -318,7 +325,7 @@ async function followWatchExits(
         queued: undefined,
         tried: false,
         launches: 0,
-        unready: false,
+        lastLaunch: undefined,
       };
       list.push(d);
       if (!timer) return;
