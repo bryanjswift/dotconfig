@@ -291,6 +291,11 @@ describe('formatStatus', () => {
     assert.match(paused, /^Edit attribution: off \(paused\)$/m);
     const unpaused = formatStatus(snapshot({attribution: notMounted}));
     assert.match(unpaused, /^Edit attribution: off \(the checkout isn't/m);
+    // Until the pause takes effect, the mount is still why.
+    const pausing = formatStatus(
+      snapshot({paused: true, pausePending: true, attribution: notMounted}),
+    );
+    assert.match(pausing, /^Edit attribution: off \(the checkout isn't/m);
   });
 
   it('does not call a session that keeps syncing manual (S4.6)', () => {
