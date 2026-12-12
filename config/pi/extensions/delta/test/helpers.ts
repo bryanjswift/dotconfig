@@ -148,7 +148,8 @@ export class FakeDelta {
    * Replaces the fake's switches; `{}` turns all of them off. Written
    * beside the script and renamed over it, so that a fake reading it
    * meanwhile sees the old switches or the new ones, never a file half
-   * written, which it would read as no switches at all.
+   * written: the fake's `script()` reads one it can't parse as no switches
+   * at all (`whileHeld`, which keeps a command held, reads it as no change).
    */
   script(value: Switches): void {
     checkSwitches(value);
