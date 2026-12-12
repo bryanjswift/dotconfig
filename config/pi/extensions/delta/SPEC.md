@@ -622,11 +622,12 @@ Kept current until empty. As of 2026-12-12:
   mount whose stop has already begun, and it empties the record of this
   pi's processes, from which the next pi stops what an earlier one left,
   whatever is still running. Shutdown sends one-shot `delta` commands only
-  SIGTERM, except file-sync `worktree` commands, whose SIGKILL can likewise
-  be unsent when their stop ends. On an interactive quit pi 1.9.1 exits
-  without waiting for such a read, so a process that ignores SIGTERM can
-  be left running, as can one that doesn't end when it is killed. After
-  `/reload`, the session's new processes can run beside one.
+  SIGTERM, except the `worktree` commands that a file-sync mount being
+  stopped has under way, whose SIGKILL can likewise be unsent when their
+  stop ends. On an interactive quit pi 1.9.1 exits without waiting for
+  such a read, so a process that ignores SIGTERM can be left running, as
+  can one that doesn't end when it is killed. After `/reload`, the
+  session's new processes can run beside one.
 - **S13.3** pi can signal processes this extension didn't start, once a
   process ID it holds has passed to another process. To stop a one-shot
   `delta` command it reads the process table and then signals each process
