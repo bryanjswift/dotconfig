@@ -659,7 +659,8 @@ export class DeltaSession {
       deltaMissing: () => this.deltaMissing,
       cannotSend: () => GIVE_UP_STATES.has(this.conn),
       // The session's own wait at exit waits for the mode
-      // (`flushForShutdown`), and so do its subagents.
+      // (`flushForShutdown`), and so do its subagents, unless what is
+      // known without the mode already says that waiting can't help.
       givesUp: () =>
         this.stopped || this.shutdownGivesUp({modeUnknown: 'waits'}),
       stopped: () => this.stopped,
