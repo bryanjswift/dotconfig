@@ -605,14 +605,17 @@ const POLL_MS = 25;
 
 /**
  * The longest `stopChild(child, graceMs)` takes, with timers firing on
- * time: SIGTERM's read of the process table, which the grace runs beside;
- * SIGKILL's read, and `REAP_MS` for the child to be reaped; a second
- * SIGKILL, for what the child started that still runs, with its read and
+ * time and turns of the event loop taking no time: SIGTERM's read of the
+ * process table, which the grace runs beside; SIGKILL's read, and
+ * `REAP_MS` for the child to be reaped; a second SIGKILL, asked for while
+ * something a read found under the child still runs, with its read and
  * `REAP_MS`; and one polling interval. Each read is a step of `LOOKUP_MS`
- * at most. Not all can take that long in one stop: the second SIGKILL is
- * sent only to what a read that returned a table found, and SIGKILL's read
- * is one of its own only when SIGTERM's has ended by then, which for one
- * that missed its limit is `REAP_MS` later (`readProcessTable`).
+ * at most. Coming near this takes reads that each give a whole table just
+ * inside their limit: something is found under the child only by a read
+ * that gave a table, in this stop or an earlier one; and SIGKILL's read is
+ * one of its own only when SIGTERM's has ended by then, which for one that
+ * missed its limit can be as late as `REAP_MS` after it, when
+ * `readProcessTable` gives up on it.
  */
 export function stopChildMs(graceMs: number): number {
   return Math.max(graceMs, LOOKUP_MS) + 2 * LOOKUP_MS + 2 * REAP_MS + POLL_MS;

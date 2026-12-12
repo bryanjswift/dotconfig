@@ -93,7 +93,9 @@ export interface OneShotStop {
    * once the last signal the stop asks for has been sent, or is no longer
    * needed because the command has exited. Each signal waits at most
    * `LOOKUP_MS` for the read of the process table, so that is within
-   * max(`graceMs`, `LOOKUP_MS`) + `LOOKUP_MS`.
+   * max(`graceMs`, `LOOKUP_MS`) + `LOOKUP_MS`. It is called as the abort
+   * is dispatched: an exception it throws is caught, but what it returns
+   * isn't looked at, so a promise it returns that rejects isn't handled.
    */
   onStopping?(sent: Promise<void>): void;
 }
@@ -299,7 +301,8 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
         try {
           stop?.onStopping?.(sent);
         } catch {
-          // never escape: this runs as the abort is dispatched
+          // never escape: this runs as the abort is dispatched. Only a
+          // throw: what the hook returns isn't looked at.
         }
       };
       try {
