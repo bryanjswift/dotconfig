@@ -1,0 +1,8 @@
+{
+  "issue": 42,
+  "title": "A mount that is being stopped is hidden from the leftover-process record and the exit backstop",
+  "require": {
+    "failsOnBase": true,
+    "covers": ["S13.3"]
+  }
+}
