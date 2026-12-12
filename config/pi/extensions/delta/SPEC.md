@@ -622,17 +622,25 @@ Kept current until empty. As of 2026-12-12:
   without waiting for such a read, so a process that ignores SIGTERM can
   be left running, as can one that doesn't end when it is killed. After
   `/reload`, the session's new processes can run beside one.
-- **S13.3** pi can signal processes this extension didn't start, when a
+- **S13.3** pi can signal processes this extension didn't start, once a
   process ID it holds has passed to another process. To stop a one-shot
-  `delta` command (at its time limit, when file sync stops, or at
-  shutdown), pi reads the process table and then signals each process
-  listed under the command's ID; if the command has exited and its ID has
-  been reused by then, those belong to the new process. And the record of
-  processes that a killed pi leaves can name a `deltaBinary` wrapper script
-  (L15.19) that had already exited while the `delta` it started kept its
-  output open; the next pi stops whatever then has that ID if its command
-  line runs the configured `deltaBinary` with the same command and the same
-  thread or worktree, as one run by hand can. Both need an ID to be reused.
+  `delta` command it reads the process table and then signals each
+  process listed under the command's ID. At the command's time limit and
+  at shutdown it doesn't first check that the command is still running;
+  when file sync stops it checks only before the read. If the command has
+  exited and its ID has been reused by the time of the read, those
+  processes are the new one's. What a long-lived child started is
+  signalled again by ID while a process with that ID has the command line
+  it had when found, so one that has taken the ID with the same command
+  line is signalled too. Any ID read from the process table can also be
+  reused before it is signalled. And the record a killed pi leaves can name a `deltaBinary`
+  wrapper script (L15.19) that had already exited while the `delta` it
+  started kept its output open. The next pi stops whatever then has that
+  ID if its command line passes a check that compares only the program or
+  shell script it runs with the configured `deltaBinary`, by file name (by
+  path for a script given as an absolute path), and looks for the recorded
+  command and thread or worktree among its arguments, which a command run
+  by hand can pass; it doesn't check again before it signals.
 
 ## 17. What has been checked against Delta itself
 
