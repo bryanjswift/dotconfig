@@ -608,18 +608,20 @@ Kept current until empty. As of 2026-12-12:
   finished with, or when a file-sync mount that never became ready, and
   was still running after its stop, reaches its time limit for becoming
   ready and is stopped again.
-- **S13.3, S13.4** A `delta` process that is still running when pi has
-  given up stopping it, half a second after SIGKILL, is left running and
-  unrecorded: shutdown doesn't signal a watch or a file-sync mount again
-  once an earlier stop of it has begun, and it empties the record of the
-  session's processes, from which the next pi stops what a pi left,
-  whatever is still running. After `/reload` the session's new processes
-  then run beside it. This needs a process that doesn't end when it is
-  killed. Also, at an interactive quit, a `worktree` command that ignores
-  SIGTERM can be left running when pi's event loop is held up from just
-  before its stop is due to send SIGKILL until two and a half seconds
-  after: the stop then ends first, and pi can exit before the SIGKILL,
-  which is sent only once a read of the process table returns.
+- **S13.3, S13.4** A `delta` process can outlive the session, with no
+  record left for the next pi. A stop of `thread append`, the watch or the
+  file-sync mount stops waiting after limits of its own, also when the
+  SIGKILL it asked for hasn't been sent yet, which happens only once a
+  read of the process table returns. Shutdown then stops again a `thread
+  append` that an earlier stop hasn't finished with, but not a watch or a
+  mount whose stop has already begun, and it empties the record of this
+  pi's processes, from which the next pi stops what an earlier one left,
+  whatever is still running. Shutdown sends one-shot `delta` commands only
+  SIGTERM, except file-sync `worktree` commands, whose SIGKILL can likewise
+  be unsent when their stop ends. On an interactive quit pi 1.9.1 exits
+  without waiting for such a read, so a process that ignores SIGTERM can
+  be left running, as can one that doesn't end when it is killed. After
+  `/reload`, the session's new processes can run beside one.
 - **S13.3** pi can signal processes this extension didn't start, when a
   process ID it holds has passed to another process. To stop a one-shot
   `delta` command (at its time limit, when file sync stops, or at
