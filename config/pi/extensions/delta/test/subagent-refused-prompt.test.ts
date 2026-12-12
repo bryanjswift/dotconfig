@@ -86,6 +86,27 @@ function retried(child: Subagent, answer: string): void {
   child.settle();
 }
 
+/**
+ * The prompt is submitted again and pi hasn't started its run yet: between
+ * the `input` handlers and `agent_start` pi checks the model and its auth
+ * and runs the `before_agent_start` handlers, all of which it awaits, so a
+ * `/delta pause` or `/delta resume` can come in between.
+ */
+function submittedAgain(child: Subagent): void {
+  child.emit('input', {text: PROMPT, source: 'extension'});
+}
+
+/** The run of a prompt already submitted (`submittedAgain`) starts and ends. */
+function ran(child: Subagent, answer: string): void {
+  child.idle = false;
+  child.emit('agent_start');
+  const user = {role: 'user', content: PROMPT};
+  child.emit('message_start', {message: user});
+  child.emit('message_end', {message: user});
+  child.answer(answer);
+  child.settle();
+}
+
 /** What the subagent was asked and said, in the order Delta recorded it. */
 function said(fake: FakeDelta, sessionId: string): string[] {
   return childRecords(fake, sessionId)
@@ -109,9 +130,12 @@ function decision(parent: Parent, sessionId: string): unknown {
 
 /**
  * Nothing of the subagent exists in Delta or on this computer. Called once
- * the parent has shut down: a subagent that was wrongly recorded has by then
- * had its controller started, which writes its state file and journal as the
- * run's events reach it, and shutdown has flushed its records to Delta.
+ * the parent has shut down. A subagent that was wrongly recorded has had its
+ * controller started as its run's events reached it, or as they were replayed
+ * when the mode became known, and the controller writes its state file and
+ * journals `agent_start` as it starts, without waiting on anything: the first
+ * check fails then however slow the machine is. Shutdown also tries to send
+ * its records, within a limit, which the other two checks would show.
  */
 function assertNothingOf(fake: FakeDelta, sessionId: string): void {
   assert.deepEqual(stateFiles(fake, sessionId), [], 'no state or journal');
@@ -217,6 +241,15 @@ describe('a subagent whose prompt pi refuses before the session knows its mode, 
         // The user changes their mind before the session's run ends.
         assert.equal(parent.session.resume().ok, true);
         assert.equal(parent.session.status().paused, false);
+        // The subagent's run goes on, the session no longer paused and its
+        // mode still unknown: the pause isn't read again at a later event.
+        // Its tool call isn't held up (L15.18).
+        assert.equal(
+          child.callTool('call-1', 'read', {path: 'README.md'}),
+          undefined,
+          'pi runs the tool at once',
+        );
+        child.toolEnd('call-1', 'read', 'contents');
 
         held.release();
         await parent.session.whenModeReady();
@@ -316,6 +349,53 @@ describe('a subagent whose prompt pi refuses before the session knows its mode, 
 
         assert.equal(parent.session.resume().ok, true);
         retried(child, 'Said after the resume');
+        await assertRecorded(fake, parent, 'Said after the resume');
+        assert.deepEqual(parent.notes, []);
+      });
+    });
+  });
+});
+
+describe('a subagent whose prompt pi refuses, prompted again with a pause or resume between that prompt and its run', () => {
+  it('records nothing of one whose prompt is submitted again before `/delta pause` and whose run starts after it (S11.2)', async () => {
+    await withFake(async (fake, sessions) => {
+      const parent = startParent(fake, sessions);
+      await guarded(parent, undefined, async () => {
+        await parentReady(parent);
+        await parent.session.whenModeReady();
+        const child = new Subagent('child-1', parent.root).load(
+          parent.registry,
+        );
+        refused(child);
+        submittedAgain(child);
+        assert.equal(decision(parent, 'child-1'), undefined);
+        assert.equal(parent.session.pause().message, 'Delta paused.');
+        ran(child, 'Said after the pause');
+        assert.equal(decision(parent, 'child-1'), 'skip');
+        await shutdown(parent);
+
+        assertNothingOf(fake, 'child-1');
+        assert.deepEqual(parent.recorder.status(), NOT_RECORDING);
+        assert.deepEqual(parent.notes, []);
+      });
+    });
+  });
+
+  it('records one whose prompt is submitted again before `/delta resume` and whose run starts after it, in a session that opened paused (S11.2)', async () => {
+    await withFake(async (fake, sessions) => {
+      await leftPaused(fake, sessions);
+      const parent = startParent(fake, sessions, {pid: 3_999_961});
+      await guarded(parent, undefined, async () => {
+        await parent.session.whenModeReady();
+        assert.equal(parent.session.status().connection, 'paused');
+        const child = new Subagent('child-1', parent.root).load(
+          parent.registry,
+        );
+        refused(child);
+        submittedAgain(child);
+        assert.equal(decision(parent, 'child-1'), undefined);
+        assert.equal(parent.session.resume().ok, true);
+        ran(child, 'Said after the resume');
         await assertRecorded(fake, parent, 'Said after the resume');
         assert.deepEqual(parent.notes, []);
       });
