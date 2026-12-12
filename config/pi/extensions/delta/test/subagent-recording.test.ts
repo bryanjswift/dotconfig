@@ -307,7 +307,7 @@ describe('which subagents are recorded', () => {
     });
   });
 
-  it('makes the registry where there is none, and says no subagents package was found (S11.6)', async () => {
+  it('makes the registry where there is none, and says no subagents package was found (S11.1, S12.2)', async () => {
     await withFake(async (fake, sessions) => {
       const {session} = newSession(fake, {sessionFile: PARENT_FILE});
       sessions.push(session);
