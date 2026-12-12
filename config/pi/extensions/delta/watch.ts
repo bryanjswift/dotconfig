@@ -119,6 +119,8 @@ export interface WatchHandlers {
   onEvent(event: WatchEvent): void;
   /** The child ended. `ready` says whether it had become ready. */
   onExit(info: {ready: boolean; error?: DeltaError; exit: ChildExit}): void;
+  /** The child ended after `stop` was called, in place of `onExit`. */
+  onStopped?(): void;
 }
 
 export class ThreadWatch {
@@ -126,6 +128,8 @@ export class ThreadWatch {
   private ready = false;
   private lastError: DeltaError | undefined;
   private stopping = false;
+  /** `stop`'s work, once begun. */
+  private stopped: Promise<void> | undefined;
   private readonly handlers: WatchHandlers;
   private readyWaiter: ((r: CliResult<void>) => void) | undefined;
   private readonly cli: DeltaCli;
@@ -145,8 +149,14 @@ export class ThreadWatch {
     this.handlers = handlers;
   }
 
+  /** Until the child's output has closed: see `runningPid`. */
   get pid(): number | undefined {
     return this.child?.pid;
+  }
+
+  /** The child's PID while it hasn't exited, for the state file. */
+  get runningPid(): number | undefined {
+    return this.child?.running() ? this.child.pid : undefined;
   }
 
   /** SIGTERM to the child and what it started, at once; for `process` exit. */
@@ -197,7 +207,9 @@ export class ThreadWatch {
               retryable: true,
             },
           });
-          if (!this.stopping && wasReady) {
+          if (this.stopping) {
+            this.handlers.onStopped?.();
+          } else if (wasReady) {
             this.handlers.onExit({ready: wasReady, error, exit});
           }
         },
@@ -221,10 +233,14 @@ export class ThreadWatch {
     this.handlers.onEvent(event);
   }
 
-  async stop(graceMs: number): Promise<void> {
+  /**
+   * `stopChild`. Every call waits for the stop the first began. The child
+   * stays (`pid`, `killNow`) until it has exited, also when it outlives the
+   * stop.
+   */
+  stop(graceMs: number): Promise<void> {
     this.stopping = true;
-    const child = this.child;
-    this.child = undefined;
-    await stopChild(child, graceMs);
+    this.stopped ??= stopChild(this.child, graceMs);
+    return this.stopped;
   }
 }

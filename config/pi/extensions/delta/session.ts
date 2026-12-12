@@ -130,6 +130,7 @@ import {SessionRole} from './role-session.ts';
 import {type ChildOptions, SubagentRole} from './role-subagent.ts';
 import {backoff, type Receipt, Sender} from './sender.ts';
 import {type ShareHost, shareThread, unshareThread} from './share.ts';
+import {Stopping} from './stopping.ts';
 import {type ChildRecord, SessionStore} from './store.ts';
 import {SubagentLink} from './subagent-link.ts';
 import {ThreadWatch, type WatchEvent} from './watch.ts';
@@ -497,11 +498,18 @@ export class DeltaSession {
   private watch: ThreadWatch | undefined;
   private mount: MountManager | undefined;
   /**
-   * Mounts let go of and not yet stopped: their processes are still listed,
-   * killed at exit and stopped by shutdown, though `mount` no longer names
-   * them, which says only what file sync is doing now.
+   * Those let go of and not known to have stopped (`stopping.ts`): their
+   * processes are still listed, killed at exit and taken in by shutdown's
+   * teardown, though `sender`, `watch` and `mount` no longer name them,
+   * which say only what is in use now. A sender or watch is kept while it
+   * holds its child, until the child's output closes, so the backstop and
+   * shutdown still reach what a wrapper started.
    */
-  private readonly stoppingMounts = new Set<MountManager>();
+  private readonly stoppingSenders = new Stopping<Sender>((s) => !!s.pid);
+  private readonly stoppingWatches = new Stopping<ThreadWatch>((w) => !!w.pid);
+  private readonly stoppingMounts = new Stopping<MountManager>(
+    (mount) => mount.childInfo !== undefined,
+  );
   private lastMount: {state: MountState; reason: string | undefined} = {
     state: 'off',
     reason: undefined,
@@ -616,8 +624,11 @@ export class DeltaSession {
   private readonly exitBackstop = () => {
     // With whatever each started (a wrapper script's `delta`), listed with
     // `ps` only for a child still there.
-    const mounts = [this.mount, ...this.stoppingMounts];
-    for (const part of [this.sender, this.watch, ...mounts]) {
+    for (const part of [
+      ...[this.sender, ...this.stoppingSenders.all],
+      ...[this.watch, ...this.stoppingWatches.all],
+      ...[this.mount, ...this.stoppingMounts.all],
+    ]) {
       try {
         part?.killNow();
       } catch {
@@ -2216,6 +2227,7 @@ export class DeltaSession {
           onEvent: (event) => this.guard(() => this.onWatchEvent(watch, event)),
           onExit: (info) =>
             this.guard(() => this.onWatchExit(watch, info.error)),
+          onStopped: () => this.guard(() => this.recordChildren()),
         },
       );
       this.watch = watch;
@@ -2230,6 +2242,9 @@ export class DeltaSession {
         return last;
       }
       if (this.watch === watch) this.watch = undefined;
+      // One that missed its time limit is still being stopped (`start`).
+      const record = () => this.guard(() => this.recordChildren());
+      void this.stopWatch(watch).then(record, record);
       this.recordChildren();
       if (!last.error.retryable) return last;
       if (i + 1 < attempts) {
@@ -2367,7 +2382,7 @@ export class DeltaSession {
         if (this.watch !== stale) return;
         this.watch = undefined;
         clearTimeout(this.watchStableTimer);
-        await stale.stop(this.timing.killGraceMs);
+        await this.stopWatch(stale);
         this.recordChildren();
         if (this.stopped || this.conn !== 'connected' || this.watch) return;
         const r = await this.startWatch(this.timing.oneShotAttempts);
@@ -2863,16 +2878,16 @@ export class DeltaSession {
   private recordChildren(): void {
     if (this.inert) return;
     const children: ChildRecord[] = [];
-    const watch = this.watch;
-    if (watch?.pid) {
-      children.push({pid: watch.pid, kind: 'watch', target: watch.threadId});
+    // Only a PID that hasn't exited: it may since be another process's.
+    for (const watch of [this.watch, ...this.stoppingWatches.all]) {
+      const pid = watch?.runningPid;
+      if (pid) children.push({pid, kind: 'watch', target: watch.threadId});
     }
-    const appendPid = this.sender?.pid;
-    const threadId = this.store.state.threadId;
-    if (appendPid && threadId) {
-      children.push({pid: appendPid, kind: 'append', target: threadId});
+    for (const sender of [this.sender, ...this.stoppingSenders.all]) {
+      const pid = sender?.runningPid;
+      if (pid) children.push({pid, kind: 'append', target: sender.threadId});
     }
-    for (const mount of [this.mount, ...this.stoppingMounts]) {
+    for (const mount of [this.mount, ...this.stoppingMounts.all]) {
       const mounted = mount?.childInfo;
       if (mounted) {
         children.push({
@@ -2888,7 +2903,8 @@ export class DeltaSession {
 
   /** Stops the sender first (its last receipts arrive), then watch and mount. */
   private async teardownNow(): Promise<void> {
-    const {sender, watch} = this;
+    const sender = this.stoppingSenders.add(this.sender);
+    const watch = this.stoppingWatches.add(this.watch);
     this.sender = undefined;
     this.watch = undefined;
     this.letGoOfMount();
@@ -2903,13 +2919,23 @@ export class DeltaSession {
     clearTimeout(this.watchStableTimer);
     // Ended while the mount is still up, so the edits already made land.
     const captures = this.capture.endAll();
-    if (sender) await sender.stop(this.timing.killGraceMs);
+    // Once shutting down (shutdown runs this again when the step under way
+    // is too slow), also those another step is stopping: a sender at once.
+    const all = this.stopped;
+    const grace = this.timing.killGraceMs;
+    const senders = all ? this.stoppingSenders.all : sender ? [sender] : [];
+    await Promise.all(
+      senders.map((s) =>
+        this.stoppingSenders.stop(s, () =>
+          s === sender ? s.stop(grace) : s.stopAtOnce(grace),
+        ),
+      ),
+    );
     await captures;
-    // Also those another step is stopping, for shutdown, which runs this
-    // when that step is too slow.
+    const watches = all ? this.stoppingWatches.all : watch ? [watch] : [];
     await Promise.all([
-      watch?.stop(this.timing.killGraceMs),
-      ...[...this.stoppingMounts].map((mount) => this.stopMount(mount)),
+      ...watches.map((w) => this.stopWatch(w)),
+      ...this.stoppingMounts.all.map((mount) => this.stopMount(mount)),
     ]);
     this.recordChildren();
     this.refreshStatusLine();
@@ -2930,6 +2956,13 @@ export class DeltaSession {
     this.refreshStatusLine();
   }
 
+  /** Lets go of `watch` and stops it; it is listed until it has stopped. */
+  private stopWatch(watch: ThreadWatch): Promise<void> {
+    this.stoppingWatches.add(watch);
+    const grace = this.timing.killGraceMs;
+    return this.stoppingWatches.stop(watch, () => watch.stop(grace));
+  }
+
   /** The mount is let go of; it is among `stoppingMounts` until stopped. */
   private letGoOfMount(): MountManager | undefined {
     const mount = this.mount;
@@ -2945,12 +2978,9 @@ export class DeltaSession {
    */
   private async stopMount(mount: MountManager | undefined): Promise<void> {
     if (!mount) return;
-    try {
-      await mount.stop(this.stopped ? 0 : undefined);
-    } finally {
-      // Kept while its process is alive, however `stop` ended.
-      if (!mount.childInfo) this.stoppingMounts.delete(mount);
-    }
+    await this.stoppingMounts.stop(mount, () =>
+      mount.stop(this.stopped ? 0 : undefined),
+    );
     this.lastMount = {
       state:
         mount.state === 'mounted' || mount.state === 'starting'

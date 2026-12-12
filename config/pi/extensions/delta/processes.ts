@@ -43,7 +43,14 @@ export interface LineChild {
   kill(signal?: NodeJS.Signals): void;
   /** `kill`, listing what it started synchronously; for `process` exit. */
   killNow(signal: NodeJS.Signals): void;
+  /** Until its output has closed, which what it started may hold open. */
   alive(): boolean;
+  /**
+   * Not known to have exited: while it has a PID, the PID is still its
+   * own. A child that failed to start has no PID, and counts as exited
+   * once Node has reported the failure.
+   */
+  running(): boolean;
   /** Whether something it started, found by `kill`, is still running. */
   startedAlive(): boolean;
   readonly exited: Promise<ChildExit>;
@@ -257,6 +264,7 @@ export function spawnLineChild(
       kill() {},
       killNow() {},
       alive: () => false,
+      running: () => false,
       startedAlive: () => false,
       exited,
     };
@@ -375,6 +383,7 @@ export function spawnLineChild(
       killTreeOf(signal, true);
     },
     alive: () => !done,
+    running,
     startedAlive: () => [...started.keys()].some(pidExists),
     exited,
   };
