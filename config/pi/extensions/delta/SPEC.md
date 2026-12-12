@@ -388,7 +388,8 @@ When requirements conflict, the earlier one wins.
   the moment `/delta pause` is run, as in S11.2), and never for a
   subagent that isn't recorded. While Delta can't be reached it tries
   again as S6.2 says, and pi's exit waits for the thread and the
-  subagent's records as S6.4 says. This holds also for records a
+  subagent's records as S6.4 says, also while the session is still
+  learning whether it syncs. This holds also for records a
   subagent left unsent (S11.8). Until the session records something of
   its own, its thread has the name Delta gives a new thread; the
   session's title is sent with its first prompt, and its records go to

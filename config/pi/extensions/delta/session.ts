@@ -657,7 +657,10 @@ export class DeltaSession {
       worktree: () => this.parentWorktree(),
       deltaMissing: () => this.deltaMissing,
       cannotSend: () => GIVE_UP_STATES.has(this.conn),
-      givesUp: () => this.stopped || this.shutdownGivesUp(),
+      // Not while the mode is unknown: the session's own wait at exit waits
+      // for it (`flushForShutdown`), and so do its subagents.
+      givesUp: () =>
+        this.stopped || (this.mode !== undefined && this.shutdownGivesUp()),
       stopped: () => this.stopped,
       attach: (reference, target) =>
         this.call(() => this.cli.worktreeAttach(reference, target)),

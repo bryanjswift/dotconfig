@@ -515,6 +515,42 @@ describe('connecting for a subagent', () => {
       assert.deepEqual(parent.stderr, [], 'nothing reported unsent');
     });
   });
+
+  it('waits at exit, for a subagent’s records, while the session is still learning whether it syncs (S6.4, L15.18, S11.13)', async () => {
+    await withFake(async (fake, sessions) => {
+      await leftUnsent(fake, sessions);
+      const detect = gate();
+      const parent = startParent(fake, sessions, {
+        pid: 3_999_975,
+        timing: {shutdownFlushMs: 30_000},
+        detectCheckout: async () => {
+          await detect.wait;
+          return REPO_CHECKOUT(root(fake));
+        },
+      });
+      try {
+        const controller = controllerOf(parent, 'child-1');
+        const stopping = shutdown(parent);
+        // The subagent either waits in its exit, or has already given up.
+        await waitFor(
+          () =>
+            inside(controller).stopped ||
+            inside(controller).ackWaiters.length > 0,
+          'the subagent’s exit has looked at its session',
+        );
+        detect.release();
+        await stopping;
+      } finally {
+        detect.release();
+      }
+      assert.equal(fake.producer('child-1')?.turn?.status, 'finished');
+      assert.deepEqual(recordedTexts(fake, 'child-1'), [
+        'Task left unsent',
+        'Answer left unsent',
+      ]);
+      assert.deepEqual(parent.stderr, [], 'nothing reported unsent');
+    });
+  });
 });
 
 describe('a subagent that can no longer send', () => {

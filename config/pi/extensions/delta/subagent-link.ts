@@ -24,7 +24,10 @@ export interface LinkHost {
   deltaMissing(): boolean;
   /** The session's connection is in a state where waiting at exit can't help. */
   cannotSend(): boolean;
-  /** The session has stopped, or is giving up waiting at exit. */
+  /**
+   * The session has stopped, or is giving up waiting at exit; not while it
+   * is still learning whether it syncs.
+   */
   givesUp(): boolean;
   stopped(): boolean;
   /** Attaches `reference` to thread `target`, retried as any command is. */
