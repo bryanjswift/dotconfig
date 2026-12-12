@@ -266,6 +266,51 @@ describe('formatStatus', () => {
     assert.match(text, /Paused: yes/);
   });
 
+  it('gives a pause in effect as why file sync is off, not a failure before it (S9.1, S12.2)', () => {
+    const failed = {
+      state: 'failed' as const,
+      reason: 'delta worktree mount keeps exiting',
+      reference: 'wt-1',
+    };
+    const paused = formatStatus(
+      snapshot({connection: 'paused', paused: true, mount: failed}),
+    );
+    assert.match(paused, /^File sync: off \(paused\)$/m);
+    // Until the pause takes effect, the failure is still why.
+    const pausing = formatStatus(
+      snapshot({paused: true, pausePending: true, mount: failed}),
+    );
+    assert.match(pausing, /^File sync: off \(delta worktree mount keeps/m);
+    // A checkout that can't be mounted keeps its reason: resuming won't help.
+    const unavailable = formatStatus(
+      snapshot({
+        connection: 'paused',
+        paused: true,
+        mount: {
+          state: 'unavailable',
+          reason: 'not a Git checkout',
+          reference: undefined,
+        },
+      }),
+    );
+    assert.match(unavailable, /^File sync: off \(not a Git checkout\)$/m);
+  });
+
+  it('gives a pause in effect as why edits are not attributed (S9.1, S12.2)', () => {
+    const notMounted = {state: 'not_mounted' as const};
+    const paused = formatStatus(
+      snapshot({connection: 'paused', paused: true, attribution: notMounted}),
+    );
+    assert.match(paused, /^Edit attribution: off \(paused\)$/m);
+    const unpaused = formatStatus(snapshot({attribution: notMounted}));
+    assert.match(unpaused, /^Edit attribution: off \(the checkout isn't/m);
+    // Until the pause takes effect, the mount is still why.
+    const pausing = formatStatus(
+      snapshot({paused: true, pausePending: true, attribution: notMounted}),
+    );
+    assert.match(pausing, /^Edit attribution: off \(the checkout isn't/m);
+  });
+
   it('does not call a session that keeps syncing manual (S4.6)', () => {
     const text = formatStatus(
       snapshot({

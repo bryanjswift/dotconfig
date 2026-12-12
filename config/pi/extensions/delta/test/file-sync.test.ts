@@ -7,6 +7,7 @@ import {
   alive,
   FAST_TIMING,
   footer,
+  inside,
   newSession,
   privateSession,
   REPO_CHECKOUT,
@@ -181,5 +182,24 @@ describe('a mount that fails', () => {
       const notes = host.notes.filter((n) => /file sync/.test(n.message));
       assert.equal(notes.length, 1, JSON.stringify(host.notes));
       assert.match(notes[0]?.message ?? '', /pi keeps trying/);
+    }));
+
+  it('waits the shortest time again before starting file sync after /delta resume (S5.6, S9.4)', () =>
+    withFake(async (fake, sessions) => {
+      // Every mount fails, in a way that can pass.
+      fake.script({mountFailTimes: 1000});
+      const {session, host} = privateSession(fake, sessions);
+      simpleRun(session, host, 'a question', 'an answer');
+      const s = inside(session);
+      await waitFor(
+        () => s.mountRestarts >= 2,
+        'the mount started again',
+        15_000,
+      );
+      assert.equal(session.pause().ok, true);
+      await waitFor(() => session.status().connection === 'paused', 'paused');
+      assert.equal(session.resume().ok, true);
+      // Counted afresh: the next start waits as after a first failure.
+      assert.equal(s.mountRestarts, 0);
     }));
 });

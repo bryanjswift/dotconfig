@@ -2798,7 +2798,7 @@ export class DeltaSession {
       retryMaxMs: this.timing.reconnectMaxMs,
     });
     clearTimeout(this.mountRestartTimer);
-    // Cleared by `teardownNow` and at shutdown.
+    // Cleared by `teardownNow`, `stopFileSync` and at shutdown.
     this.mountRestartTimer = setTimeout(() => {
       this.mountRestartTimer = undefined;
       void this.serial(
@@ -2885,18 +2885,41 @@ export class DeltaSession {
     const captures = this.capture.endAll();
     if (sender) await sender.stop(this.timing.killGraceMs);
     await captures;
-    await Promise.all([watch?.stop(this.timing.killGraceMs), mount?.stop()]);
-    if (mount) {
-      this.lastMount = {
-        state:
-          mount.state === 'mounted' || mount.state === 'starting'
-            ? 'off'
-            : mount.state,
-        reason: mount.reason,
-      };
-    }
+    await Promise.all([
+      watch?.stop(this.timing.killGraceMs),
+      this.stopMount(mount),
+    ]);
     this.recordChildren();
     this.refreshStatusLine();
+  }
+
+  /**
+   * Stops file sync alone, as a pause does before sending what came before
+   * it (S9.1). The captures still open end first, while the mount is up, so
+   * the edits already made land.
+   */
+  private async stopFileSync(): Promise<void> {
+    const mount = this.mount;
+    this.mount = undefined;
+    clearTimeout(this.mountRestartTimer);
+    this.mountRestartTimer = undefined;
+    await this.capture.endAll();
+    await this.stopMount(mount);
+    this.recordChildren();
+    this.refreshStatusLine();
+  }
+
+  /** Stops a mount the session has let go of, and keeps what it was. */
+  private async stopMount(mount: MountManager | undefined): Promise<void> {
+    if (!mount) return;
+    await mount.stop();
+    this.lastMount = {
+      state:
+        mount.state === 'mounted' || mount.state === 'starting'
+          ? 'off'
+          : mount.state,
+      reason: mount.reason,
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -2980,8 +3003,8 @@ export class DeltaSession {
   }
 
   /**
-   * From now on records are journalled held. Then (in the queue) sends what
-   * came before, bounded, and stops the sender, watch and mount.
+   * From now on records are journalled held. Then (in the queue) stops file
+   * sync, sends what came before, bounded, and stops the sender and watch.
    */
   private pauseTakesEffect(): void {
     this.pausePending = false;
@@ -3000,6 +3023,9 @@ export class DeltaSession {
     // Resumed since, even if paused again: that pause does its own work.
     const ended = () =>
       !this.store.state.paused || this.stopped || this.resumes !== resumes;
+    if (ended()) return;
+    // File sync stops at once: sending needs only the sender and the watch.
+    await this.stopFileSync();
     if (ended()) return;
     if (this.flushable() > 0) {
       // What came before the pause still goes, so the open turn reads
@@ -3064,16 +3090,18 @@ export class DeltaSession {
     this.repairTried = false;
     this.watchFailures = 0;
     this.reconnectFailures = 0;
+    this.mountRestarts = 0;
     clearTimeout(this.reconnectTimer);
     // A sender that can't send, or a connection that has lost Delta, is
     // replaced at once, whatever the connection says.
     const broken =
       (this.sender !== undefined && !this.sender.canSend) || this.linkDown();
+    const kept = !broken && this.conn === 'connected' && this.sender?.canSend;
     if (broken) this.queueTeardown();
-    if (
-      (broken || !(this.conn === 'connected' && this.sender?.canSend)) &&
-      this.conn !== 'connecting'
-    ) {
+    // A connection that is kept isn't made again, and making one is what
+    // retries the `stop`s owed for tool calls (S10.6): retried here instead.
+    else if (kept) void this.capture.retryOwed();
+    if (!kept && this.conn !== 'connecting') {
       this.error = undefined;
       this.settleIdleState();
     }

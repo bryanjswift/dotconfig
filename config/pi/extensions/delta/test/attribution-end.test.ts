@@ -12,6 +12,7 @@ import {
   commands,
   ended,
   type FakeDelta,
+  inside,
   leftover,
   mounted,
   running,
@@ -130,8 +131,12 @@ describe('a stop that fails', () => {
     !(session as any).capture.retrying;
 
   /** A capture of `a` whose stop failed: open in Delta, owed by pi. */
-  async function owed(fake: FakeDelta, sessions: DeltaSession[]) {
-    const result = await mounted(fake, sessions);
+  async function owed(
+    fake: FakeDelta,
+    sessions: DeltaSession[],
+    options?: Parameters<typeof mounted>[2],
+  ) {
+    const result = await mounted(fake, sessions, options);
     const {session} = result;
     await session.onToolCall(call('a'));
     fake.script({capture: {stopError: disconnect}});
@@ -179,16 +184,46 @@ describe('a stop that fails', () => {
       await waitFor(() => stopTimes(fake, 'a').length === 2, 'a retry');
       await waitFor(() => retryDone(session), 'the retry to fail');
       assert.equal(session.pause().ok, true);
-      await waitFor(() => stopTimes(fake, 'a').length === 3, 'one more');
-      await waitFor(() => retryDone(session), 'that to fail');
+      // Stopped, so that the resume connects afresh. The pause ran the stop
+      // again as it stopped, and that failed too.
+      await waitFor(() => session.status().connection === 'paused', 'paused');
+      assert.ok(retryDone(session), 'a retry still running');
       assert.deepEqual(running(fake), ['a']);
       const before = stopTimes(fake, 'a').length;
+      assert.ok(before > 2, 'not run again by the pause');
       fake.script({});
       assert.equal(session.resume().ok, true);
       await waitFor(() => running(fake).length === 0, 'the capture ended');
       const times = stopTimes(fake, 'a');
       assert.equal(times.length, before + 1);
       assert.ok(times.every((t) => t === times[0]));
+    }));
+
+  it('is run again on a resume that keeps the connection (S9.4, S10.6)', () =>
+    withFake(async (fake, sessions) => {
+      // A pause that still sends what came before it keeps the connection.
+      const {session, host} = await owed(fake, sessions, {
+        timing: {...TIMING, pauseDrainMs: 120_000},
+      });
+      try {
+        fake.script({receiptsHeld: true, capture: {stopError: disconnect}});
+        host.idle = true;
+        session.onAgentSettled({aborted: false});
+        await waitFor(() => stopTimes(fake, 'a').length === 2, 'a retry');
+        await waitFor(() => retryDone(session), 'the retry to fail');
+        assert.equal(session.pause().ok, true);
+        const s = inside(session);
+        await waitFor(() => s.pauseDraining, 'the pause sending');
+        const {sender, watch} = s;
+        assert.deepEqual(running(fake), ['a']);
+        fake.script({receiptsHeld: true});
+        assert.equal(session.resume().ok, true);
+        await waitFor(() => running(fake).length === 0, 'the capture ended');
+        assert.equal(s.sender, sender, 'connected again');
+        assert.equal(s.watch, watch, 'connected again');
+      } finally {
+        fake.script({});
+      }
     }));
 
   it('is run again when asked while a run of it that fails is under way (S10.6)', () =>
