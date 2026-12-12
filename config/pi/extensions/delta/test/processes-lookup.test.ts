@@ -43,6 +43,7 @@ import {
   type FakeDelta,
   inside,
   mounted,
+  privateSession,
   REPO_CHECKOUT,
   type RecordingHost,
   testConfig,
@@ -1076,6 +1077,57 @@ describe('shutdown', () => {
         mounts.releaseAll();
         fake.script({});
         await shutdown;
+      }
+    }));
+
+  it('ends a watch’s wait to become ready when it stops the watch, also when what the watch started holds its output open', () =>
+    withFake(async (fake, sessions) => {
+      // The watch is a wrapper script's child: no signal reaches it, so it
+      // keeps the script's output open after the script has ended.
+      const cli = cliWith(fake, processes.readProcessTable, {
+        binary: fake.wrapper(),
+      });
+      let watchPid: number | undefined;
+      let signals: ReturnType<typeof recordSignals> | undefined;
+      let connecting: Promise<unknown> | undefined;
+      let shutdown: Promise<void> | undefined;
+      try {
+        fake.script({watchReadyDelayMs: 600_000});
+        const {session} = privateSession(fake, sessions, {
+          timing: {
+            ...CAPTURE_TIMING,
+            watchReadyTimeoutMs: 600_000,
+            shutdownFlushMs: 0,
+          },
+          cli,
+        });
+        connecting = session.connect();
+        await waitFor(
+          () => fake.state().pids.watch.some(alive),
+          'the watch started',
+        );
+        watchPid = fake.state().pids.watch.find(alive) as number;
+        const held = watchPid;
+        signals = recordSignals((sent) => sent.pid === held);
+        shutdown = session.shutdown();
+        await shutdown;
+        assert.ok(alive(held), 'the watch was stopped');
+        // Its start has given up waiting, so its timer is cleared.
+        assert.equal(
+          await raceTimeout(
+            connecting.then(() => 'ended'),
+            10_000,
+            'waiting',
+          ),
+          'ended',
+          'the watch still waiting to become ready',
+        );
+      } finally {
+        signals?.restore();
+        fake.script({});
+        if (watchPid && alive(watchPid)) process.kill(watchPid, 'SIGKILL');
+        await shutdown;
+        await connecting;
       }
     }));
 });
