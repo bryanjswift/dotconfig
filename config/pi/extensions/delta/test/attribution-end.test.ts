@@ -6,6 +6,7 @@ import {describe, it} from 'node:test';
 import type {DeltaSession} from '../session.ts';
 import {formatStatus} from '../slash.ts';
 import {
+  alive,
   call,
   captureCalls,
   captured,
@@ -15,11 +16,13 @@ import {
   inside,
   leftover,
   mounted,
+  type RecordingHost,
   running,
   CAPTURE_TIMING as TIMING,
   waitFor,
   withFake,
 } from './helpers.ts';
+import {events, signalledCli} from './mount-signals.ts';
 
 describe('nothing is left running', () => {
   it('ends a capture whose tool is still running at shutdown (S10.6, S13.3)', () =>
@@ -254,5 +257,92 @@ describe('a stop that fails', () => {
       sessions.length = 0;
       assert.deepEqual(running(fake), []);
       assert.equal(stopTimes(fake, 'a').length, 2);
+    }));
+});
+
+describe('the mount outlasts the captures', () => {
+  /**
+   * Holds the next `thread capture` until the script changes, does `stop`
+   * with a capture of `a` open, waits until the session has let go of its
+   * mount and that capture's stop is running, then lets the stop finish and
+   * waits for it and for the mount to exit. Returns where in `events` the stop finished
+   * and where the mount was first signalled. The session lets go of the
+   * mount and, were it not to wait for the captures, would signal it
+   * without waiting on any process; so a stop released only after that
+   * finishes after that signal.
+   */
+  async function stopOrder(
+    fake: FakeDelta,
+    sessions: DeltaSession[],
+    stop: (session: DeltaSession, host: RecordingHost) => void,
+  ): Promise<{stopDone: number; signalled: number}> {
+    const {session, host} = await mounted(fake, sessions, {
+      cli: signalledCli(fake, fake.root),
+    });
+    const mountPid = inside(session).mount.pid as number;
+    await session.onToolCall(call('a'));
+    assert.ok(captured(fake, 'a')?.startedAt, 'the capture started');
+    await waitFor(() => session.status().queued === 0, 'the turn');
+    try {
+      stop(session, host);
+      await waitFor(
+        () =>
+          inside(session).mount === undefined &&
+          fake.oneshotPids().some((p) => p.command === 'thread capture'),
+        'the capture ending',
+      );
+    } finally {
+      fake.script({});
+    }
+    await waitFor(() => !alive(mountPid), 'the mount stopped');
+    await waitFor(
+      () => events(fake).some((e) => e.event === 'capture stop done'),
+      'the capture stopped',
+    );
+    const all = events(fake);
+    return {
+      stopDone: all.findIndex(
+        (e) => e.event === 'capture stop done' && e.toolCallId === 'a',
+      ),
+      signalled: all.findIndex(
+        (e) => e.event === 'mount signalled' && e.pid === mountPid,
+      ),
+    };
+  }
+
+  it('ends a capture before a pause stops the mount (S9.1, S10.6)', () =>
+    withFake(async (fake, sessions) => {
+      const {stopDone, signalled} = await stopOrder(
+        fake,
+        sessions,
+        (session, host) => {
+          fake.script({held: {'thread capture': true}});
+          assert.equal(session.pause().ok, true);
+          host.idle = true;
+          session.onAgentSettled({aborted: false});
+        },
+      );
+      assert.ok(stopDone >= 0 && signalled >= 0, `${stopDone} ${signalled}`);
+      assert.ok(stopDone < signalled, 'the mount was signalled first');
+    }));
+
+  it('ends a capture before a disconnection stops the mount (S10.6)', () =>
+    withFake(async (fake, sessions) => {
+      const {stopDone, signalled} = await stopOrder(
+        fake,
+        sessions,
+        (session) => {
+          // Every append fails as Delta going away does, until the session
+          // gives up and goes offline. Its last append has exited then, so
+          // stopping the sender waits on no process.
+          fake.script({
+            held: {'thread capture': true},
+            appendFailLines: 1000,
+          });
+          session.onMessageEnd({role: 'user', content: 'not sent'});
+        },
+      );
+      assert.ok(stopDone >= 0 && signalled >= 0, `${stopDone} ${signalled}`);
+      assert.ok(stopDone < signalled, 'the mount was signalled first');
     }));
 });

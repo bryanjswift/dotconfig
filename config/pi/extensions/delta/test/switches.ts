@@ -81,6 +81,25 @@ export interface Switches {
   delays?: Partial<Record<Command, number>>;
 
   /**
+   * The named commands wait, before doing anything, until a script without
+   * the command here replaces this one. Each adds its PID to
+   * `oneshot-pids.jsonl` once it is waiting, with the `heldIgnoreTerm`
+   * handler in place.
+   *
+   * Observed: not recorded. It lets a test choose when Delta answers.
+   */
+  held?: Partial<Record<Command, boolean>>;
+
+  /**
+   * A command waiting under `held` ignores SIGTERM, adding its PID to
+   * `oneshot-pids.jsonl` under its command and ` SIGTERM` each time one
+   * arrives.
+   *
+   * Observed: not recorded.
+   */
+  heldIgnoreTerm?: boolean;
+
+  /**
    * The next n lines that any `thread append` reads are answered with
    * `disconnected`, which ends the process: nothing of them is stored.
    *
@@ -178,6 +197,13 @@ export interface Switches {
    * Observed: not recorded.
    */
   watchIgnoreTerm?: boolean;
+
+  /**
+   * `thread append` ignores SIGTERM.
+   *
+   * Observed: not recorded.
+   */
+  appendIgnoreTerm?: boolean;
 
   /**
    * `thread status` never reports a visibility, also for a thread that has a
@@ -383,6 +409,26 @@ const ERROR: Names<PrintedError> = {
   retryable: true,
 };
 
+/** Every command, for the switches named by command. */
+const COMMANDS: {[K in Command]: true} = {
+  'auth status': true,
+  'org current': true,
+  'thread append': true,
+  'thread capture': true,
+  'thread contract': true,
+  'thread create': true,
+  'thread invite': true,
+  'thread share': true,
+  'thread status': true,
+  'thread unshare': true,
+  'thread watch': true,
+  'worktree attach': true,
+  'worktree create': true,
+  'worktree detach': true,
+  'worktree list': true,
+  'worktree mount': true,
+};
+
 /** Every switch by name. The type check refuses a missing or an extra one. */
 const NAMES: Names<Switches> = {
   contract: {min: true, max: true},
@@ -395,24 +441,9 @@ const NAMES: Names<Switches> = {
     create: true,
     auth: true,
   },
-  delays: {
-    'auth status': true,
-    'org current': true,
-    'thread append': true,
-    'thread capture': true,
-    'thread contract': true,
-    'thread create': true,
-    'thread invite': true,
-    'thread share': true,
-    'thread status': true,
-    'thread unshare': true,
-    'thread watch': true,
-    'worktree attach': true,
-    'worktree create': true,
-    'worktree detach': true,
-    'worktree list': true,
-    'worktree mount': true,
-  },
+  delays: COMMANDS,
+  held: COMMANDS,
+  heldIgnoreTerm: true,
   appendFailLines: true,
   reject: [{sequence: true, error: ERROR, times: true}],
   gapAt: true,
@@ -425,6 +456,7 @@ const NAMES: Names<Switches> = {
   watchTurnHeld: true,
   watchExitAfterReady: true,
   watchIgnoreTerm: true,
+  appendIgnoreTerm: true,
   noVisibility: true,
   linkDelayMs: true,
   uploadDelayMs: true,

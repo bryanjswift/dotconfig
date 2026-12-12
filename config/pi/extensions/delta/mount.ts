@@ -22,11 +22,15 @@
 // runs out of retries. A mount that doesn't become ready in time is killed
 // (SIGKILL if SIGTERM doesn't do it) and counted as a failure. Any failure
 // leaves a conversation-only thread and a reason for status.
+//
+// Stopping starts no further one-shot `worktree` command, gives one already
+// under way a short time to end by itself, then asks the CLI to stop it and
+// waits for its result with a timeout (`stop`).
 
-import type {DeltaCli, DeltaError} from './cli.ts';
+import type {CliResult, DeltaCli, DeltaError, OneShotStop} from './cli.ts';
 import {attachConflictReference, isBoundElsewhere} from './delta-output.ts';
 import type {CheckoutInfo} from './git.ts';
-import {type LineChild, stopChild} from './processes.ts';
+import {type LineChild, raceTimeout, stopChild} from './processes.ts';
 
 export type MountState =
   | 'off'
@@ -95,6 +99,14 @@ export class MountManager {
   /** Unref'd, and cleared by `stop` and when the child exits. */
   private stableTimer: ReturnType<typeof setTimeout> | undefined;
   private threadId: string | undefined;
+  /** One-shot `worktree` commands under way, which `stop` waits for. */
+  private readonly running = new Set<Promise<unknown>>();
+  /** Aborted by `stop` to stop the commands under way (`OneShotStop`). */
+  private readonly abort = new AbortController();
+  /** All of `stop`'s work, once begun: every call waits for the same. */
+  private stopping: Promise<void> | undefined;
+  /** `stop`'s wait for commands to end by themselves, while it lasts. */
+  private waiting: {until: number; timer: Timer; end: () => void} | undefined;
   private readonly options: MountOptions;
 
   constructor(options: MountOptions) {
@@ -131,6 +143,7 @@ export class MountManager {
 
   /** Finds, attaches and mounts. Never throws; failures land in `state`. */
   async start(threadId: string): Promise<void> {
+    if (this.stopped) return;
     this.threadId = threadId;
     const {checkout, cli} = this.options;
     if (!checkout.mountable || !checkout.root) {
@@ -141,7 +154,7 @@ export class MountManager {
     this.recovered = false;
     const root = checkout.root;
 
-    const list = await cli.worktreeList();
+    const list = await this.oneShot((stop) => cli.worktreeList(stop));
     if (this.stopped) return;
     const saved = this.options.binding.get();
     let reference: string | undefined;
@@ -165,9 +178,9 @@ export class MountManager {
 
   /** Creates a worktree and remembers it as the candidate. */
   private async create(root: string): Promise<string | undefined> {
-    const created = await this.options.cli.worktreeCreate(
-      root,
-      this.options.organization,
+    const {cli, organization} = this.options;
+    const created = await this.oneShot((stop) =>
+      cli.worktreeCreate(root, organization, stop),
     );
     if (this.stopped) return undefined;
     if (!created.ok) {
@@ -189,6 +202,8 @@ export class MountManager {
     root: string,
     candidate?: string,
   ): Promise<void> {
+    // A `stop` since the await that led here.
+    if (this.stopped) return;
     const {cli} = this.options;
     const saved = this.options.binding.get();
     if (
@@ -197,17 +212,23 @@ export class MountManager {
       saved.attachedTo.includes(threadId)
     ) {
       // A thread takes one worktree per repository.
-      await cli.worktreeDetach(saved.reference, threadId);
+      await this.oneShot((stop) =>
+        cli.worktreeDetach(saved.reference, threadId, stop),
+      );
       if (this.stopped) return;
     }
-    let attached = await cli.worktreeAttach(reference, threadId);
+    let attached = await this.oneShot((stop) =>
+      cli.worktreeAttach(reference, threadId, stop),
+    );
     if (this.stopped) return;
     if (!attached.ok) {
       const other = attachConflictReference(attached.error);
       if (other && worktreeId(other) !== worktreeId(reference)) {
-        await cli.worktreeDetach(other, threadId);
+        await this.oneShot((stop) => cli.worktreeDetach(other, threadId, stop));
         if (this.stopped) return;
-        attached = await cli.worktreeAttach(reference, threadId);
+        attached = await this.oneShot((stop) =>
+          cli.worktreeAttach(reference, threadId, stop),
+        );
         if (this.stopped) return;
       }
     }
@@ -235,7 +256,8 @@ export class MountManager {
   ): Promise<void> {
     this.recovered = true;
     this.set('starting', 'adopting the worktree this checkout is bound to');
-    const list = await this.options.cli.worktreeList();
+    const {cli} = this.options;
+    const list = await this.oneShot((stop) => cli.worktreeList(stop));
     if (this.stopped) return;
     const bound = list.ok
       ? list.value.find((w) => w.directories.includes(root))?.reference
@@ -248,7 +270,7 @@ export class MountManager {
     if (candidate && worktreeId(candidate) === worktreeId(losing)) {
       this.options.binding.setCandidate(undefined);
     }
-    await this.options.cli.worktreeDetach(losing, threadId);
+    await this.oneShot((stop) => cli.worktreeDetach(losing, threadId, stop));
     if (this.stopped) return;
     await this.attachAndMount(bound, threadId, root);
   }
@@ -386,17 +408,93 @@ export class MountManager {
     this.options.binding.setCandidate(undefined);
   }
 
-  async stop(): Promise<void> {
+  /**
+   * Runs a one-shot command that `stop` waits for and then stops. Once
+   * stopped, it runs none: a `stop` between an await and the command after
+   * it would not otherwise see that command.
+   */
+  private oneShot<T>(
+    run: (stop: OneShotStop) => Promise<CliResult<T>>,
+  ): Promise<CliResult<T>> {
+    if (this.stopped) return Promise.resolve({ok: false, error: STOPPED});
+    const command = run({
+      signal: this.abort.signal,
+      graceMs: this.options.timing.killGraceMs,
+    });
+    this.running.add(command);
+    const done = () => this.running.delete(command);
+    command.then(done, done);
+    return command;
+  }
+
+  /**
+   * Stops the manager. From here on it starts no further one-shot
+   * `worktree` command. It calls `stopChild` on the mount child it has,
+   * which stays listed (`childInfo`, `killNow`) for as long as it is alive.
+   * It waits for the one-shot commands under way to settle or for `waitMs`
+   * (by default the kill grace), whichever is first; a later call can
+   * shorten that wait. Then it aborts them (`OneShotStop`, which has the
+   * CLI try SIGTERM and, after the kill grace, SIGKILL) and waits for
+   * their results with a timeout of the kill grace + `LOOKUP_MS` +
+   * `REAP_MS`, and for `stopChild`.
+   *
+   * Resolving means that this was done, not that anything has exited: the
+   * waits are timers, the signals are attempts, and a process can outlive
+   * them. A start that follows can then overlap what is left.
+   */
+  async stop(waitMs = this.options.timing.killGraceMs): Promise<void> {
     this.stopped = true;
     clearTimeout(this.retryTimer);
     clearTimeout(this.stableTimer);
-    const child = this.child;
-    this.child = undefined;
-    this.childReference = undefined;
-    await stopChild(child, this.options.timing.killGraceMs);
+    if (this.stopping) this.endWaitWithin(waitMs);
+    else this.stopping = this.stopAll(waitMs);
+    await this.stopping;
     if (this.state === 'mounted' || this.state === 'starting') {
       this.state = 'off';
       this.reason = undefined;
     }
   }
+
+  private async stopAll(waitMs: number): Promise<void> {
+    const child = stopChild(this.child, this.options.timing.killGraceMs);
+    const commands = Promise.allSettled(this.running);
+    await new Promise<void>((resolve) => {
+      const end = () => {
+        clearTimeout(this.waiting?.timer);
+        this.waiting = undefined;
+        resolve();
+      };
+      this.waiting = {until: Date.now() + waitMs, timer: undefined, end};
+      this.endWaitWithin(waitMs);
+      commands.then(end);
+    });
+    this.abort.abort();
+    const {killGraceMs} = this.options.timing;
+    const killed = killGraceMs + LOOKUP_MS + REAP_MS;
+    await Promise.all([child, raceTimeout(commands, killed, undefined)]);
+  }
+
+  /** Ends `stop`'s wait for the commands `ms` from now, if that is sooner. */
+  private endWaitWithin(ms: number): void {
+    const waiting = this.waiting;
+    if (!waiting) return;
+    const until = Date.now() + Math.max(0, ms);
+    if (waiting.timer !== undefined && until >= waiting.until) return;
+    clearTimeout(waiting.timer);
+    waiting.until = until;
+    waiting.timer = setTimeout(waiting.end, until - Date.now());
+  }
 }
+
+/** How long `killTree` may take to read the process table before a kill. */
+const LOOKUP_MS = 2000;
+/** How long a command gets to be reaped once killed, as `stopChild` gives. */
+const REAP_MS = 500;
+
+const STOPPED: DeltaError = {
+  code: 'stopped',
+  message: 'stopped: file sync is stopping',
+  retryable: false,
+};
+
+type Timer = ReturnType<typeof setTimeout> | undefined;

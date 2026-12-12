@@ -101,9 +101,9 @@ check, following the specification's sections: `activation` (3 and 4);
 `subagent-before-mode`, `subagent-recording`, `subagent-registry`,
 `subagent-runs`, `subagent-tool-calls` and `subagent-leftovers` (11);
 `footer` (12); `processes` (13). `config`, `records`, `store`, `lock`,
-`housekeeping`, `inbox`, `render`, `slash` and `index` test the module of
-that name, whichever sections it serves. A requirement can have tests in
-more than one file, so search `test/` for its ID.
+`housekeeping`, `inbox`, `mount`, `render`, `slash` and `index` test the
+module of that name, whichever sections it serves. A requirement can have
+tests in more than one file, so search `test/` for its ID.
 
 ## The merge gate
 

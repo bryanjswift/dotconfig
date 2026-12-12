@@ -2,7 +2,8 @@
 // $FAKE_DELTA_DIR/state.json (guarded by a mkdir lock, since the append,
 // watch and mount children run at once) and reads scripted failures from
 // $FAKE_DELTA_DIR/script.json. Output shapes follow the Delta CLI contract
-// reference. Every invocation's arguments are logged to calls.jsonl.
+// reference. Every invocation's arguments are logged to calls.jsonl, and
+// each `thread capture stop` adds a line to events.jsonl as it finishes.
 //
 // The switches in script.json, all optional, are defined and documented in
 // `switches.ts`. The fake exits with an error on one it doesn't define.
@@ -140,7 +141,8 @@ function norm(state) {
 }
 
 /**
- * Waits while the switch `name` is set. A script that can't be read as JSON
+ * Waits while the switch `name` is set (a list names one under another). A
+ * script that can't be read as JSON
  * is one the test is writing just then: it changes nothing, where `script()`
  * would read it as no switches at all and let go too soon.
  */
@@ -152,7 +154,7 @@ async function whileHeld(name, each = () => {}) {
     } catch (err) {
       if (err?.code === 'ENOENT') return;
     }
-    if (switches && !switches[name]) return;
+    if (switches && ![name].flat().reduce((v, k) => v?.[k], switches)) return;
     await sleep(25);
     each();
   }
@@ -316,15 +318,30 @@ function threadRunning(s, threadId) {
   );
 }
 
+/** Adds this process to `oneshot-pids.jsonl`, under `command`. */
+function logPid(command) {
+  appendFileSync(
+    path.join(dir, 'oneshot-pids.jsonl'),
+    `${JSON.stringify({command, pid: process.pid})}\n`,
+  );
+}
+
 async function main() {
   if (script().offline) fail(disconnected, group === 'worktree' ? 2 : 1);
-  const delay = script().delays?.[`${group} ${command}`];
+  const name = `${group} ${command}`;
+  const delay = script().delays?.[name];
+  const held = script().held?.[name];
   if (delay) {
-    appendFileSync(
-      path.join(dir, 'oneshot-pids.jsonl'),
-      `${JSON.stringify({command: `${group} ${command}`, pid: process.pid})}\n`,
-    );
+    logPid(name);
     await sleep(delay);
+  }
+  if (held) {
+    if (script().heldIgnoreTerm) {
+      process.on('SIGTERM', () => logPid(`${name} SIGTERM`));
+    }
+    // Only now: a test that sees it may signal it.
+    logPid(name);
+    await whileHeld(['held', name]);
   }
   if (group === 'thread' && command === 'contract') {
     out({operation: 'contract', ...(script().contract ?? {min: 8, max: 13})});
@@ -875,6 +892,13 @@ async function capture() {
     });
   }
   if (start && sc.startReplyDelayMs) await sleep(sc.startReplyDelayMs);
+  if (!start) {
+    const event = {event: 'capture stop done', toolCallId, pid: process.pid};
+    appendFileSync(
+      path.join(dir, 'events.jsonl'),
+      `${JSON.stringify(event)}\n`,
+    );
+  }
   out({operation: start ? 'capture_started' : 'capture_stopped'});
 }
 
@@ -1143,6 +1167,7 @@ async function append() {
   flag('--acknowledge');
   const threadId = argv[0];
   if (failFirst('append')) fail(disconnected);
+  if (script().appendIgnoreTerm) process.on('SIGTERM', () => {});
   withLock((s) => {
     norm(s).pids.append.push(process.pid);
   });

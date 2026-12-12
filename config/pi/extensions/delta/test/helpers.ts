@@ -231,7 +231,7 @@ export class FakeDelta {
       .map(({key: _key, removed: _removed, ...item}) => item);
   }
 
-  /** One-shot commands slowed down by the `delays` script key. */
+  /** One-shot commands slowed down or held by the `delays` or `held` keys. */
   oneshotPids(): {command: string; pid: number}[] {
     try {
       return readFileSync(path.join(this.dir, 'oneshot-pids.jsonl'), 'utf8')
