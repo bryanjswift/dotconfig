@@ -26,6 +26,7 @@ import {
   type FakeDelta,
   newSession,
   REPO_CHECKOUT,
+  simpleRun,
   sleep,
   testConfig,
   waitFor,
@@ -302,6 +303,60 @@ describe('a session whose recording of subagents never starts', () => {
         );
       }),
     ));
+});
+
+describe('a session whose recorder of subagents throws as it starts', () => {
+  /** A registry whose `set` throws, as one that something foreign made may. */
+  class Refusing extends Map<string, ExtensionFactory> {
+    override set(): this {
+      throw new Error('registry is read-only');
+    }
+  }
+
+  it('says why subagents are not recorded and what to do, and keeps syncing (S11.11, S12.2, S12.4)', () =>
+    withFake(async (fake, sessions) => {
+      const checkout = root(fake);
+      const {session, host} = newSession(fake, {
+        sessionFile: PARENT_FILE,
+        checkout: REPO_CHECKOUT(checkout),
+      });
+      sessions.push(session);
+      const stderr: string[] = [];
+      const listeners = process.listenerCount('exit');
+      let recorder: ReturnType<typeof startSubagentRecorder>;
+      assert.doesNotThrow(() => {
+        recorder = startSubagentRecorder({
+          parent: session,
+          config: testConfig(fake),
+          sessionId: 'session-1',
+          sessionFile: PARENT_FILE,
+          cwd: checkout,
+          notify: () => {},
+          stderr: (l) => stderr.push(l),
+          registry: new Refusing(),
+          commands: packageCommands,
+        });
+      }, 'starting the recorder');
+      assert.equal(recorder, undefined);
+      assert.equal(
+        subagentsLine(formatStatus(session.status())),
+        'Subagents: not recorded in this session: recording subagents failed to start (Error: registry is read-only). Start pi again, and if it keeps failing set recordSubagents to false in delta.json',
+      );
+      assert.deepEqual(stderr, [
+        'Delta: recording subagents failed to start (Error: registry is read-only)',
+      ]);
+      assert.equal(process.listenerCount('exit'), listeners);
+      // The session itself records as it does without subagents.
+      simpleRun(session, host, 'A prompt', 'An answer');
+      await waitFor(
+        () =>
+          session.status().connection === 'connected' &&
+          session.status().queued === 0,
+        'the session connected and sent its records',
+      );
+      assert.ok(session.status().threadId, 'the session has a thread');
+      assert.equal(session.status().error, undefined);
+    }));
 });
 
 /**

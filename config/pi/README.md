@@ -348,9 +348,10 @@ how many subagents are recording now. A subagent whose thread Delta couldn't
 create is counted apart, with the number of its records waiting. Until the
 session has seen a subagent, it says that no subagents package was found if
 pi lacks the package's commands; a subagent that starts anyway is recorded
-like any other. A subagent's own session file, opened with
-`pi --session`, isn't recorded: `/delta status` there says it is a
-subagent's session. `"recordSubagents": false` in `delta.json` turns
+like any other. If recording subagents can't start, the session still syncs,
+and the line says why and what to do about it. A subagent's own session file,
+opened with `pi --session`, isn't recorded: `/delta status` there says it is
+a subagent's session. `"recordSubagents": false` in `delta.json` turns
 this off; the session's `dispatch` calls are then attributed like any other
 tool call.
 

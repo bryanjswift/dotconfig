@@ -232,6 +232,21 @@ describe('formatStatus', () => {
     );
   });
 
+  it('says why subagents are not recorded and what to do about it (S12.2, S12.4)', () => {
+    const line = (problem: {message: string; fix?: string}) =>
+      formatStatus(snapshot({subagents: {state: 'unavailable', problem}}))
+        .split('\n')
+        .find((l) => l.startsWith('Subagents:'));
+    assert.equal(
+      line({message: 'it broke', fix: 'Start pi again'}),
+      'Subagents: not recorded in this session: it broke. Start pi again',
+    );
+    assert.equal(
+      line({message: 'it broke'}),
+      'Subagents: not recorded in this session: it broke',
+    );
+  });
+
   it('says why files are not synced and how to fix an error (S12.2, S12.4)', () => {
     const text = formatStatus(
       snapshot({

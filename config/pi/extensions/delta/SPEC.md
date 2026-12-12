@@ -365,6 +365,9 @@ When requirements conflict, the earlier one wins.
   session's earlier thread; subagents started afterwards are children of
   the new one. A subagent's identity belongs to one parent thread in Delta
   for good.
+- **S11.11** When recording subagents can't start in a session that syncs,
+  the session carries on, and `/delta status` says on its subagents line
+  that they aren't recorded, why, and what to do about it (S12.2, S12.4).
 
 ## 12. What the user sees
 

@@ -140,19 +140,16 @@ export default function delta(pi: ExtensionAPI): void {
         inactive =
           'there is no session file (--no-session), so nothing can be attached to a Delta thread.';
       } else if (config.recordSubagents && sessionFile) {
-        try {
-          subagents = startSubagentRecorder({
-            parent: session,
-            config,
-            sessionId,
-            sessionFile,
-            cwd: ctx.cwd,
-            notify: (message) => host.notify(message, 'warning'),
-            commands: () => pi.getCommands(),
-          });
-        } catch (err) {
-          console.error(`Delta: recording subagents failed to start: ${err}`);
-        }
+        // Never throws: what stops it shows in `/delta status`.
+        subagents = startSubagentRecorder({
+          parent: session,
+          config,
+          sessionId,
+          sessionFile,
+          cwd: ctx.cwd,
+          notify: (message) => host.notify(message, 'warning'),
+          commands: () => pi.getCommands(),
+        });
       }
     } catch (err) {
       session = undefined;

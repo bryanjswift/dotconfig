@@ -73,6 +73,7 @@ import {
   type DeltaSession,
   type Host,
   type SessionOptions,
+  type StatusError,
   type SubagentStatus,
   startDeltaSession,
   type ToolCallEvent,
@@ -171,19 +172,38 @@ function packageFound(
 
 /**
  * Registers the child extension and owns the subagents' controllers.
- * Returns undefined, having done nothing, when the parent is dormant.
+ * Returns undefined, having done nothing, when the parent is dormant. It
+ * never throws: when the recorder can't start, the reason and what to do
+ * about it go to the parent for `/delta status` (S11.11), the error to
+ * stderr, and the session carries on without recording subagents.
  */
 export function startSubagentRecorder(
   options: SubagentRecorderOptions,
 ): SubagentRecorder | undefined {
-  // Another pi process syncs this session, and records its subagents; or
-  // this one can't (its state directory can't be used, or it is itself a
-  // subagent's session).
-  if (options.parent.dormant) return undefined;
-  const registry = options.registry ?? childExtensionRegistry();
-  const recorder = new SubagentRecorder(options, registry);
-  recorder.start();
-  return recorder;
+  try {
+    // Another pi process syncs this session, and records its subagents; or
+    // this one can't (its state directory can't be used, or it is itself a
+    // subagent's session).
+    if (options.parent.dormant) return undefined;
+    const registry = options.registry ?? childExtensionRegistry();
+    const recorder = new SubagentRecorder(options, registry);
+    recorder.start();
+    return recorder;
+  } catch (err) {
+    const problem: StatusError = {
+      message: `recording subagents failed to start (${err})`,
+      fix: 'Start pi again, and if it keeps failing set recordSubagents to false in delta.json',
+    };
+    options.parent.setSubagentStatus(() => ({state: 'unavailable', problem}));
+    try {
+      (options.stderr ?? ((l) => console.error(l)))(
+        `Delta: ${problem.message}`,
+      );
+    } catch {
+      // nowhere to report it
+    }
+    return undefined;
+  }
 }
 
 export class SubagentRecorder {
