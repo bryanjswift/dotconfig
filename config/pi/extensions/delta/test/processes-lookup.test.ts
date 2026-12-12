@@ -345,6 +345,38 @@ describe('a one-shot command run by a wrapper script', () => {
     }));
 });
 
+describe('a one-shot command its caller stops', () => {
+  it('is stopped, with no error reaching pi, when the caller’s hook for the stop throws (S13.5)', () =>
+    withFake(async (fake) => {
+      const cli = cliWith(fake, processes.readProcessTable);
+      const uncaught: unknown[] = [];
+      const record = (err: unknown) => uncaught.push(err);
+      process.on('uncaughtException', record);
+      const abort = new AbortController();
+      try {
+        fake.script({held: {'worktree create': true}});
+        const result = cli.worktreeCreate(fake.root, undefined, {
+          signal: abort.signal,
+          graceMs: 30_000,
+          onStopping: () => {
+            throw new Error('hook failed');
+          },
+        });
+        const pid = await heldPid(fake, 'worktree create');
+        abort.abort();
+        const ended = await raceTimeout(result, 10_000, undefined);
+        assert.equal(ended?.ok, false, 'still running');
+        assert.equal(alive(pid), false);
+        await settled();
+        assert.deepEqual(uncaught, []);
+      } finally {
+        process.off('uncaughtException', record);
+        fake.script({});
+        cli.close();
+      }
+    }));
+});
+
 describe('a stop whose read of the process table is held', () => {
   it('sends a long-lived child its SIGKILL before it ends (S13.3)', async () => {
     const tables = heldTables();

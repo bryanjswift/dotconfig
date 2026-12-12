@@ -287,7 +287,11 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
           .then(() => grace)
           .then(() => signalCommand(started, 'SIGKILL', lookup))
           .catch(() => {});
-        stop?.onStopping?.(sent);
+        try {
+          stop?.onStopping?.(sent);
+        } catch {
+          // never escape: this runs as the abort is dispatched
+        }
       };
       try {
         child = execFile(
