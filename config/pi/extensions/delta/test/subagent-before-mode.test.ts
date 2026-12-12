@@ -13,6 +13,7 @@ import {
   type FakeDelta,
   REPO_CHECKOUT,
   simpleRun,
+  sleep,
   waitFor,
   withFake,
 } from './helpers.ts';
@@ -529,6 +530,10 @@ describe('a subagent that starts before its session knows its mode', () => {
           () => stateFiles(fake, 'child-1').length > 0,
           'the subagent’s journal',
         );
+        // A connection made wrongly would have been queued when the mode
+        // became known: its `delta` commands get time to start.
+        await sleep(300);
+        assert.deepEqual(fake.calls(), [], 'no delta command');
         assert.equal(parent.session.status().threadId, undefined);
         assert.equal(fake.producer('child-1'), undefined);
 
@@ -579,6 +584,10 @@ describe('a subagent that starts before its session knows its mode', () => {
           () => stateFiles(fake, 'child-1').length > 0,
           'the subagent’s journal',
         );
+        // A connection made wrongly would have been queued when the mode
+        // became known: its `delta` commands get time to start.
+        await sleep(300);
+        assert.deepEqual(fake.calls(), [], 'no delta command');
         assert.equal(parent.session.status().threadId, undefined);
         assert.equal(fake.producer('session-1'), undefined, 'no thread');
         assert.equal(fake.producer('child-1'), undefined, 'no child thread');
