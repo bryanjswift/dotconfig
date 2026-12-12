@@ -5,7 +5,8 @@
 // To find what a process started, a signal first reads the process table
 // (`Lookup`). Each such read is a step with a limit of its own: a signal
 // waits for the read at most `LOOKUP_MS`, and is then sent to the process
-// alone.
+// alone. A process has at most one read under way, which every signal asked
+// for meanwhile waits for.
 //
 // Not all stopping is here. `cli.ts` stops a one-shot command at its time
 // limit and when the session shuts down, and `housekeeping.ts` stops what a
@@ -99,7 +100,10 @@ const PS_ARGS = ['-A', '-o', 'pid=,ppid=,command='];
  */
 export const LOOKUP_MS = 2000;
 
-/** How long a process gets to be reaped once it has been sent SIGKILL. */
+/**
+ * How long a process gets to be reaped once it has been sent SIGKILL, and how
+ * long a `ps` killed at `LOOKUP_MS` gets to end before its read is given up.
+ */
 export const REAP_MS = 500;
 
 /** `pid -> command` from a table as `ps -A -o pid=,ppid=,command=` prints it. */
@@ -119,9 +123,19 @@ export function processCommands(table: string): Map<number, string> {
  */
 export type ProcessTableReader = (done: (table: string) => void) => void;
 
-/** Runs `ps`, which is killed at `LOOKUP_MS`. */
+/**
+ * Runs `ps`, which is killed at `LOOKUP_MS`. Calls `done` within `LOOKUP_MS`
+ * + `REAP_MS` whatever `ps` does, so that a wait for the read to end is
+ * bounded: a `ps` that hasn't ended by then is left to end by itself, and
+ * no longer keeps pi running.
+ */
 export const readProcessTable: ProcessTableReader = (done) => {
+  let ended = false;
+  let guard: ReturnType<typeof setTimeout> | undefined;
   const end = (table: string) => {
+    if (ended) return;
+    ended = true;
+    clearTimeout(guard);
     try {
       done(table);
     } catch {
@@ -133,12 +147,22 @@ export const readProcessTable: ProcessTableReader = (done) => {
     return;
   }
   try {
-    execFile(
+    const ps = execFile(
       'ps',
       PS_ARGS,
       {timeout: LOOKUP_MS, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024},
       (_err, stdout) => end(String(stdout ?? '')),
     );
+    guard = setTimeout(() => {
+      try {
+        ps.unref();
+        ps.stdout?.destroy();
+        ps.stderr?.destroy();
+      } catch {
+        // given up on anyway
+      }
+      end('');
+    }, LOOKUP_MS + REAP_MS);
   } catch {
     end('');
   }
@@ -159,18 +183,22 @@ function processTableNow(): string {
 }
 
 /**
- * The reads of the process table that one process's signals wait for. A
- * signal waits for a read `LOOKUP_MS` at most, and gets no table
- * (`undefined`) when the read misses that limit.
+ * The reads of the process table that one process's signals wait for. At
+ * most one is under way: a signal asked for while it is waits for the same
+ * read. A signal waits for a read `LOOKUP_MS` at most, and gets no table
+ * (`undefined`) when the read misses that limit; until that read has ended,
+ * a signal asked for gets no table at once rather than a read of its own.
  */
 export class Lookup {
   private readonly read: ProcessTableReader;
+  private current: Promise<string | undefined> | undefined;
 
   constructor(read: ProcessTableReader) {
     this.read = read;
   }
 
   table(): Promise<string | undefined> {
+    if (this.current) return this.current;
     const read = new Promise<string>((resolve) => {
       try {
         this.read(resolve);
@@ -178,7 +206,12 @@ export class Lookup {
         resolve('');
       }
     });
-    return raceTimeout(read, LOOKUP_MS, undefined);
+    const step = raceTimeout(read, LOOKUP_MS, undefined);
+    this.current = step;
+    void read.then(() => {
+      if (this.current === step) this.current = undefined;
+    });
+    return step;
   }
 }
 

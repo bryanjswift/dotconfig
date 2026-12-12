@@ -173,6 +173,12 @@ export interface DeltaCli {
    * shutdown: their results come back as a non-retryable `stopped` error.
    */
   close(): void;
+  /**
+   * Resolves once no read of the process table that a signal from here
+   * began is under way. Each ends within `LOOKUP_MS` + `REAP_MS`
+   * (`readProcessTable`). For shutdown, once it has stopped everything.
+   */
+  readsEnded(): Promise<void>;
 }
 
 export interface CliOptions {
@@ -203,10 +209,32 @@ export const ONE_SHOT_TIMEOUT_MS = 60_000;
 export function createDeltaCli(options: CliOptions): DeltaCli {
   const {binary, source} = options;
   const timeout = options.timeoutMs ?? ONE_SHOT_TIMEOUT_MS;
-  const read = options.processTable ?? readProcessTable;
 
   // One-shot commands in flight, so shutdown can stop them.
   const inflight = new Set<ChildProcess>();
+  // Reads of the process table under way, so shutdown can wait for them.
+  const reads = new Set<Promise<void>>();
+  const readTable = options.processTable ?? readProcessTable;
+  const read: ProcessTableReader = (done) => {
+    let end = () => {};
+    const reading = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    reads.add(reading);
+    let ended = false;
+    const finish = (table: string) => {
+      if (ended) return;
+      ended = true;
+      reads.delete(reading);
+      end();
+      done(table);
+    };
+    try {
+      readTable(finish);
+    } catch {
+      finish('');
+    }
+  };
   let closed = false;
   const stoppedError: DeltaError = {
     code: 'stopped',
@@ -235,7 +263,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       }
       let child: ChildProcess | undefined;
       // Signalled with whatever it started, found by reading the process
-      // table (`signalCommand`).
+      // table (`signalCommand`) one read at a time.
       const lookup = new Lookup(read);
       // Killed at the time limit; cleared once it ends.
       let timedOut = false;
@@ -628,6 +656,10 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       closed = true;
       for (const child of inflight) signalCommandNow(child, 'SIGTERM');
       inflight.clear();
+    },
+
+    async readsEnded() {
+      while (reads.size > 0) await Promise.all(reads);
     },
 
     spawnAppend: (threadId, externalId, handlers) =>

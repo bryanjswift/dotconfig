@@ -25,11 +25,16 @@ import {
   spawnLineChild,
   stopChild,
 } from '../processes.ts';
+import type {DeltaSession} from '../session.ts';
 import {
   alive,
+  CAPTURE_TIMING,
   FAST_TIMING,
   type FakeDelta,
+  inside,
+  mounted,
   REPO_CHECKOUT,
+  type RecordingHost,
   testConfig,
   waitFor,
   withFake,
@@ -95,9 +100,10 @@ interface Sent {
 /**
  * Records every signal this process sends, to a child it started or to any
  * process by PID, as it is sent; `restore` stops recording. Checks that a
- * process exists (signal 0) aren't recorded.
+ * process exists (signal 0) aren't recorded. A signal `withheld` says so of
+ * is recorded and not sent, as to a process that can't be stopped.
  */
-function recordSignals() {
+function recordSignals(withheld: (sent: Sent) => boolean = () => false) {
   const sent: Sent[] = [];
   const childKill = ChildProcess.prototype.kill;
   const processKill = process.kill;
@@ -105,12 +111,15 @@ function recordSignals() {
     this: ChildProcess,
     signal?: NodeJS.Signals | number,
   ) {
-    sent.push({pid: this.pid, signal: String(signal ?? 'SIGTERM')});
-    return childKill.call(this, signal);
+    const s = {pid: this.pid, signal: String(signal ?? 'SIGTERM')};
+    sent.push(s);
+    return withheld(s) ? true : childKill.call(this, signal);
   };
   process.kill = ((pid: number, signal?: NodeJS.Signals | number) => {
-    if (signal !== 0) sent.push({pid, signal: String(signal ?? 'SIGTERM')});
-    return processKill.call(process, pid, signal);
+    if (signal === 0) return processKill.call(process, pid, signal);
+    const s = {pid, signal: String(signal ?? 'SIGTERM')};
+    sent.push(s);
+    return withheld(s) ? true : processKill.call(process, pid, signal);
   }) as typeof process.kill;
   return {
     to: (pid: number | undefined) =>
@@ -315,6 +324,171 @@ describe('a stop whose read of the process table is held', () => {
         fake.script({});
         await m.stop(0);
         cli.close();
+      }
+    }));
+});
+
+describe('reads of the process table', () => {
+  it('are shared by two stops of the same child under way together (S13.3)', async () => {
+    const tables = heldTables();
+    tables.hold = true;
+    const child = await ignoringTerm(tables.reader);
+    const stops: Promise<void>[] = [];
+    try {
+      stops.push(stopChild(child, 30_000), stopChild(child, 30_000));
+      const reads = tables.reads;
+      // With the table read, each sends SIGTERM, which this child ignores;
+      // killing it ends both stops' graces.
+      tables.release();
+      await settled();
+      process.kill(child.pid as number, 'SIGKILL');
+      await Promise.all(stops);
+      assert.equal(reads, 1, 'each stop read the table');
+    } finally {
+      tables.release();
+      if (child.running()) process.kill(child.pid as number, 'SIGKILL');
+      // Both to their end, also when the test failed.
+      await raceTimeout(Promise.allSettled(stops), 10_000, undefined);
+    }
+  });
+});
+
+describe('a mount that never became ready', () => {
+  it('has its timer for becoming ready cleared by its stop, also when it outlives the stop (S13.3)', () =>
+    withFake(async (fake) => {
+      // A mount that never becomes ready, and that no signal reaches: it is
+      // still running when its stop ends.
+      const real = cliWith(fake, processes.readProcessTable);
+      let mountPid: number | undefined;
+      const cli: DeltaCli = {
+        ...real,
+        spawnMount: (reference, directory, handlers) => {
+          const child = real.spawnMount(reference, directory, handlers);
+          mountPid = child.pid;
+          return {
+            pid: child.pid,
+            alive: () => child.alive(),
+            running: () => child.running(),
+            startedAlive: () => child.startedAlive(),
+            exited: child.exited,
+            kill: async () => {},
+            killNow: () => {},
+            write: (data) => child.write(data),
+            endInput: () => child.endInput(),
+          };
+        },
+      };
+      const m = manager(fake, cli, {
+        ...FAST_TIMING,
+        mountReadyTimeoutMs: 60_000,
+      });
+      const timers = () =>
+        process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
+      try {
+        fake.script({mountHang: true});
+        const before = timers();
+        await m.start('thread-1');
+        await waitFor(() => mountPid !== undefined, 'the mount');
+        await m.stop(0);
+        assert.ok(alive(mountPid as number), 'the mount was stopped');
+        assert.equal(timers(), before, 'a timer left pending');
+      } finally {
+        fake.script({});
+        if (mountPid && alive(mountPid)) process.kill(mountPid, 'SIGKILL');
+        real.close();
+      }
+    }));
+});
+
+describe('shutdown', () => {
+  /** The run settles with a pause asked for, so the pause takes effect. */
+  function pause(session: DeltaSession, host: RecordingHost): void {
+    assert.equal(session.pause().ok, true);
+    host.idle = true;
+    session.onAgentSettled({aborted: false});
+  }
+
+  it('stops a thread append again by joining the read under way, and returns once no read is (S13.2, S13.3)', () =>
+    withFake(async (fake, sessions) => {
+      const tables = heldTables();
+      const real = cliWith(fake, tables.reader);
+      // Each read still held when shutdown waits for reads to end is let
+      // go once that wait has begun, after anything that doesn't wait.
+      const cli: DeltaCli = {
+        ...real,
+        readsEnded: () => {
+          setImmediate(() => tables.release());
+          return real.readsEnded();
+        },
+      };
+      let appendPid: number | undefined;
+      let withholding = true;
+      const signals = recordSignals(
+        (sent) => withholding && sent.pid === appendPid,
+      );
+      try {
+        const {session, host} = await mounted(fake, sessions, {
+          timing: {...CAPTURE_TIMING, shutdownFlushMs: 0, pauseDrainMs: 50},
+          cli,
+        });
+        const s = inside(session);
+        const sender = s.sender;
+        appendPid = sender.pid as number;
+        // The append holds a record, so the end of its input doesn't end
+        // it, and ignores SIGTERM.
+        const before = s.store.state.sentThrough as number;
+        fake.script({receiptsHeld: true, appendIgnoreTerm: true});
+        session.onMessageEnd({role: 'user', content: 'held'});
+        await waitFor(
+          () => s.store.state.sentThrough > before,
+          'the record handed to the append',
+        );
+        // From the pause's stop of the append on, every read is held; and
+        // until shutdown stops it again no signal reaches it, so it is
+        // still running then however long that takes.
+        let base: number | undefined;
+        const stop = sender.stop.bind(sender);
+        sender.stop = (graceMs?: number) => {
+          tables.hold = true;
+          base = tables.reads;
+          return stop(graceMs);
+        };
+        let readsAtSecondStop: number | undefined;
+        const stopAtOnce = sender.stopAtOnce.bind(sender);
+        sender.stopAtOnce = (graceMs?: number) => {
+          withholding = false;
+          const stopping = stopAtOnce(graceMs);
+          readsAtSecondStop = tables.reads;
+          return stopping;
+        };
+        pause(session, host);
+        await waitFor(
+          () => base !== undefined && tables.reads === base + 1,
+          'the pause’s stop of the append reading the process table',
+        );
+        let underway: number | undefined;
+        const shutdown = session.shutdown().then(() => {
+          underway = tables.underway();
+        });
+        // Each stop waits the limit for a read that is held throughout.
+        const returned = await raceTimeout(
+          shutdown.then(() => true),
+          30_000 + 4 * processes.LOOKUP_MS,
+          false,
+        );
+        assert.ok(returned, 'shutdown still waiting');
+        assert.equal(
+          readsAtSecondStop,
+          (base as number) + 1,
+          'a read of its own',
+        );
+        assert.equal(underway, 0, 'a read under way after shutdown');
+        assert.equal(alive(appendPid), false, 'the append outlived shutdown');
+      } finally {
+        signals.restore();
+        tables.release();
+        fake.script({});
+        if (appendPid && alive(appendPid)) process.kill(appendPid, 'SIGKILL');
       }
     }));
 });

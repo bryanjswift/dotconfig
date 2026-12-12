@@ -99,6 +99,10 @@ export class MountManager {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   /** Unref'd, and cleared by `stop` and when the child exits. */
   private stableTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Cleared at ready, when the child exits, and by `stop`. */
+  private readyTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The stop of a mount that wasn't ready in time, which `stop` waits for. */
+  private readyStop: Promise<void> | undefined;
   private threadId: string | undefined;
   /** One-shot `worktree` commands under way, which `stop` waits for. */
   private readonly running = new Set<Promise<unknown>>();
@@ -314,8 +318,8 @@ export class MountManager {
     let ready = false;
     let lastError: DeltaError | undefined;
     const {timing} = this.options;
-    // Cleared at ready and when the child exits; `stop` kills the child
-    // (SIGKILL if need be), so it never outlives the mount.
+    // Cleared at ready, when the child exits and by `stop`, which also
+    // stops the child (SIGKILL if need be) and waits for this stop.
     const readyTimer = setTimeout(() => {
       if (ready) return;
       lastError = {
@@ -323,8 +327,9 @@ export class MountManager {
         message: 'delta worktree mount did not become ready',
         retryable: true,
       };
-      stopChild(child, timing.killGraceMs).catch(() => {});
+      this.readyStop = stopChild(child, timing.killGraceMs).catch(() => {});
     }, timing.mountReadyTimeoutMs);
+    this.readyTimer = readyTimer;
     const child = this.options.cli.spawnMount(reference, root, {
       onJson: (value) => {
         const v = value as Record<string, unknown> | undefined;
@@ -441,7 +446,8 @@ export class MountManager {
    * CLI try SIGTERM and, after the kill grace, SIGKILL), waits until the
    * CLI has sent each command's last signal, within max(kill grace,
    * `LOOKUP_MS`) + `LOOKUP_MS`, and then for their results with a timeout
-   * of `REAP_MS`, and for `stopChild`.
+   * of `REAP_MS`. It also waits for `stopChild`, and for the stop of a
+   * mount that wasn't ready in time, and clears the timer that starts it.
    *
    * Resolving means that this was done, not that anything has exited: the
    * waits are timers, the signals are attempts, and a process can outlive
@@ -451,6 +457,7 @@ export class MountManager {
     this.stopped = true;
     clearTimeout(this.retryTimer);
     clearTimeout(this.stableTimer);
+    clearTimeout(this.readyTimer);
     if (this.stopping) this.endWaitWithin(waitMs);
     else this.stopping = this.stopAll(waitMs);
     await this.stopping;
@@ -461,7 +468,10 @@ export class MountManager {
   }
 
   private async stopAll(waitMs: number): Promise<void> {
-    const child = stopChild(this.child, this.options.timing.killGraceMs);
+    const child = Promise.all([
+      stopChild(this.child, this.options.timing.killGraceMs),
+      this.readyStop,
+    ]);
     const commands = Promise.allSettled(this.running);
     await new Promise<void>((resolve) => {
       const end = () => {

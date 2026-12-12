@@ -3332,6 +3332,9 @@ export class DeltaSession {
         // Let a running operation notice; then stop whatever is left.
         await raceTimeout(this.opChain, this.timing.killGraceMs, undefined);
         await this.teardownNow();
+        // Then wait until no read of the process table a signal began is
+        // under way.
+        await this.cli.readsEnded();
         clearTimeout(this.saveTimer);
         const unsent = this.store.queued;
         if (report && unsent > 0) {
