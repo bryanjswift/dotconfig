@@ -144,10 +144,17 @@ export class FakeDelta {
     return file;
   }
 
-  /** Replaces the fake's switches; `{}` turns all of them off. */
+  /**
+   * Replaces the fake's switches; `{}` turns all of them off. Written
+   * beside the script and renamed over it, so that a fake reading it
+   * meanwhile sees the old switches or the new ones, never a file half
+   * written, which it would read as no switches at all.
+   */
   script(value: Switches): void {
     checkSwitches(value);
-    writeFileSync(path.join(this.dir, 'script.json'), JSON.stringify(value));
+    const file = path.join(this.dir, 'script.json');
+    writeFileSync(`${file}.t`, JSON.stringify(value));
+    renameSync(`${file}.t`, file);
   }
 
   state(): FakeState {

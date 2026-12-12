@@ -9,7 +9,7 @@
 // `exit-now` (synced, then `process.exit()` without `shutdown()`, as when pi
 // ends on an error: only the exit backstop stops the `delta` processes).
 
-import {writeFileSync} from 'node:fs';
+import {renameSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {defaultConfig} from '../config.ts';
 import {startDeltaSession} from '../session.ts';
@@ -103,7 +103,11 @@ if (kind === 'offline') {
   // The fake keeps its script next to its `bin` directory (helpers.ts).
   const script = path.join(path.dirname(path.dirname(binary)), 'fake');
   const offline: Switches = {offline: true};
-  writeFileSync(path.join(script, 'script.json'), JSON.stringify(offline));
+  // Renamed over it, as `FakeDelta.script` does, never half written.
+  const file = path.join(script, 'script.json');
+  const written = `${file}.${process.pid}.t`;
+  writeFileSync(written, JSON.stringify(offline));
+  renameSync(written, file);
   await until(() => session.status().connection === 'offline', 'offline');
   session.onAgentStart();
   session.onMessageEnd({role: 'user', content: 'a prompt while offline'});
