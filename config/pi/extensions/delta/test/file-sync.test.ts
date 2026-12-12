@@ -170,11 +170,13 @@ describe('a mount that fails', () => {
       fake.script({mountFailTimes: FAST_TIMING.maxConsecutiveFailures + 4});
       const {session, host} = privateSession(fake, sessions);
       // What the session's current mount reports, each time it reports it
-      // (`lastMount`), with the mount that reported it: a mount's `failed`
-      // lasts only until the session starts a new one, which a test reading
-      // the state now and then can miss.
+      // (`lastMount`), with the mount that reported it and what the session
+      // then shows in its status: the session shows `failed` only until it
+      // starts a new mount, which a test reading the status now and then
+      // can miss.
       const s = inside(session);
-      const reported: {state: string; mount: unknown}[] = [];
+      assert.ok(Object.hasOwn(s, 'lastMount'), 'the session has no lastMount');
+      const reported: {state: string; mount: unknown; shown: string}[] = [];
       let last = s.lastMount;
       Object.defineProperty(s, 'lastMount', {
         configurable: true,
@@ -183,7 +185,11 @@ describe('a mount that fails', () => {
         set: (value: {state: string}) => {
           last = value;
           if (s.mount?.state !== value.state) return; // one let go of
-          reported.push({state: value.state, mount: s.mount});
+          reported.push({
+            state: value.state,
+            mount: s.mount,
+            shown: session.status().mount.state,
+          });
         },
       });
       simpleRun(session, host, 'a question', 'an answer');
@@ -204,6 +210,7 @@ describe('a mount that fails', () => {
         gaveUp?.mount,
         'mounted by the one that gave up',
       );
+      assert.equal(gaveUp?.shown, 'failed', 'what /delta status showed');
       assert.equal(footer(host), 'Δ●');
       const notes = host.notes.filter((n) => /file sync/.test(n.message));
       assert.equal(notes.length, 1, JSON.stringify(host.notes));
