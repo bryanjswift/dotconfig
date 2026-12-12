@@ -283,6 +283,16 @@ describe('formatStatus', () => {
     assert.match(pausing, /^File sync: off \(delta worktree mount keeps/m);
   });
 
+  it('gives a pause in effect as why edits are not attributed (S9.1, S12.2)', () => {
+    const notMounted = {state: 'not_mounted' as const};
+    const paused = formatStatus(
+      snapshot({connection: 'paused', paused: true, attribution: notMounted}),
+    );
+    assert.match(paused, /^Edit attribution: off \(paused\)$/m);
+    const unpaused = formatStatus(snapshot({attribution: notMounted}));
+    assert.match(unpaused, /^Edit attribution: off \(the checkout isn't/m);
+  });
+
   it('does not call a session that keeps syncing manual (S4.6)', () => {
     const text = formatStatus(
       snapshot({

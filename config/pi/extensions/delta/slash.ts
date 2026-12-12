@@ -205,13 +205,19 @@ function describeFileSync({
   return `off (${mount.reason ?? 'not connected to a thread'})`;
 }
 
-function describeAttribution({attribution}: StatusSnapshot): string {
+function describeAttribution({
+  attribution,
+  paused,
+  pausePending,
+}: StatusSnapshot): string {
   switch (attribution.state) {
     case 'on':
       return 'on';
     case 'off_by_setting':
       return 'off (attributeEdits is false in delta.json)';
     case 'not_mounted':
+      // Nothing syncs while paused, mounted or not.
+      if (paused && !pausePending) return 'off (paused)';
       return "off (the checkout isn't mounted)";
     case 'unsupported':
       return "off (this delta can't run `thread capture`)";
