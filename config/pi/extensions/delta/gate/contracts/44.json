@@ -3,6 +3,11 @@
   "title": "Recording a subagent doesn't depend on the order pi loads extensions in",
   "require": {
     "failsOnBase": true,
-    "covers": ["S11.1", "S11.12"]
+    "covers": ["S11.1", "S11.12", "S11.14"]
+  },
+  "waive": {
+    "spec": {
+      "L15.21": "To record a subagent that loads its extensions before this extension has started on its session, the extension registers a stand-in when pi loads it, which keeps what such a subagent says in memory until the session starts here. A host can load the extension and never start a session on it, and then the stand-in would keep every later subagent's events for as long as the process runs. So the stand-in gives up after a limit, and a subagent it was holding then isn't recorded. L15.21 is that limit. Before this work such a subagent was never recorded, whatever the wait, so nothing that was recorded stops being recorded. The review reads the limit against the code."
+    }
   }
 }
