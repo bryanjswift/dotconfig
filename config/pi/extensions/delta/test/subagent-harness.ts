@@ -205,8 +205,11 @@ export function startParent(
   const sessionFile = options.sessionFile ?? PARENT_FILE;
   // A subagent's tool call waits for `thread capture start` at most
   // `captureStartTimeoutMs`: as long here as `CAPTURE_TIMING` makes it, so
-  // that a slow machine starting the fake doesn't count as a timeout. Tests
-  // of the limit set their own.
+  // that this limit isn't the one a slow start of the fake reaches. The
+  // call still waits no longer than `childConnectWaitMs`, five seconds
+  // here as by default, for its thread's setup and the capture's start
+  // together: when the fake takes longer than that, the call goes ahead
+  // before its capture is running. Tests of the limit set their own.
   const timing = {
     ...FAST_TIMING,
     captureStartTimeoutMs: CAPTURE_TIMING.captureStartTimeoutMs,
