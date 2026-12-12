@@ -45,7 +45,10 @@ export interface LineChild {
   killNow(signal: NodeJS.Signals): void;
   /** Until its output has closed, which what it started may hold open. */
   alive(): boolean;
-  /** Not yet exited (reaped), so its PID is still its own. */
+  /**
+   * Not known to have exited: while it has a PID, the PID is still its
+   * own. Also true of a child that failed to start and has no PID.
+   */
   running(): boolean;
   /** Whether something it started, found by `kill`, is still running. */
   startedAlive(): boolean;
