@@ -625,8 +625,8 @@ Kept current until empty. As of 2026-12-12:
   file-sync mount stops waiting after limits of its own. A stop of
   `thread append` begun before shutdown can outlast shutdown's wait for it
   when pi is held up, and then still have its SIGKILL to send when
-  shutdown returns; on an interactive quit pi 1.9.1 exits without waiting
-  for it, and that SIGKILL is never sent. Shutdown then stops
+  shutdown returns; an interactive quit of pi 1.9.1 doesn't wait for it,
+  so that SIGKILL can go unsent. Shutdown then stops
   again a `thread append` that an earlier stop hasn't finished with, but
   not a watch whose stop has already begun, nor a mount the session has
   already begun stopping, and it empties the record of this pi's
