@@ -641,7 +641,7 @@ Kept current until empty. As of 2026-12-12:
   from the process table can also be reused before it is signalled. And the
   record a killed pi leaves can name a `deltaBinary` wrapper script (L15.19)
   that had already exited while the `delta` it started kept its output open.
-  The next pi stops whatever then has that ID if its command line passes a
+  The next pi signals whatever then has that ID if its command line passes a
   check that compares only the program or shell script it runs with the
   configured `deltaBinary`, by file name (by path for a script given as an
   absolute path), and looks for the recorded command and thread or worktree
