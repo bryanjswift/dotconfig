@@ -22,11 +22,14 @@
 // runs out of retries. A mount that doesn't become ready in time is killed
 // (SIGKILL if SIGTERM doesn't do it) and counted as a failure. Any failure
 // leaves a conversation-only thread and a reason for status.
+//
+// Stopping starts nothing more, and waits, within a limit, for a `worktree`
+// command already under way, so that a start that follows can't overlap it.
 
-import type {DeltaCli, DeltaError} from './cli.ts';
+import {type DeltaCli, type DeltaError, ONE_SHOT_TIMEOUT_MS} from './cli.ts';
 import {attachConflictReference, isBoundElsewhere} from './delta-output.ts';
 import type {CheckoutInfo} from './git.ts';
-import {type LineChild, stopChild} from './processes.ts';
+import {type LineChild, raceTimeout, stopChild} from './processes.ts';
 
 export type MountState =
   | 'off'
@@ -95,6 +98,10 @@ export class MountManager {
   /** Unref'd, and cleared by `stop` and when the child exits. */
   private stableTimer: ReturnType<typeof setTimeout> | undefined;
   private threadId: string | undefined;
+  /** One-shot `worktree` commands under way, which `stop` waits for. */
+  private readonly running = new Set<Promise<unknown>>();
+  /** Stopping the mount child, once `stop` has begun it. */
+  private childStopped: Promise<void> | undefined;
   private readonly options: MountOptions;
 
   constructor(options: MountOptions) {
@@ -141,7 +148,7 @@ export class MountManager {
     this.recovered = false;
     const root = checkout.root;
 
-    const list = await cli.worktreeList();
+    const list = await this.oneShot(cli.worktreeList());
     if (this.stopped) return;
     const saved = this.options.binding.get();
     let reference: string | undefined;
@@ -165,9 +172,8 @@ export class MountManager {
 
   /** Creates a worktree and remembers it as the candidate. */
   private async create(root: string): Promise<string | undefined> {
-    const created = await this.options.cli.worktreeCreate(
-      root,
-      this.options.organization,
+    const created = await this.oneShot(
+      this.options.cli.worktreeCreate(root, this.options.organization),
     );
     if (this.stopped) return undefined;
     if (!created.ok) {
@@ -197,17 +203,17 @@ export class MountManager {
       saved.attachedTo.includes(threadId)
     ) {
       // A thread takes one worktree per repository.
-      await cli.worktreeDetach(saved.reference, threadId);
+      await this.oneShot(cli.worktreeDetach(saved.reference, threadId));
       if (this.stopped) return;
     }
-    let attached = await cli.worktreeAttach(reference, threadId);
+    let attached = await this.oneShot(cli.worktreeAttach(reference, threadId));
     if (this.stopped) return;
     if (!attached.ok) {
       const other = attachConflictReference(attached.error);
       if (other && worktreeId(other) !== worktreeId(reference)) {
-        await cli.worktreeDetach(other, threadId);
+        await this.oneShot(cli.worktreeDetach(other, threadId));
         if (this.stopped) return;
-        attached = await cli.worktreeAttach(reference, threadId);
+        attached = await this.oneShot(cli.worktreeAttach(reference, threadId));
         if (this.stopped) return;
       }
     }
@@ -235,7 +241,7 @@ export class MountManager {
   ): Promise<void> {
     this.recovered = true;
     this.set('starting', 'adopting the worktree this checkout is bound to');
-    const list = await this.options.cli.worktreeList();
+    const list = await this.oneShot(this.options.cli.worktreeList());
     if (this.stopped) return;
     const bound = list.ok
       ? list.value.find((w) => w.directories.includes(root))?.reference
@@ -248,7 +254,7 @@ export class MountManager {
     if (candidate && worktreeId(candidate) === worktreeId(losing)) {
       this.options.binding.setCandidate(undefined);
     }
-    await this.options.cli.worktreeDetach(losing, threadId);
+    await this.oneShot(this.options.cli.worktreeDetach(losing, threadId));
     if (this.stopped) return;
     await this.attachAndMount(bound, threadId, root);
   }
@@ -386,17 +392,43 @@ export class MountManager {
     this.options.binding.setCandidate(undefined);
   }
 
-  async stop(): Promise<void> {
+  /** Runs a one-shot command that `stop` waits for. */
+  private oneShot<T>(command: Promise<T>): Promise<T> {
+    this.running.add(command);
+    const done = () => this.running.delete(command);
+    command.then(done, done);
+    return command;
+  }
+
+  /**
+   * Starts nothing more, stops the mount child, which stays listed
+   * (`childInfo`, `killNow`) until it has exited, and waits up to `waitMs`
+   * for a one-shot `worktree` command under way, so that the next start
+   * can't overlap it. By default that is as long as the command may run.
+   */
+  async stop(
+    waitMs = ONE_SHOT_TIMEOUT_MS + this.options.timing.killGraceMs,
+  ): Promise<void> {
     this.stopped = true;
     clearTimeout(this.retryTimer);
     clearTimeout(this.stableTimer);
-    const child = this.child;
-    this.child = undefined;
-    this.childReference = undefined;
-    await stopChild(child, this.options.timing.killGraceMs);
+    this.childStopped ??= this.endChild();
+    await Promise.all([
+      this.childStopped,
+      raceTimeout(Promise.allSettled(this.running), waitMs, undefined),
+    ]);
     if (this.state === 'mounted' || this.state === 'starting') {
       this.state = 'off';
       this.reason = undefined;
+    }
+  }
+
+  private async endChild(): Promise<void> {
+    const child = this.child;
+    await stopChild(child, this.options.timing.killGraceMs);
+    if (this.child === child) {
+      this.child = undefined;
+      this.childReference = undefined;
     }
   }
 }

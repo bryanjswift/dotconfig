@@ -166,9 +166,12 @@ interface RawResult {
   error?: DeltaError;
 }
 
+/** How long a one-shot command may run, unless `CliOptions` says otherwise. */
+export const ONE_SHOT_TIMEOUT_MS = 60_000;
+
 export function createDeltaCli(options: CliOptions): DeltaCli {
   const {binary, source} = options;
-  const timeout = options.timeoutMs ?? 60_000;
+  const timeout = options.timeoutMs ?? ONE_SHOT_TIMEOUT_MS;
 
   // One-shot commands in flight, so shutdown can stop them.
   const inflight = new Set<ChildProcess>();
