@@ -1,0 +1,11 @@
+{
+  "issue": 62,
+  "title": "What the specification says a stop by process ID can't promise",
+  "require": {},
+  "waive": {
+    "spec": {
+      "S13.3": "The owner decided on issue 62 that reuse of a process ID between reading it from the process table and signalling it is how the operating system behaves and belongs in section 15 as a limit. S13.3 gains a pointer to that limit, as S6.6 points to L15.3, and nothing else in it changes. The review reads the pointer and the limit against the code.",
+      "16:added": "Two changes to section 16, and no code. The entry that starts S13.3 loses the one sentence the owner's decision moves to section 15, which the gate reads as the entry removed and added; everything else in it stays word for word. And section 16 gains an entry for a shortfall that is known and not listed: when `ps` gives no whole process table in time, what a `deltaBinary` wrapper script started isn't found and only the wrapper is signalled. That was so before and nothing the extension does changes. The review reads the new entry against the code."
+    }
+  }
+}
