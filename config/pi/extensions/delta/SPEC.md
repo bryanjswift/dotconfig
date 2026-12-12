@@ -605,18 +605,17 @@ Kept current until empty. As of 2026-12-12:
   record left for the next pi. A stop of `thread append`, the watch or the
   file-sync mount stops waiting after limits of its own. Shutdown then stops
   again a `thread append` that an earlier stop hasn't finished with, but
-  not a watch or a mount whose stop has already begun, and it empties the
-  record of this pi's processes, from which the next pi stops what an
-  earlier one left, whatever is still running. Shutdown sends one-shot
+  not a watch whose stop has already begun, nor a mount the session has
+  already begun stopping, and it empties the record of this pi's
+  processes, from which the next pi stops what an earlier one left,
+  whatever is still running. Shutdown sends one-shot
   `delta` commands only SIGTERM, except the `worktree` commands that a
   file-sync mount being stopped has under way. A process that ignores
   SIGTERM can be left running, as can one that doesn't end when it is
   killed. After `/reload`, the session's new processes can run beside one.
 - **S13.3** pi can signal processes this extension didn't start, once a
-  process ID it holds has passed to another process. To stop a one-shot
-  `delta` command it reads the process table and then signals each process
-  listed under the command's ID.
-  What a long-lived child started is signalled again by ID while a
+  process ID it holds has passed to another process. What a long-lived
+  child started is signalled again by ID while a
   process with that ID has the command line it had when found, so one that
   has taken the ID with the same command line is signalled too. Any ID read
   from the process table can also be reused before it is signalled. And the
