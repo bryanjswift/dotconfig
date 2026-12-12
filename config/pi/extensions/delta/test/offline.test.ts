@@ -155,17 +155,19 @@ interface Decision {
   /** Its connection as it showed it once it had decided. */
   shown: string;
   /**
-   * Once its timer's callback returned, whether it had started what comes
-   * next: a reconnect, a try to connect (`connectQueued`); a restart, work
-   * on the session's queue (`opChain`), which is all a restart starts
-   * before it returns.
+   * Once its timer's callback had returned: for a reconnect, whether
+   * `connectQueued` was true; for a restart, whether `opChain` had changed
+   * while the callback ran.
    */
   queued: boolean | undefined;
-  /** A reconnect: it ran `delta auth status` after its timer ran. */
+  /**
+   * A reconnect: `authStatus()` was called after its timer's callback
+   * began, while it was the last reconnect decided on.
+   */
   tried: boolean;
   /** `thread watch` launches since its timer ran and before the next's. */
   launches: number;
-  /** The last of those launches: whether it exited before it said `ready`. */
+  /** The last of those launches: whether it ended without saying `ready`. */
   lastLaunch: {unready: boolean} | undefined;
 }
 
@@ -220,15 +222,14 @@ const LAST_TRY_MS = 30_000;
  * has been held for two seconds can be broken by another of its
  * processes, and the session stops a command at its time limit. The
  * session then takes another path, which can be a right one: a try to
- * connect starts again a watch that exited before it said `ready`, when
- * the exit is one that can pass by itself. So a launch whose predecessor
- * under the same decision exited before it said `ready` is listed as
- * that, in words that don't say whose fault it is. The session also
- * rightly launches another watch when one
- * misses its readiness limit (`slowLimits` puts that past these waits),
- * when it replaces a stale watch (after somebody else takes over a turn,
- * which nobody does here), and when Delta has more of the session than it
- * knows of (nothing else writes the thread here).
+ * connect can start again a watch that ended without saying `ready`. So a
+ * launch whose predecessor under the same decision ended that way is
+ * listed as that, in words that don't say whose fault it is. The session
+ * can also rightly launch another watch when one misses its readiness
+ * limit (`slowLimits` puts that past these waits), when it replaces a
+ * watch that has gone stale, and when Delta has more of the session than
+ * it knows of; this fixture isn't meant to bring about either of the last
+ * two.
  *
  * `timing` must make the session wait for its watch to become ready, and
  * keep its count of failures (`stableMs`), for longer than these waits
@@ -279,7 +280,7 @@ async function followWatchExits(
             : 'before any restart or reconnect began';
           problems.push(
             since.lastLaunch?.unready
-              ? `watch launch ${n} ${when}, after launch ${n - 1} exited before it said ready`
+              ? `watch launch ${n} ${when}, after launch ${n - 1} ended without saying ready`
               : `watch launch ${n} ${when}`,
           );
         }
