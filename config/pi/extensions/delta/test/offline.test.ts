@@ -205,8 +205,8 @@ const LAST_TRY_MS = 30_000;
  * - Each decision is the handle the session keeps of the timer for its
  *   wait (`watchRestartTimer`, `reconnectTimer`), with the `setTimeout`
  *   call that made it (`recordTimers`).
- * - Its `delta` is a `cli` that sees each `auth status`, with which every
- *   try to connect begins, and each `thread watch` launch, which it counts
+ * - Its `delta` is a `cli` that sees each `auth status`, which every try
+ *   to connect runs, and each `thread watch` launch, which it counts
  *   against the decision whose timer ran last (or the first connection,
  *   before any has).
  *
