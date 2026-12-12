@@ -5,8 +5,14 @@
 // To find what a process started, a signal first reads the process table
 // (`Lookup`). Each such read is a step with a limit of its own: a signal
 // waits for the read at most `LOOKUP_MS`, and is then sent to the process
-// alone. A process has at most one read under way, which every signal asked
-// for meanwhile waits for.
+// alone. The signals to one process that wait for a read share its reads:
+// one asked for while a read for that process is under way waits for that
+// read, from whichever stop either comes, a one-shot command's time limit
+// included. The signals sent at once, at exit (`killNow`) and when the CLI
+// closes (`signalCommandNow`), each read the table for themselves, also
+// while a read for the same process is under way. A read the reader has
+// given up on has ended for the signals, though its `ps` may not have
+// exited yet (`readProcessTable`).
 //
 // Not all stopping is here. `cli.ts` stops a one-shot command at its time
 // limit and when the session shuts down, and `housekeeping.ts` stops what a
@@ -216,13 +222,16 @@ function processTableNow(commands: boolean): string {
 }
 
 /**
- * The reads of the process table that one process's signals wait for. At
+ * The reads of the process table that one process's signals wait for
+ * (`signalCommand`, `LineChild.kill`), whichever stop asks for them. At
  * most one is under way: a signal asked for while it is waits for the same
  * read. A signal waits for a read `LOOKUP_MS` at most, and once the
  * callbacks already due then have run, gets no table (`undefined`) if the
  * read hasn't ended; until that read has ended, a signal asked for gets no
- * table at once rather than a read of its own. With `commands` each read
- * lists command lines too.
+ * table at once rather than a read of its own. A read has ended once the
+ * reader has called back, which `readProcessTable` does also when it gives
+ * up on a `ps` that may still be running: the next read can then run
+ * beside that `ps`. With `commands` each read lists command lines too.
  */
 export class Lookup {
   private readonly read: ProcessTableReader;

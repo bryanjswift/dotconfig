@@ -78,7 +78,9 @@ export interface CaptureCall {
 /**
  * Lets whoever starts a one-shot command stop it: once `signal` is aborted,
  * the command is sent SIGTERM with whatever it started, and SIGKILL if it
- * has not exited `graceMs` later. Its result, a non-retryable `stopped`
+ * has not exited `graceMs` after the abort. The grace runs while SIGTERM
+ * waits for its read of the process table, so after a slow read SIGKILL
+ * can follow SIGTERM at once. Its result, a non-retryable `stopped`
  * error unless it succeeded meanwhile, comes back once `execFile` reports
  * its end, which is after it has exited. One not yet started when the
  * signal is aborted is never started.
