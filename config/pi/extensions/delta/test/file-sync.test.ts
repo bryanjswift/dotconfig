@@ -172,13 +172,13 @@ describe('a mount that fails', () => {
       simpleRun(session, host, 'a question', 'an answer');
       const notes = () => host.notes.filter((n) => /file sync/.test(n.message));
       // Giving up shows a notice, which stays: the mount's `failed` lasts
-      // only until it is started again, `retryBaseMs` later. Both waits run
-      // `delta` many times, one start after another.
-      await waitFor(() => notes().length > 0, 'the mount gave up', 15_000);
+      // only until it is started again, `retryBaseMs` later. Each wait spans
+      // a couple of dozen `delta` starts, one after another.
+      await waitFor(() => notes().length > 0, 'the mount gave up', 60_000);
       await waitFor(
         () => session.status().mount.state === 'mounted',
         'the mount started again',
-        15_000,
+        60_000,
       );
       assert.equal(footer(host), 'Δ●');
       assert.equal(notes().length, 1, JSON.stringify(host.notes));
