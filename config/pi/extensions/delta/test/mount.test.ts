@@ -7,12 +7,13 @@
 
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
-import {createDeltaCli, type DeltaCli} from '../cli.ts';
+import {createDeltaCli, type DeltaCli, type OneShotStop} from '../cli.ts';
 import {
   MountManager,
   type MountTiming,
   type WorktreeBinding,
 } from '../mount.ts';
+import {raceTimeout} from '../processes.ts';
 import {
   alive,
   FAST_TIMING,
@@ -25,6 +26,8 @@ const THREAD = 'thread-1';
 
 interface Options {
   timing?: MountTiming;
+  /** In place of the CLI that runs the stand-in. */
+  cli?: DeltaCli;
   /** Called as the manager remembers a worktree it created. */
   onCandidate?: (manager: MountManager) => void;
 }
@@ -55,12 +58,20 @@ function manager(fake: FakeDelta, cli: DeltaCli, options: Options) {
   return m;
 }
 
+/** What the managers asked of the CLI, whether it ran or not. */
+interface Asked {
+  /** Each attach and detach. */
+  commands: string[];
+  /** The stop handle of each `worktree create`. */
+  creates: OneShotStop[];
+}
+
 /** Runs `fn` with a fresh fake and a `delta` that runs it; cleans up. */
 async function withManagers(
   fn: (
     fake: FakeDelta,
     make: (o?: Options) => MountManager,
-    asked: string[],
+    asked: Asked,
   ) => Promise<void>,
 ): Promise<void> {
   const fake = new FakeDelta();
@@ -71,16 +82,19 @@ async function withManagers(
     participateName: 'pi',
     cwd: fake.root,
   });
-  // Each attach and detach a manager asks the CLI for, run or not.
-  const asked: string[] = [];
+  const asked: Asked = {commands: [], creates: []};
   const cli: DeltaCli = {
     ...real,
+    worktreeCreate: (root, organization, stop) => {
+      if (stop) asked.creates.push(stop);
+      return real.worktreeCreate(root, organization, stop);
+    },
     worktreeAttach: (...args) => {
-      asked.push('attach');
+      asked.commands.push('attach');
       return real.worktreeAttach(...args);
     },
     worktreeDetach: (...args) => {
-      asked.push('detach');
+      asked.commands.push('detach');
       return real.worktreeDetach(...args);
     },
   };
@@ -89,7 +103,7 @@ async function withManagers(
     await fn(
       fake,
       (options = {}) => {
-        const m = manager(fake, cli, options);
+        const m = manager(fake, options.cli ?? cli, options);
         made.push(m);
         return m;
       },
@@ -109,7 +123,7 @@ async function withManagers(
   }
 }
 
-/** The PID of the held or delayed `worktree create`, once it has started. */
+/** The PID of the held `worktree create`, once it is waiting. */
 async function heldCreate(fake: FakeDelta): Promise<number> {
   const find = () =>
     fake.oneshotPids().find((p) => p.command === 'worktree create')?.pid;
@@ -122,25 +136,31 @@ const calls = (fake: FakeDelta, command: string) =>
 
 describe('stopping a mount', () => {
   it('lets a worktree command that ends within the wait finish, and resolves after it', () =>
-    withManagers(async (fake, make) => {
-      // A command that ends by itself, after a delay long enough for a stop
-      // that didn't wait to have killed it, and short next to the wait.
-      fake.script({delays: {'worktree create': 2000}});
-      const first = make({timing: {...FAST_TIMING, killGraceMs: 10_000}});
+    withManagers(async (fake, make, asked) => {
+      fake.script({held: {'worktree create': true}});
+      // A wait only a stall of that length could outlast.
+      const first = make({timing: {...FAST_TIMING, killGraceMs: 30_000}});
       const starting = first.start(THREAD);
       const pid = await heldCreate(fake);
-      // The next manager starts the moment `stop` resolves, before the
-      // first start's own continuation has run.
+      let released = false;
+      // The next manager starts the moment `stop` resolves, without waiting
+      // for the first `start` to return.
       const next = first.stop().then(() => {
-        const ranPastStop = alive(pid);
-        fake.script({});
+        const seen = {released, ranPastStop: alive(pid)};
         const second = make();
-        return {ranPastStop, second, started: second.start(THREAD)};
+        return {...seen, second, started: second.start(THREAD)};
       });
-      const {ranPastStop, second, started} = await next;
-      assert.equal(ranPastStop, false, 'stop resolved while it ran');
-      await Promise.all([starting, started]);
-      await waitFor(() => second.state === 'mounted', 'the second mount');
+      // A `stop` that didn't wait, starting from a timer of no delay or
+      // none, has told the command to stop by now.
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(asked.creates[0]?.signal.aborted, false, 'no wait');
+      released = true;
+      fake.script({});
+      const result = await next;
+      assert.equal(result.released, true, 'stop resolved before the release');
+      assert.equal(result.ranPastStop, false, 'stop resolved while it ran');
+      await Promise.all([starting, result.started]);
+      await waitFor(() => result.second.state === 'mounted', 'the 2nd mount');
       // Both creates finished: the first was not stopped.
       assert.equal(fake.state().worktrees.length, 2, 'the first was stopped');
       assert.equal(calls(fake, 'attach').length, 1, 'the first attached');
@@ -151,12 +171,15 @@ describe('stopping a mount', () => {
   it('stops a worktree command that does not end within the wait, and resolves once it has exited, also when it ignores SIGTERM', () =>
     withManagers(async (fake, make) => {
       fake.script({held: {'worktree create': true}, heldIgnoreTerm: true});
-      const m = make();
+      // SIGKILL follows SIGTERM after a grace only a stall of that length
+      // could outlast; the wait before SIGTERM is left out.
+      const m = make({timing: {...FAST_TIMING, killGraceMs: 5000}});
       const starting = m.start(THREAD);
+      // Once it ignores SIGTERM.
       const pid = await heldCreate(fake);
-      const ranPastStop = m.stop().then(() => alive(pid));
+      const ranPastStop = m.stop(0).then(() => alive(pid));
       // Should nothing stop it, letting it go ends the test.
-      const release = setTimeout(() => fake.script({}), 20_000);
+      const release = setTimeout(() => fake.script({}), 30_000);
       try {
         assert.equal(await ranPastStop, false, 'stop resolved while it ran');
       } finally {
@@ -174,6 +197,42 @@ describe('stopping a mount', () => {
       assert.equal(fake.state().worktrees.length, 0, 'the create finished');
       assert.equal(calls(fake, 'attach').length, 0);
       assert.equal(m.state, 'off');
+    }));
+
+  it('resolves in bounded time when a command never ends', () =>
+    withManagers(async (fake, make) => {
+      // A CLI whose `worktree create` ignores being stopped, and whose end
+      // is never reported until the test lets it go.
+      let settle = () => {};
+      let createStop: OneShotStop | undefined;
+      const stuck = {
+        worktreeList: async () => ({ok: true, value: []}),
+        worktreeCreate: (_root: string, _org: unknown, stop?: OneShotStop) =>
+          new Promise((resolve) => {
+            createStop = stop;
+            settle = () =>
+              resolve({ok: false, error: {code: 'x', message: 'x'}});
+          }),
+      } as unknown as DeltaCli;
+      const m = make({cli: stuck});
+      try {
+        const starting = m.start(THREAD);
+        await waitFor(() => createStop !== undefined, 'the create');
+        // Far past the bound, which is under four seconds here.
+        const resolved = await raceTimeout(
+          m.stop().then(() => true),
+          30_000,
+          false,
+        );
+        assert.equal(resolved, true, 'stop waited without end');
+        assert.equal(createStop?.signal.aborted, true, 'never told to stop');
+        assert.equal(m.state, 'off');
+        settle();
+        await starting;
+      } finally {
+        settle();
+      }
+      assert.equal(fake.calls().length, 0);
     }));
 
   it('ends the wait under way when stopped again with a shorter one', () =>
@@ -212,7 +271,7 @@ describe('stopping a mount', () => {
       assert.ok(stopping, 'stopped once the create was done');
       await stopping;
       assert.equal(calls(fake, 'create').length, 1);
-      assert.deepEqual(asked, [], 'asked for after the stop');
+      assert.deepEqual(asked.commands, [], 'asked for after the stop');
       assert.equal(m.state, 'off');
     }));
 

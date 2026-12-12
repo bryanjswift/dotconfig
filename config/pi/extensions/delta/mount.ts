@@ -31,7 +31,7 @@
 import type {CliResult, DeltaCli, DeltaError, OneShotStop} from './cli.ts';
 import {attachConflictReference, isBoundElsewhere} from './delta-output.ts';
 import type {CheckoutInfo} from './git.ts';
-import {type LineChild, stopChild} from './processes.ts';
+import {type LineChild, raceTimeout, stopChild} from './processes.ts';
 
 export type MountState =
   | 'off'
@@ -429,13 +429,21 @@ export class MountManager {
   }
 
   /**
-   * Starts nothing more and stops the mount child, which stays listed
-   * (`childInfo`, `killNow`) for as long as it is alive. A one-shot
-   * `worktree` command under way gets `waitMs` (by default the kill grace)
-   * to end by itself, and is then stopped with whatever it started: SIGTERM,
-   * then SIGKILL after the kill grace. Resolves once both have exited. A
-   * later call waits for the same, ending the wait for the command sooner
-   * if its `waitMs` says so.
+   * Starts nothing more and stops the mount child (`stopChild`), which
+   * stays listed (`childInfo`, `killNow`) for as long as it is alive. A
+   * one-shot `worktree` command under way gets `waitMs` (by default the
+   * kill grace) to end by itself, and is then stopped with whatever it
+   * started: SIGTERM, then SIGKILL after the kill grace. Each signal is sent
+   * once the process table has been read, which takes up to `LOOKUP_MS`;
+   * the command then gets `REAP_MS` to be reaped. A later call waits for the
+   * same, ending the wait for the command sooner if its `waitMs` says so.
+   *
+   * Resolves within `waitMs` + kill grace + `LOOKUP_MS` + `REAP_MS`, or
+   * `stopChild`'s limit if that is longer, whatever happened. A caller may
+   * then assume that no command will be started, and that every command
+   * and the mount child have been signalled; not that they have exited.
+   * Normally they have: only a process that outlives SIGKILL, or a CLI that
+   * doesn't report a command's end, is still running then.
    */
   async stop(waitMs = this.options.timing.killGraceMs): Promise<void> {
     this.stopped = true;
@@ -464,7 +472,9 @@ export class MountManager {
       commands.then(end);
     });
     this.abort.abort();
-    await Promise.all([child, commands]);
+    const {killGraceMs} = this.options.timing;
+    const killed = killGraceMs + LOOKUP_MS + REAP_MS;
+    await Promise.all([child, raceTimeout(commands, killed, undefined)]);
   }
 
   /** Ends `stop`'s wait for the commands `ms` from now, if that is sooner. */
@@ -478,6 +488,11 @@ export class MountManager {
     waiting.timer = setTimeout(waiting.end, until - Date.now());
   }
 }
+
+/** How long `killTree` may take to read the process table before a kill. */
+const LOOKUP_MS = 2000;
+/** How long a command gets to be reaped once killed, as `stopChild` gives. */
+const REAP_MS = 500;
 
 const STOPPED: DeltaError = {
   code: 'stopped',

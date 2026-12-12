@@ -71,9 +71,10 @@ export interface CaptureCall {
 
 /**
  * Lets whoever starts a one-shot command stop it: once `signal` is aborted,
- * the command is sent SIGTERM with whatever it started, and SIGKILL if it is
- * still running `graceMs` later. Its result comes back only once it has
- * exited, as a non-retryable `stopped` error; one not yet started when the
+ * the command is sent SIGTERM with whatever it started, and SIGKILL if it
+ * has not exited `graceMs` later. Its result, a non-retryable `stopped`
+ * error unless it succeeded meanwhile, comes back once `execFile` reports
+ * its end, which is after it has exited. One not yet started when the
  * signal is aborted is never started.
  */
 export interface OneShotStop {
@@ -223,15 +224,17 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       // Stopped by its caller (`OneShotStop`); both cleared once it exits.
       let aborted = false;
       let killTimer: ReturnType<typeof setTimeout> | undefined;
+      // Not sent to one that has exited: its PID may be another's by then.
+      const exited = (c: ChildProcess) =>
+        c.exitCode !== null || c.signalCode !== null;
       const onAbort = () => {
-        if (!child) return;
+        if (!child || exited(child)) return;
         const started = child;
         aborted = true;
         killTree(started, 'SIGTERM');
-        killTimer = setTimeout(
-          () => killTree(started, 'SIGKILL'),
-          stop?.graceMs ?? 0,
-        );
+        killTimer = setTimeout(() => {
+          if (!exited(started)) killTree(started, 'SIGKILL');
+        }, stop?.graceMs ?? 0);
       };
       try {
         child = execFile(
