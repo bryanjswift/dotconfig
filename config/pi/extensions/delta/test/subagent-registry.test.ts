@@ -567,6 +567,18 @@ describe('/delta status as a session starts', () => {
     });
   });
 
+  for (const name of ['fleet', 'patches']) {
+    const sessionId = `registry-only-${name}`;
+    it(`says no subagents package was found when pi has only its ${name} command, and registers all the same (S11.1, S12.2)`, async () => {
+      const only: Commands = () => [{name, source: 'extension'}];
+      assert.deepEqual(await startedWith(sessionId, undefined, only), {
+        line: NOT_FOUND,
+        during: [registryKey(sessionId)],
+        after: [],
+      });
+    });
+  }
+
   it('says no subagents package was found when another extension had made the registry and pi has none of its commands (S12.2)', async () => {
     const key = registryKey('registry-4');
     assert.deepEqual(
