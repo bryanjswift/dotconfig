@@ -208,8 +208,9 @@ export function startParent(
   // that this limit isn't the one a slow start of the fake reaches. The
   // call still waits no longer than `childConnectWaitMs`, five seconds
   // here as by default, for its thread's setup and the capture's start
-  // together: when the fake takes longer than that, the call goes ahead
-  // before its capture is running. Tests of the limit set their own.
+  // together: when those haven't both finished by then, the call goes
+  // ahead, and the capture may not be running yet. A test can set either
+  // limit itself.
   const timing = {
     ...FAST_TIMING,
     captureStartTimeoutMs: CAPTURE_TIMING.captureStartTimeoutMs,
