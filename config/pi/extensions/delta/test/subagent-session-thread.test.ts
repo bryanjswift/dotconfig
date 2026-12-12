@@ -627,6 +627,19 @@ describe('a paused session at exit', () => {
   it('lets its subagent give up at once, while it is still learning whether it syncs (S6.4, S9.1, S11.13)', async () => {
     await withFake(async (fake, sessions) => {
       await leftUnsent(fake, sessions, {pause: true});
+      /** The lines of the subagent's journal; none when the file is gone. */
+      const journalled = () => {
+        const file = path.join(fake.stateDir, 'child-1.journal.jsonl');
+        let text = '';
+        try {
+          text = readFileSync(file, 'utf8');
+        } catch {
+          // gone: no lines
+        }
+        return text.split('\n').filter((line) => line !== '');
+      };
+      const left = journalled();
+      assert.ok(left.length > 0, 'the subagent left records unsent');
       const detect = gate();
       const parent = startParent(fake, sessions, {
         pid: 3_999_978,
@@ -650,13 +663,11 @@ describe('a paused session at exit', () => {
         detect.release();
       }
       assertNoThread(fake);
-      const journal = readFileSync(
-        path.join(fake.stateDir, 'child-1.journal.jsonl'),
-        'utf8',
+      assert.deepEqual(
+        journalled().filter((line) => left.includes(line)),
+        left,
+        'every record kept for later',
       );
-      for (const text of ['Task left unsent', 'Answer left unsent']) {
-        assert.ok(journal.includes(text), `"${text}" kept for later`);
-      }
     });
   });
 });
