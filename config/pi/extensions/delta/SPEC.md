@@ -534,15 +534,12 @@ say that they exist.
     its thread is created as a child of the session's thread once that
     exists, and what it said is sent in order, once. One that started while
     the session wasn't paused is recorded although the session was paused
-    before it knew. A pause that had finished stopping the session before
-    the mode was known sends nothing of what came before it, and makes no
-    thread, until `/delta resume`. Under a thread the session already had from
-    an earlier run, the subagent's thread is then made at once and records
-    while the session stays paused; otherwise what it says stays in its
-    journal, unsent, until the session is resumed. When the mode becomes known
-    while a pause is still stopping the session, and the session syncs and has
-    records of its own from before the pause, the pause sends those, which
-    gives the session a thread to put the subagent's under.
+    before it knew. A pause that took effect before the mode was known sends
+    nothing of what came before it, and makes no thread, until
+    `/delta resume`. Under a thread the session already had from an earlier
+    run, the subagent's thread is then made at once and records while the
+    session stays paused; otherwise what it says stays in its journal,
+    unsent, until the session is resumed.
   - A resumed run that was recorded continues its thread at once, whatever
     the mode turns out to be (S11.5).
   - Its tool calls made in that moment don't wait (S11.7): pi runs the tool
