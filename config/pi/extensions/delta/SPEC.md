@@ -666,22 +666,27 @@ Kept current until empty. As of 2026-12-12:
   check again before it signals.
 - **S13.3** When the process table can't be read in time, a command that
   is stopped can be stopped without what it started. A read gives a table
-  only when `ps` exits successfully with all its output, of at most
-  16 MiB. A signal waits for its read at most two seconds. A read that
-  misses that is given up on half a second later, and until it has ended
-  or been given up on, a further signal to the same process that would
-  wait for a read gets no table at once. The signals sent at once, to
-  one-shot commands at shutdown and to long-lived children at exit, read
-  the table synchronously and give `ps` two seconds. A signal that gets
-  no table goes to the process alone, while it hasn't exited, for a
-  one-shot command and for a long-lived child alike. A long-lived child
-  keeps what an earlier read found under it, and signals those again only
-  with a signal that gets a table, while that table shows each with the
-  command line it had when found. The next pi, stopping what a killed pi
-  left, signals the recorded process alone when `ps` gives no whole table
-  within five seconds. So the `delta` that a `deltaBinary` wrapper script
-  (L15.19) started can be left running: once the wrapper has exited, that
-  `delta` is no longer found under it.
+  only when `ps` exits successfully and its whole table, of at most
+  16 MiB, has been read. A read has a timer of two seconds, after which
+  the signals still waiting for it go without a table, and one of two and
+  a half seconds, after which it is given up on if it is still under way.
+  Neither bounds the time that passes: both act late when pi is held up.
+  Once signals have gone without a table that way, a further signal to
+  the same process that would wait for a read gets no table at once,
+  until the read has ended or been given up on. The signals sent at once,
+  to one-shot commands at shutdown and to long-lived children at exit,
+  read the table synchronously when they need one, and set `ps` a time
+  limit of two seconds. A signal that gets no table goes to nothing but
+  the process itself, for a one-shot command and for a long-lived child
+  alike. A long-lived child keeps what an earlier read found under it,
+  and signals those again only with a signal that gets a table, while
+  that table shows each with the command line pi recorded for it. The
+  next pi, stopping what a killed pi left, sets the `ps` that lists what
+  a recorded process started a time limit of five seconds, and signals
+  nothing but the recorded process when that gives no whole table. So the
+  `delta` that a `deltaBinary` wrapper script (L15.19) started can be
+  left running: once the wrapper has exited, that `delta` is no longer
+  found under it.
 
 ## 17. What has been checked against Delta itself
 
