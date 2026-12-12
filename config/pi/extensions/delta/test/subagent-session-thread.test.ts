@@ -36,6 +36,7 @@ import {
   childRecords,
   childThreads,
   entryOf,
+  kinds,
   PARENT_FILE,
   type Parent,
   recordedTexts,
@@ -319,6 +320,24 @@ describe('a session that has said nothing of its own', () => {
       );
       assert.deepEqual(fake.state().conflicts ?? [], []);
       assert.equal(childThreads(fake, thread).length, 1);
+      // Exactly the records and turns there should be: one turn each, and
+      // nothing more, such as a second turn with nothing in it.
+      const titled = [
+        'running',
+        'session_info_update',
+        'user_message',
+        'agent_message',
+        'idle',
+      ];
+      assert.deepEqual(kinds(own), titled);
+      assert.deepEqual(
+        own.map((r) => r.turnSequence),
+        [1, undefined, 1, 1, 1],
+        'the title outside the turn, the rest in turn 1',
+      );
+      assert.deepEqual(fake.producer('session-1')?.turns, [1], 'one turn');
+      assert.deepEqual(kinds(childRecords(fake, 'child-1')), titled);
+      assert.deepEqual(fake.producer('child-1')?.turns, [1]);
     });
   });
 
