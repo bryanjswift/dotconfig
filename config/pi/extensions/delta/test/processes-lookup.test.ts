@@ -292,6 +292,78 @@ describe('reading the process table', () => {
     ));
 });
 
+describe('what a read of the process table lists', () => {
+  it('is only IDs and parent IDs for a one-shot command', () =>
+    withFake(async (fake) => {
+      const asked: boolean[] = [];
+      const cli = cliWith(fake, (done, commands) => {
+        asked.push(commands);
+        processes.readProcessTable(done, commands);
+      });
+      const abort = new AbortController();
+      let result: Promise<unknown> | undefined;
+      try {
+        fake.script({held: {'worktree create': true}});
+        result = cli.worktreeCreate(fake.root, undefined, {
+          signal: abort.signal,
+          graceMs: 30_000,
+        });
+        await heldPid(fake, 'worktree create');
+        abort.abort();
+        await raceTimeout(result, 30_000, undefined);
+        assert.deepEqual(asked, [false]);
+      } finally {
+        fake.script({});
+        await result;
+        cli.close();
+      }
+    }));
+
+  it('is read whole at exit for a long-lived child, with command lines that fill more than a megabyte (S13.3, L15.19)', async () => {
+    // Processes of the test's own whose command lines together fill more
+    // than a megabyte of the process table.
+    const long = 'x'.repeat(600_000);
+    const fillers = [0, 1].map(() =>
+      spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', long], {
+        stdio: 'ignore',
+      }),
+    );
+    // A child that starts a process of its own and says its PID.
+    let started: number | undefined;
+    const child = spawnLineChild(
+      '/bin/sh',
+      [
+        '-c',
+        `'${process.execPath}' -e 'setInterval(() => {}, 1000)' </dev/null >/dev/null 2>&1 & echo "{\\"pid\\": $!}"; wait`,
+      ],
+      undefined,
+      false,
+      {
+        onJson: (value) => {
+          started = (value as {pid: number}).pid;
+        },
+        onExit: () => {},
+      },
+    );
+    let signals: ReturnType<typeof recordSignals> | undefined;
+    try {
+      await waitFor(() => started !== undefined, 'the child’s own process');
+      await waitFor(
+        () => fillers.every((f) => f.pid !== undefined && alive(f.pid)),
+        'the long command lines',
+      );
+      signals = recordSignals();
+      child.killNow('SIGTERM');
+      assert.deepEqual(signals.to(started), ['SIGTERM']);
+    } finally {
+      signals?.restore();
+      for (const f of fillers) f.kill('SIGKILL');
+      if (started && alive(started)) process.kill(started, 'SIGKILL');
+      if (child.running()) process.kill(child.pid as number, 'SIGKILL');
+    }
+  });
+});
+
 describe('the wait for reads of the process table', () => {
   it('ends after a read it is due with has been given up on, when pi was held up past both', () =>
     withFake(async (fake) => {
@@ -422,7 +494,14 @@ describe('a one-shot command that exits while the process table is read', () => 
         // close, which the stand-in holds open.
         await waitFor(() => !alive(script), 'the script reaped');
         signals = recordSignals();
-        cli.close();
+        // Each run of `ps` adds a line to the file it is given.
+        await withPs(
+          'echo run >> "$PIDFILE"\nexec /bin/ps "$@"',
+          async (runs) => {
+            cli.close();
+            assert.equal(existsSync(runs), false, 'the process table read');
+          },
+        );
         assert.deepEqual(signals.to(script), [], 'signalled after exit');
         assert.deepEqual(signals.to(pid), []);
         // Its result comes once the stand-in ends.
@@ -440,7 +519,7 @@ describe('a one-shot command that exits while the process table is read', () => 
 });
 
 describe('a one-shot command run by a wrapper script', () => {
-  it('has what the script started signalled at its time limit, when the table was read while pi was held up (S13.3, L15.19)', () =>
+  it('has what the script started signalled when its caller stops it, when the table was read while pi was held up (S13.3, L15.19)', () =>
     withFake(async (fake) => {
       // The extension's reader, with pi held up from the moment the read
       // begins until past every limit of the read: `ps` ends meanwhile,
@@ -451,17 +530,20 @@ describe('a one-shot command run by a wrapper script', () => {
           holdUp(processes.LOOKUP_MS + processes.REAP_MS + 500),
         );
       };
-      const cli = cliWith(fake, reader, {
-        timeoutMs: 200,
-        binary: fake.wrapper(),
-      });
+      const cli = cliWith(fake, reader, {binary: fake.wrapper()});
+      const abort = new AbortController();
       // Only signals to the stand-in's PID, which the test knows, count.
       const signals = recordSignals();
       try {
-        fake.script({held: {'thread status': true}});
-        const result = cli.threadStatus('thread', 'session');
-        // The stand-in, which the script runs as its child.
-        const pid = await heldPid(fake, 'thread status');
+        fake.script({held: {'worktree create': true}});
+        const result = cli.worktreeCreate(fake.root, undefined, {
+          signal: abort.signal,
+          graceMs: 30_000,
+        });
+        // The stand-in, which the script runs as its child, is running
+        // before the stop is asked for.
+        const pid = await heldPid(fake, 'worktree create');
+        abort.abort();
         // Its result comes once the stand-in, which holds its output open,
         // has exited.
         const ended = await raceTimeout(
@@ -718,10 +800,22 @@ describe('a mount that never became ready', () => {
         fake.script({mountHang: true});
         await m.start('thread-1');
         await waitFor(() => mountPid !== undefined, 'the mount');
-        assert.notEqual(readyTimer(m), undefined, 'no timer to clear');
-        await m.stop(0);
+        const timer = readyTimer(m);
+        assert.notEqual(timer, undefined, 'no timer to clear');
+        // Each timer the stop clears; one cleared can't run.
+        const cleared = new Set<unknown>();
+        const clear = globalThis.clearTimeout;
+        globalThis.clearTimeout = ((t?: Parameters<typeof clear>[0]) => {
+          cleared.add(t);
+          clear(t);
+        }) as typeof clearTimeout;
+        try {
+          await m.stop(0);
+        } finally {
+          globalThis.clearTimeout = clear;
+        }
         assert.ok(alive(mountPid as number), 'the mount was stopped');
-        assert.equal(readyTimer(m), undefined, 'the timer left pending');
+        assert.ok(cleared.has(timer), 'the timer left pending');
       } finally {
         fake.script({});
         if (mountPid && alive(mountPid)) process.kill(mountPid, 'SIGKILL');
@@ -847,10 +941,15 @@ describe('shutdown', () => {
    * Sends the append a record it holds, so that the end of its input
    * doesn't end it.
    */
-  async function heldRecord(fake: FakeDelta, session: DeltaSession) {
+  async function heldRecord(
+    fake: FakeDelta,
+    session: DeltaSession,
+    switches: Parameters<FakeDelta['script']>[0] = {},
+  ) {
     const s = inside(session);
     const before = s.store.state.sentThrough as number;
-    fake.script({receiptsHeld: true});
+    // With the test's other switches, which an append started late reads.
+    fake.script({...switches, receiptsHeld: true});
     session.onMessageEnd({role: 'user', content: 'held'});
     await waitFor(
       () => s.store.state.sentThrough > before,
@@ -863,13 +962,14 @@ describe('shutdown', () => {
       const tables = heldTables();
       const real = cliWith(fake, tables.reader);
       // Shutdown's wait for the reads is seen to begin; the test then lets
-      // go of the read it holds.
+      // go of the read it holds. That wait has no deadline of its own here,
+      // so it ends because the read was let go, however slow the test.
       let draining = false;
       const cli: DeltaCli = {
         ...real,
-        readsEnded: (withinMs) => {
+        readsEnded: () => {
           draining = true;
-          return real.readsEnded(withinMs);
+          return real.readsEnded(HELD_MS);
         },
       };
       let appendPid: number | undefined;
@@ -888,7 +988,7 @@ describe('shutdown', () => {
         const s = inside(session);
         const sender = s.sender;
         appendPid = sender.pid as number;
-        await heldRecord(fake, session);
+        await heldRecord(fake, session, {appendIgnoreTerm: true});
         // From the pause's stop of the append on, every read is held; and
         // until shutdown stops it again no signal reaches it, so it is
         // still running then however long that takes.
@@ -938,7 +1038,7 @@ describe('shutdown', () => {
         tables.release();
         fake.script({});
         if (appendPid && alive(appendPid)) process.kill(appendPid, 'SIGKILL');
-        await raceTimeout(shutdown ?? Promise.resolve(), 30_000, undefined);
+        await shutdown;
       }
     }));
 
@@ -1017,14 +1117,10 @@ describe('shutdown', () => {
       } finally {
         tables.release();
         fake.script({});
-        await raceTimeout(
-          Promise.allSettled([earlier, shutdown]),
-          30_000,
-          undefined,
-        );
         if (startedPid && alive(startedPid)) {
           process.kill(startedPid, 'SIGKILL');
         }
+        await Promise.allSettled([earlier, shutdown]);
       }
     }));
 
