@@ -658,10 +658,10 @@ export class DeltaSession {
       worktree: () => this.parentWorktree(),
       deltaMissing: () => this.deltaMissing,
       cannotSend: () => GIVE_UP_STATES.has(this.conn),
-      // Not while the mode is unknown: the session's own wait at exit waits
-      // for it (`flushForShutdown`), and so do its subagents.
+      // The session's own wait at exit waits for the mode
+      // (`flushForShutdown`), and so do its subagents.
       givesUp: () =>
-        this.stopped || (this.mode !== undefined && this.shutdownGivesUp()),
+        this.stopped || this.shutdownGivesUp({modeUnknown: 'waits'}),
       stopped: () => this.stopped,
       attach: (reference, target) =>
         this.call(() => this.cli.worktreeAttach(reference, target)),
@@ -3409,7 +3409,14 @@ export class DeltaSession {
     }
   }
 
-  private shutdownGivesUp(): boolean {
+  /**
+   * Waiting at exit can't help. While the mode is unknown the answer is
+   * whatever was decided without it, and then `modeUnknown`: a subagent
+   * waits for the mode as the session's own wait does.
+   */
+  private shutdownGivesUp(
+    options: {modeUnknown: 'gives up' | 'waits'} = {modeUnknown: 'gives up'},
+  ): boolean {
     if (this.journalBroken) return true;
     // A refusal whose mark can't be written holds back every acknowledgement
     // after it; resuming the session sends it again.
@@ -3418,7 +3425,7 @@ export class DeltaSession {
     if (this.role.parentGivesUp()) return true;
     const state = this.store.state;
     if (state.paused && !this.pausePending) return !this.sender;
-    if (!this.mode) return true;
+    if (!this.mode) return options.modeUnknown === 'gives up';
     if (!this.sendingAllowed()) return true;
     if (GIVE_UP_STATES.has(this.conn)) return true;
     if (this.sender && this.sender.consecutiveFailures >= 2) return true;

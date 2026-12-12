@@ -604,6 +604,41 @@ describe('connecting for a subagent', () => {
   });
 });
 
+describe('a paused session at exit', () => {
+  it('lets its subagent give up at once, while it is still learning whether it syncs (S6.4, S9.1, S11.13)', async () => {
+    await withFake(async (fake, sessions) => {
+      await leftUnsent(fake, sessions, {pause: true});
+      const detect = gate();
+      const parent = startParent(fake, sessions, {
+        pid: 3_999_978,
+        timing: {shutdownFlushMs: 30_000},
+        detectCheckout: async () => {
+          await detect.wait;
+          return REPO_CHECKOUT(root(fake));
+        },
+      });
+      try {
+        assert.equal(parent.session.paused, true, 'known to be paused');
+        const controller = controllerOf(parent, 'child-1');
+        const stopping = shutdown(parent);
+        await waitFor(
+          () => inside(controller).stopped,
+          'the subagent’s exit ended while the mode is unknown',
+        );
+        detect.release();
+        await stopping;
+      } finally {
+        detect.release();
+      }
+      assertNoThread(fake);
+      assert.ok(
+        stateFiles(fake, 'child-1').length > 0,
+        'its records kept for later',
+      );
+    });
+  });
+});
+
 describe('a subagent that can no longer send', () => {
   it('gets no thread made for it when its controller failed to start (S11.13)', async () => {
     await withFake(async (fake, sessions) => {

@@ -389,7 +389,10 @@ When requirements conflict, the earlier one wins.
   paused; a connection already under way when `/delta pause` is run can
   still make the thread. While Delta can't be reached it tries again as
   S6.2 says. pi's exit waits for the thread and the subagent's records as
-  S6.4 says, also while the session is still learning whether it syncs.
+  S6.4 says, also while the session is still learning whether it syncs,
+  unless what the session already knows means waiting can't help: it is
+  paused, its journal can't be written, or a refusal can't be noted in
+  it.
   A subagent notices a thread the session makes while pi exits up to 50
   milliseconds late, so its records can be left unsent when the thread
   comes at the very end of that wait. This holds also for records a
