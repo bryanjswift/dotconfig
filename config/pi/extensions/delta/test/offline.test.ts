@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import {chmodSync, existsSync} from 'node:fs';
 import path from 'node:path';
 import {describe, it} from 'node:test';
+import {createDeltaCli, type DeltaCli} from '../cli.ts';
+import type {DeltaSession} from '../session.ts';
 import {formatStatus} from '../slash.ts';
 import {
   connected,
@@ -13,14 +15,82 @@ import {
   dispositions,
   drained,
   FAST_TIMING,
+  type FakeDelta,
   footer,
   inside,
   privateSession,
   simpleRun,
   sleep,
+  testConfig,
   waitFor,
   withFake,
 } from './helpers.ts';
+
+/**
+ * The session's `delta`, watched from the session's side as it acts, so that
+ * nothing seen depends on how long `delta` takes to start:
+ *
+ * - `exits`: each `thread watch` that exited after it was ready, with when
+ *   the session saw it exit, what it then showed as its connection, and when
+ *   it then meant to try to reconnect (`retryAt`; 0 while it restarts the
+ *   watch within the connection instead).
+ * - `tries`: when each try to connect began, at its `auth status`.
+ *
+ * `of(session)` names the session once it exists.
+ */
+function watched(fake: FakeDelta) {
+  const config = testConfig(fake);
+  const real = createDeltaCli({
+    binary: config.deltaBinary,
+    source: config.source,
+    acknowledge: config.acknowledge,
+    participateName: config.participateName,
+    cwd: fake.root,
+  });
+  const exits: {at: number; retryAt: number; shown: string}[] = [];
+  const tries: number[] = [];
+  let session: DeltaSession | undefined;
+  const cli: DeltaCli = {
+    ...real,
+    authStatus: () => {
+      tries.push(Date.now());
+      return real.authStatus();
+    },
+    spawnWatch: (threadId, externalId, handlers) =>
+      real.spawnWatch(threadId, externalId, {
+        ...handlers,
+        onExit: (exit) => {
+          // The session handles the exit at once, scheduling what comes next.
+          handlers.onExit(exit);
+          if (!session) return;
+          exits.push({
+            at: Date.now(),
+            retryAt: inside(session).nextConnectAt,
+            shown: session.status().connection,
+          });
+        },
+      }),
+  };
+  return {
+    cli,
+    exits,
+    tries,
+    of: (s: DeltaSession) => {
+      session = s;
+    },
+    /** When the first try to connect after `at` began. */
+    triedAfter: (at: number) => tries.find((t) => t >= at),
+  };
+}
+
+/**
+ * How much sooner than planned a timer may seem to fire by `Date.now()`:
+ * Node starts a timer from the time its event loop last read the clock.
+ */
+const CLOCK_SLACK_MS = 25;
+
+/** Long enough for many `delta` starts one after another on a slow machine. */
+const MANY_STARTS_MS = 120_000;
 
 describe('thread append exiting', () => {
   it('resends after the sender restarts, with no gaps (S6.2)', async () => {
@@ -77,19 +147,46 @@ describe('a failure that can pass by itself never needs the user', () => {
   it('a watch that exits right after ready is not restarted in a busy loop (S6.2)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({watchExitAfterReady: true});
-      const {session, host} = privateSession(fake, sessions);
+      const delta = watched(fake);
+      const {session, host} = privateSession(fake, sessions, {cli: delta.cli});
+      delta.of(session);
       simpleRun(session, host, 'a', 'b');
-      // Its restarts within the connection, then reconnects whose wait has
-      // grown to its cap (`reconnectMaxMs`).
-      await sleep(3000);
-      const watches = fake.state().pids.watch.length;
-      await sleep(1000);
-      const more = fake.state().pids.watch.length - watches;
-      assert.ok(
-        more <= Math.ceil(1000 / FAST_TIMING.reconnectMaxMs) + 1,
-        `${more} watches in 1 s`,
+      // Its restarts within the connection, then eight reconnects whose wait
+      // grows from `retryBaseMs` to its cap (`reconnectMaxMs`): 20, 40, 80,
+      // 160, 320, then 400 ms.
+      const exits = FAST_TIMING.maxConsecutiveFailures + 8;
+      await waitFor(
+        () => delta.exits.length >= exits,
+        `${exits} exits of its watch`,
+        MANY_STARTS_MS,
       );
-      assert.equal(session.status().connection, 'offline');
+      const offline = delta.exits.slice(0, exits).filter((e) => e.retryAt > 0);
+      assert.equal(
+        offline.length,
+        8,
+        `${offline.length} of ${exits} exits of its watch went offline`,
+      );
+      for (const [i, exit] of offline.entries()) {
+        const tried = delta.triedAfter(exit.at);
+        if (tried === undefined) continue; // the last may still be waiting
+        assert.ok(
+          tried >= exit.retryAt - CLOCK_SLACK_MS,
+          `try ${i + 1} began ${exit.retryAt - tried} ms before its wait ended`,
+        );
+      }
+      const waits = offline.map((e) => e.retryAt - e.at);
+      for (const wait of waits.slice(-3)) {
+        assert.ok(
+          wait >= FAST_TIMING.reconnectMaxMs - CLOCK_SLACK_MS,
+          `waits before reconnecting: ${waits.join(', ')} ms`,
+        );
+      }
+      // Each time its watch exits, it shows that it isn't connected.
+      assert.deepEqual(
+        delta.exits.filter((e) => e.shown !== 'offline'),
+        [],
+      );
+      assert.ok(!host.statuses.some((s) => s?.startsWith('Δ!')));
     });
   });
 
@@ -144,16 +241,48 @@ describe('a failure that can pass by itself never needs the user', () => {
   it('retries a watch that exits at once at the capped delay (S6.2)', () =>
     withFake(async (fake, sessions) => {
       fake.script({watchExitAfterReady: true});
+      const cap = 300;
+      const delta = watched(fake);
       const {session, host} = privateSession(fake, sessions, {
-        timing: {...FAST_TIMING, reconnectMaxMs: 300},
+        cli: delta.cli,
+        timing: {...FAST_TIMING, reconnectMaxMs: cap},
       });
+      delta.of(session);
       simpleRun(session, host, 'a', 'b');
-      await sleep(2500);
-      const before = fake.state().pids.watch.length;
-      await sleep(1500);
-      const during = fake.state().pids.watch.length - before;
-      // About one watch per 300 ms once the delay has reached its cap.
-      assert.ok(during >= 2 && during <= 7, `${during} watches in 1.5 s`);
+      // Its restarts within the connection, then seven reconnects whose wait
+      // grows from `retryBaseMs` to the cap: 20, 40, 80, 160, then 300 ms.
+      // Uncapped, the sixth and seventh would be 640 and 1280 ms.
+      const exits = FAST_TIMING.maxConsecutiveFailures + 7;
+      await waitFor(
+        () => delta.exits.length >= exits,
+        `${exits} exits of its watch`,
+        MANY_STARTS_MS,
+      );
+      const offline = delta.exits.slice(0, exits).filter((e) => e.retryAt > 0);
+      assert.equal(
+        offline.length,
+        7,
+        `${offline.length} of ${exits} exits of its watch went offline`,
+      );
+      const waits = offline.map((e) => e.retryAt - e.at);
+      assert.ok(
+        waits.every((w) => w <= cap),
+        `waits before reconnecting: ${waits.join(', ')} ms`,
+      );
+      for (const wait of waits.slice(-3)) {
+        assert.ok(
+          wait >= cap - CLOCK_SLACK_MS,
+          `waits before reconnecting: ${waits.join(', ')} ms`,
+        );
+      }
+      for (const [i, exit] of offline.entries()) {
+        const tried = delta.triedAfter(exit.at);
+        if (tried === undefined) continue; // the last may still be waiting
+        assert.ok(
+          tried >= exit.retryAt - CLOCK_SLACK_MS,
+          `try ${i + 1} began ${exit.retryAt - tried} ms before its wait ended`,
+        );
+      }
       assert.notEqual(session.status().connection, 'error');
       assert.ok(!host.statuses.some((s) => s?.startsWith('Δ!')));
     }));
