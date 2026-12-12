@@ -189,8 +189,14 @@ When requirements conflict, the earlier one wins.
   session: a turn an earlier pi process left unsent, and records that were
   handed to a `thread append` that then failed or was stopped (handing a
   record over isn't sending it). It waits until no turn is running, or until
-  the user starts a new run in pi, which takes the thread over anyway. The
-  session's own turn that is still running in Delta isn't somebody else's.
+  the user starts a new run in pi, which takes the thread over anyway.
+  Neither may what was said while the session was paused (S9.2): a run in
+  pi that ended while paused doesn't take a running turn over at
+  `/delta resume`, however soon after `/delta pause` the run and the
+  resume come. It, and whatever was already waiting, wait in the same way.
+  A run still going when the resumed session sends it is a new run in pi
+  and takes the thread over. The session's own turn that is still running
+  in Delta isn't somebody else's.
   After a refusal, only a view of the thread taken after it counts.
   `/delta status` says when records wait for this. (Limit: L15.3.)
 - **S6.7** If the session's local state and Delta disagree in a way that can't

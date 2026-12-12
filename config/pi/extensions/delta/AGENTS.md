@@ -96,9 +96,9 @@ checks. Only a test of something no requirement covers, such as parsing the
 `/delta` arguments, has none. The files in `test/` are grouped by what they
 check, following the specification's sections: `activation` (3 and 4);
 `recording`, `stream` and `file-sync` (5); `offline`, `crash-recovery`,
-`rerecord`, `others-turns`, `others-turns-paused` and `exit` (6);
-`other-people` (7); `sharing` and `unshare` (8); `pause` and
-`pause-sending` (9); `attribution` and `attribution-end` (10);
+`rerecord`, `others-turns`, `others-turns-paused`, `others-turns-resume`
+and `exit` (6); `other-people` (7); `sharing` and `unshare` (8); `pause`
+and `pause-sending` (9); `attribution` and `attribution-end` (10);
 `subagent-before-mode`, `subagent-refused-prompt`, `subagent-recording`,
 `subagent-registry`, `subagent-runs`, `subagent-tool-calls`,
 `subagent-leftovers` and `subagent-session-thread` (11);

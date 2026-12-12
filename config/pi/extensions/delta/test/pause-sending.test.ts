@@ -14,6 +14,7 @@ import {
   alive,
   allSent,
   assertComplete,
+  dispositions,
   type FakeDelta,
   inside,
   privateSession,
@@ -23,10 +24,11 @@ import {
   withFake,
 } from './helpers.ts';
 import {
-  drainingForReceipts,
+  drainingForTitle,
   drainingWhileWaiting,
   endRun,
   LONG_DRAIN,
+  nothingWaiting,
   queueRun,
   restThenRunTakingOver,
   runHeld,
@@ -73,10 +75,9 @@ describe('/delta pause run again in the same moment as /delta resume', () => {
   it('sends what resume released on the same connection before stopping (S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
       try {
-        const {session, host, thread} = await drainingForReceipts(
-          fake,
-          sessions,
-        );
+        const {session, host, thread} = await nothingWaiting(fake, sessions);
+        const s = inside(session);
+        await drainingForTitle(fake, session);
         startRun(session, host);
         runHeld(session);
         endRun(session, host);
@@ -84,10 +85,15 @@ describe('/delta pause run again in the same moment as /delta resume', () => {
         const watches = fake.state().pids.watch.length;
         assert.equal(session.resume().ok, true);
         assert.equal(session.pause().ok, true);
+        // The run waits for the teammate's turn, which ends while the second
+        // pause still waits for the title's receipt.
+        fake.teammateTurn(thread, 'idle');
+        await waitFor(() => s.threadIdle, 'the teammate’s turn ended');
         fake.script({});
         await waitFor(() => session.status().connection === 'paused', 'paused');
         assert.equal(fake.state().pids.watch.length, watches, 'reconnected');
-        restThenRunTakingOver(fake, thread);
+        assert.deepEqual(dispositions(fake, 'next answer'), ['recorded']);
+        assert.equal(teammate(fake, thread)?.status, 'finished');
       } finally {
         fake.script({});
       }

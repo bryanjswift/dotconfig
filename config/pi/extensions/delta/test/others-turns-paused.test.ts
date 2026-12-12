@@ -1,7 +1,9 @@
 // A run made while the session is paused, released by `/delta resume` while
-// the pause is still sending what came before it, counts as it would have
-// unheld: what waits for a turn somebody else is running (SPEC.md section
-// 6.6) goes ahead of it, and nothing is released while paused (section 9.1).
+// a turn somebody else is running: one that has ended by then waits, with
+// whatever waited before it, until that turn ends or a new run starts in
+// pi, also while the pause is still sending what came before it (SPEC.md
+// section 6.6); one still going takes the thread over. Nothing is released
+// while paused (section 9.1).
 
 import assert from 'node:assert/strict';
 import {appendFileSync, readFileSync, writeFileSync} from 'node:fs';
@@ -38,6 +40,7 @@ import {
   LONG_DRAIN,
   queueRun,
   receiptsIn,
+  restThenRun,
   restThenRunTakingOver,
   runHeld,
   startRun,
@@ -357,6 +360,37 @@ function heldAndWaiting(session: DeltaSession): void {
   assert.notEqual(inside(session).store.state.guardFrom, undefined, 'released');
 }
 
+/**
+ * The watch's report let through: the teammate's turn is seen running, and
+ * the rest still waits for it.
+ */
+async function stillWaitingOnceReported(
+  fake: FakeDelta,
+  session: DeltaSession,
+  thread: string,
+): Promise<void> {
+  const s = inside(session);
+  fake.script({});
+  await waitFor(
+    () => s.threadSeen && !s.threadIdle,
+    'the teammate’s turn reported',
+  );
+  assert.ok(session.status().waitingForTurn, 'released');
+  waitsForTeammate(fake, thread);
+}
+
+/** The teammate's turn ends: the rest, then pi's run, without a takeover. */
+async function restOnceTeammateEnds(
+  fake: FakeDelta,
+  session: DeltaSession,
+  thread: string,
+): Promise<void> {
+  fake.teammateTurn(thread, 'idle');
+  await allSent(session);
+  restThenRun(fake);
+  assert.equal(teammate(fake, thread)?.status, 'finished');
+}
+
 describe('a run made while paused, resumed while the pause still sends', () => {
   it('a run going records the rest first, without the teammate’s turn ending (S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
@@ -377,7 +411,7 @@ describe('a run made while paused, resumed while the pause still sends', () => {
       }
     }));
 
-  it('a run that has ended records the rest first, without the teammate’s turn ending (S6.6, S9.1)', () =>
+  it('a run that has ended waits with the rest until the teammate’s turn ends (S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
       try {
         const {session, host, thread} = await drainingWhileWaiting(
@@ -390,8 +424,8 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         assert.notEqual(inside(session).store.state.guardFrom, undefined);
         waitsForTeammate(fake, thread);
         assert.equal(session.resume().ok, true);
-        await allSent(session);
-        restThenRunTakingOver(fake, thread);
+        await stillWaitingOnceReported(fake, session, thread);
+        await restOnceTeammateEnds(fake, session, thread);
       } finally {
         fake.script({});
       }
@@ -417,7 +451,7 @@ describe('a run made while paused, resumed while the pause still sends', () => {
       }
     }));
 
-  it('a run that ended before the resume, with the receipts still to come, records the rest first (S6.6, S9.1)', () =>
+  it('a run that ended before the resume, with the receipts still to come, waits with the rest until the teammate’s turn ends (S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
       try {
         const {session, host, thread} = await drainingForReceipts(
@@ -430,8 +464,10 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         assert.equal(session.resume().ok, true);
         assert.notEqual(inside(session).settleFrom, undefined, 'receipts in');
         fake.script({});
-        await allSent(session);
-        restThenRunTakingOver(fake, thread);
+        await receiptsIn(session);
+        assert.ok(session.status().waitingForTurn, 'released');
+        waitsForTeammate(fake, thread);
+        await restOnceTeammateEnds(fake, session, thread);
       } finally {
         fake.script({});
       }
@@ -493,7 +529,7 @@ describe('a run made while paused, resumed while the pause still sends', () => {
       }
     }));
 
-  it('a run going when a refusal makes the session wait for receipts records the rest first, also when it ends before them (S6.5, S6.6, S9.1)', () =>
+  it('a run going when a refusal makes the session wait for receipts, ended before them and the resume, waits with the rest until the teammate’s turn ends (S6.5, S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
       try {
         const {session, host, thread, answered} = await drainingFirstRun(
@@ -519,6 +555,11 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         session.onAgentSettled({aborted: false});
         assert.equal(session.resume().ok, true);
         fake.script({});
+        await receiptsIn(session);
+        assert.ok(session.status().waitingForTurn, 'released');
+        assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
+        assert.deepEqual(dispositions(fake, 'first answer'), ['fenced']);
+        fake.teammateTurn(thread, 'idle');
         await allSent(session);
         assert.deepEqual(dispositions(fake, 'first answer'), [
           'fenced',
@@ -527,7 +568,7 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         assert.ok(
           recordedAt(fake, 'first answer') < recordedAt(fake, 'held answer'),
         );
-        assert.equal(teammate(fake, thread)?.status, 'superseded');
+        assert.equal(teammate(fake, thread)?.status, 'finished');
       } finally {
         fake.script({});
       }
@@ -551,7 +592,7 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         fake.script({});
       }
     }));
-  it('a run made while receipts are awaited records the rest first, also when the receipts arrive before the resume (S6.6, S9.1)', () =>
+  it('a run made while receipts are awaited, ended before the resume, waits with the rest until the teammate’s turn ends, also when the receipts arrive before the resume (S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
       try {
         // The watch's report is held too, so the drain stays open once the
@@ -571,13 +612,13 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         assert.notEqual(s.store.state.guardFrom, undefined, 'released');
         waitsForTeammate(fake, thread);
         assert.equal(session.resume().ok, true);
-        await allSent(session);
-        restThenRunTakingOver(fake, thread);
+        await stillWaitingOnceReported(fake, session, thread);
+        await restOnceTeammateEnds(fake, session, thread);
       } finally {
         fake.script({});
       }
     }));
-  it('a run going when the append is started again while receipts are awaited records the rest first, also when it ends before the resume (S6.6, S9.1)', () =>
+  it('a run going when the append is started again while receipts are awaited, ended before the resume, waits with the rest until the teammate’s turn ends (S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
       try {
         // Each append answers once, then holds the rest of the receipts.
@@ -593,14 +634,16 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         assert.equal(session.resume().ok, true);
         assert.notEqual(inside(session).settleFrom, undefined, 'receipts in');
         fake.script({});
-        await allSent(session);
-        restThenRunTakingOver(fake, thread);
+        await receiptsIn(session);
+        assert.ok(session.status().waitingForTurn, 'released');
+        waitsForTeammate(fake, thread);
+        await restOnceTeammateEnds(fake, session, thread);
       } finally {
         fake.script({});
       }
     }));
 
-  it('a run going when the append is started again, with the rest already waiting, records the rest first, also when it ends before the resume (S6.6, S9.1)', () =>
+  it('a run going when the append is started again, with the rest already waiting, ended before the resume, waits with the rest until the teammate’s turn ends (S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
       try {
         const {session, host, thread} = await drainingWhileWaiting(
@@ -614,8 +657,8 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         assert.notEqual(inside(session).store.state.guardFrom, undefined);
         waitsForTeammate(fake, thread);
         assert.equal(session.resume().ok, true);
-        await allSent(session);
-        restThenRunTakingOver(fake, thread);
+        await stillWaitingOnceReported(fake, session, thread);
+        await restOnceTeammateEnds(fake, session, thread);
       } finally {
         fake.script({});
       }
@@ -692,7 +735,7 @@ describe('a run made while paused, resumed while the pause still sends', () => {
       }
     }));
 
-  it('a run going when the append is started again, with the turn that waits already in Delta, records that turn first once resumed (S6.6, S9.1)', () =>
+  it('a run going when the append is started again, with the turn that waits already in Delta, ended before the resume, waits with that turn until the teammate’s turn ends (S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
       try {
         // Delta stores pi's first run but prints no receipt, and the watch
@@ -732,13 +775,21 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         session.onMessageEnd(answer('held answer'));
         host.idle = true;
         session.onAgentSettled({aborted: false});
-        // Answered again before resume hands both runs to the append.
+        // Answered again before the teammate's turn ends.
         fake.script({watchTurnHeld: true});
         assert.equal(session.resume().ok, true);
-        assert.equal(s.store.state.guardFrom, undefined, 'still waiting');
+        assert.notEqual(s.store.state.guardFrom, undefined, 'released');
         fake.script({});
+        await waitFor(
+          () => s.threadSeen && !s.threadIdle,
+          'the teammate’s turn reported',
+        );
+        assert.ok(session.status().waitingForTurn, 'released');
+        assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
+        assert.ok(recordedAt(fake, 'held answer') < 0, 'the run recorded');
+        fake.teammateTurn(thread, 'idle');
         await allSent(session);
-        assert.equal(teammate(fake, thread)?.status, 'superseded');
+        assert.equal(teammate(fake, thread)?.status, 'finished');
         assert.ok(recordedAt(fake, 'held answer') >= 0, 'the run recorded');
       } finally {
         fake.script({});
@@ -854,7 +905,6 @@ describe('a refusal from the append a pause is stopping', () => {
         process.kill(appendPid as number, 'SIGKILL');
         await waitFor(() => session.status().connection === 'paused', 'paused');
         assert.equal(s.settleFrom, undefined, 'waiting for receipts');
-        assert.equal(s.heldWhileSettling, false, 'the run noted');
         endRun(session, host);
         assert.equal(session.resume().ok, true);
         fake.script({});

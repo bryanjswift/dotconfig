@@ -381,9 +381,10 @@ whether Delta had it. A tool call whose start Delta stored in a turn
 that ended before its result arrived shows without its result, because
 Delta refuses the result in every later turn. Starting a turn takes over
 whichever turn is running in the thread, so that new turn, any turn an
-earlier pi left unsent, and any turn pi handed to Delta without hearing back
-before the connection was lost, waits until nobody else is running one, or
-until pi starts a run of its own; `/delta status` says when records wait
+earlier pi left unsent, any turn pi handed to Delta without hearing back
+before the connection was lost, and any run that ended while the session
+was paused, waits until nobody else is running one, or until pi starts a
+run of its own; `/delta status` says when records wait
 for this. At exit, pi doesn't wait for such records while Delta reports a
 turn running, nor while Delta still hasn't reported whether one is two
 seconds after pi started waiting. What reaches Delta

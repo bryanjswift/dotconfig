@@ -1,12 +1,14 @@
 // Helpers shared by the tests of content sent late waiting for a turn
 // somebody else is running (`others-turns.test.ts`), of the same with a run
-// made while paused (`others-turns-paused.test.ts`), and of what ends a
-// pause's sending (`pause-sending.test.ts`).
+// made while paused (`others-turns-paused.test.ts` and
+// `others-turns-resume.test.ts`), and of what ends a pause's sending
+// (`pause-sending.test.ts`).
 
 import assert from 'node:assert/strict';
 import type {DeltaSession} from '../session.ts';
 import {
   answer,
+  connected,
   cutShort,
   EXPECTED,
   FAST_TIMING,
@@ -177,4 +179,48 @@ export function runHeld(session: DeltaSession): void {
 export function restThenRunTakingOver(fake: FakeDelta, thread: string): void {
   restThenRun(fake);
   assert.equal(teammate(fake, thread)?.status, 'superseded');
+}
+
+/**
+ * A connected session with nothing waiting, and a teammate's turn running
+ * that the watch has reported, unless `teammateRuns` is false.
+ */
+export async function nothingWaiting(
+  fake: FakeDelta,
+  sessions: DeltaSession[],
+  teammateRuns = true,
+) {
+  const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
+  await connected(session);
+  const thread = session.status().threadId as string;
+  if (teammateRuns) {
+    fake.teammateTurn(thread, 'running');
+    const s = inside(session);
+    await waitFor(
+      () => s.threadSeen && !s.threadIdle,
+      'the teammate’s turn reported',
+    );
+  }
+  return {session, host, thread};
+}
+
+/**
+ * Hands a title that Delta doesn't answer, then pauses: the pause's sending
+ * stays open until the test lets the receipt through. Returns the last
+ * record handed.
+ */
+export async function drainingForTitle(
+  fake: FakeDelta,
+  session: DeltaSession,
+): Promise<number> {
+  const s = inside(session);
+  fake.script({receiptsHeld: true});
+  session.onSessionName('Held title');
+  await waitFor(
+    () => s.store.state.sentThrough > s.store.ackedThrough,
+    'the title handed',
+  );
+  assert.equal(session.pause().ok, true);
+  await waitFor(() => s.pauseDraining, 'the pause draining');
+  return s.store.state.sentThrough as number;
 }
