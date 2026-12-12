@@ -632,6 +632,54 @@ describe('reads of the process table', () => {
   });
 });
 
+/**
+ * A CLI whose file-sync mounts each hold every signal asked for them until
+ * the test lets that mount's signals go (`release`), once `gating` is on.
+ * `asked` lists each mount a signal was asked for, in order.
+ */
+function gatedMounts(real: DeltaCli) {
+  const gates = new Map<LineChild, () => void>();
+  const held = new Map<LineChild, Promise<void>>();
+  const mounts = {
+    gating: false,
+    children: [] as LineChild[],
+    asked: [] as LineChild[],
+    release(child: LineChild) {
+      gates.get(child)?.();
+    },
+    releaseAll() {
+      for (const open of gates.values()) open();
+    },
+    cli: {
+      ...real,
+      spawnMount: (reference, directory, handlers) => {
+        const child = real.spawnMount(reference, directory, handlers);
+        mounts.children.push(child);
+        if (mounts.gating) {
+          held.set(
+            child,
+            new Promise<void>((resolve) => gates.set(child, resolve)),
+          );
+        }
+        return new Proxy(child, {
+          get(target, key) {
+            if (key === 'kill') {
+              return async (signal: NodeJS.Signals = 'SIGTERM') => {
+                mounts.asked.push(target);
+                await held.get(target);
+                await target.kill(signal);
+              };
+            }
+            const value = Reflect.get(target, key, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      },
+    } as DeltaCli,
+  };
+  return mounts;
+}
+
 describe('a mount that never became ready', () => {
   /** The manager's timer for becoming ready, which only it otherwise sees. */
   const readyTimer = (m: MountManager) =>
@@ -739,6 +787,48 @@ describe('a mount that never became ready', () => {
           30_000,
           undefined,
         );
+        real.close();
+      }
+    }));
+
+  it('has every stop its time limit began waited for by the stop of its manager, also when another mount was started meanwhile', () =>
+    withFake(async (fake) => {
+      // Each mount that misses its time limit is stopped by a stop whose
+      // signals the test holds; the first is killed by the test, so the
+      // manager starts another.
+      const real = cliWith(fake, processes.readProcessTable);
+      const mounts = gatedMounts(real);
+      mounts.gating = true;
+      const m = manager(fake, mounts.cli, {
+        ...FAST_TIMING,
+        mountReadyTimeoutMs: 50,
+      });
+      let stopped: Promise<void> | undefined;
+      try {
+        fake.script({mountHang: true});
+        await m.start('thread-1');
+        await waitFor(() => mounts.asked.length === 1, 'the first’s stop');
+        const [first] = mounts.children as [LineChild];
+        process.kill(first.pid as number, 'SIGKILL');
+        await waitFor(() => mounts.asked.length === 2, 'the second’s stop');
+        const second = mounts.children[1] as LineChild;
+        let ended = false;
+        stopped = m.stop(0).then(() => {
+          ended = true;
+        });
+        // The second's stops end with it; the first's is still held.
+        mounts.release(second);
+        await raceTimeout(second.exited, 30_000, undefined);
+        await settled();
+        await settled();
+        assert.equal(ended, false, 'the stop ended before the first’s');
+        mounts.release(first);
+        await raceTimeout(stopped, 30_000, undefined);
+        assert.equal(ended, true, 'the stop still waiting');
+      } finally {
+        mounts.releaseAll();
+        fake.script({});
+        await Promise.allSettled([stopped, m.stop(0)]);
         real.close();
       }
     }));
@@ -934,6 +1024,58 @@ describe('shutdown', () => {
         if (startedPid && alive(startedPid)) {
           process.kill(startedPid, 'SIGKILL');
         }
+      }
+    }));
+
+  it('waits for the stop of a mount let go of to be started again, while that stop waits for one its time limit began (S13.3)', () =>
+    withFake(async (fake, sessions) => {
+      const real = cliWith(fake, processes.readProcessTable);
+      const mounts = gatedMounts(real);
+      let shutdown: Promise<void> | undefined;
+      try {
+        // A second failure of the mount fails it, and the session lets go
+        // of it to start it again.
+        const {session} = await mounted(fake, sessions, {
+          timing: {
+            ...CAPTURE_TIMING,
+            shutdownFlushMs: 0,
+            mountReadyTimeoutMs: 2000,
+            maxConsecutiveFailures: 1,
+          },
+          cli: mounts.cli,
+        });
+        const m = inside(session).mount as MountManager;
+        const calls: unknown[] = [];
+        const stop = m.stop.bind(m);
+        m.stop = (waitMs?: number) => {
+          calls.push(waitMs);
+          return stop(waitMs);
+        };
+        // The next mount never becomes ready, and the stop its time limit
+        // begins holds its signals until the test lets them go.
+        fake.script({mountHang: true});
+        mounts.gating = true;
+        process.kill(mounts.children[0]?.pid as number, 'SIGKILL');
+        await waitFor(() => mounts.asked.length === 1, 'the time limit’s stop');
+        const second = mounts.children[1] as LineChild;
+        process.kill(second.pid as number, 'SIGKILL');
+        await waitFor(() => calls.length === 1, 'the restart stopping it');
+        let returned = false;
+        shutdown = session.shutdown().then(() => {
+          returned = true;
+        });
+        // Shutdown stops it too, which waits for that same stop.
+        await Promise.race([
+          shutdown,
+          waitFor(() => calls.length === 2, 'shutdown stopping the mount'),
+        ]);
+        assert.equal(returned, false, 'shutdown returned with the stop held');
+        mounts.release(second);
+        await shutdown;
+      } finally {
+        mounts.releaseAll();
+        fake.script({});
+        await shutdown;
       }
     }));
 });

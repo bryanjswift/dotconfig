@@ -101,8 +101,11 @@ export class MountManager {
   private stableTimer: ReturnType<typeof setTimeout> | undefined;
   /** Cleared at ready, when the child exits, and by `stop`. */
   private readyTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The stop of a mount that wasn't ready in time, which `stop` waits for. */
-  private readyStop: Promise<void> | undefined;
+  /**
+   * The stops, still under way, of mounts that weren't ready in time, which
+   * `stop` waits for: a retry can start another mount before one has ended.
+   */
+  private readonly readyStops = new Set<Promise<void>>();
   private threadId: string | undefined;
   /** One-shot `worktree` commands under way, which `stop` waits for. */
   private readonly running = new Set<Promise<unknown>>();
@@ -327,7 +330,10 @@ export class MountManager {
         message: 'delta worktree mount did not become ready',
         retryable: true,
       };
-      this.readyStop = stopChild(child, timing.killGraceMs).catch(() => {});
+      const stopping: Promise<void> = stopChild(child, timing.killGraceMs)
+        .catch(() => {})
+        .finally(() => this.readyStops.delete(stopping));
+      this.readyStops.add(stopping);
     }, timing.mountReadyTimeoutMs);
     this.readyTimer = readyTimer;
     const child = this.options.cli.spawnMount(reference, root, {
@@ -446,8 +452,9 @@ export class MountManager {
    * CLI try SIGTERM and, after the kill grace, SIGKILL), waits until the
    * CLI has sent each command's last signal, within max(kill grace,
    * `LOOKUP_MS`) + `LOOKUP_MS`, and then for their results with a timeout
-   * of `REAP_MS`. It also waits for `stopChild`, and for the stop of a
-   * mount that wasn't ready in time, and clears the timer that starts it.
+   * of `REAP_MS`. It also waits for `stopChild`, and for the stops of
+   * mounts that weren't ready in time, and clears the timer that starts
+   * them.
    *
    * Resolving means that this was done, not that anything has exited: the
    * waits are timers, the signals are attempts, and a process can outlive
@@ -471,7 +478,7 @@ export class MountManager {
   private async stopAll(waitMs: number): Promise<void> {
     const child = Promise.all([
       stopChild(this.child, this.options.timing.killGraceMs),
-      this.readyStop,
+      ...this.readyStops,
     ]);
     const commands = Promise.allSettled(this.running);
     await new Promise<void>((resolve) => {

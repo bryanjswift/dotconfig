@@ -2845,8 +2845,8 @@ export class DeltaSession {
         async () => {
           if (this.stopped || this.closing || this.mount !== mount) return;
           if (mount.state !== 'failed' || this.conn !== 'connected') return;
-          this.mount = undefined;
-          await mount.stop();
+          this.letGoOfMount();
+          await this.stopMount(mount);
           this.recordChildren();
           if (this.stopped || this.closing || this.mount) return;
           if (this.conn !== 'connected') return;
