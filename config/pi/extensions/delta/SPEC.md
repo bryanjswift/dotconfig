@@ -581,18 +581,17 @@ say that they exist.
   (S13.3), pi reads the process table and then signals processes by their
   IDs. The operating system gives no way to signal an ID only while it
   still belongs to the process that was read about, so a signal can reach
-  another process that was given the ID after the read. For that, the
+  another process that was given the ID in the meantime. For that, the
   process read about has to exit, and its ID has to be given to a new
-  process, between the read and the signal. This holds for what a read
-  found under a process being stopped: for a one-shot command, what the
-  read its signal waited for found under it; for a long-lived child, what
-  any read found under it while it ran, signalled while the read the
-  signal waited for shows it with the command line it had when first
-  found. After pi was killed, it holds too for what the next pi stops: the
+  process, after the read saw it and before the signal. This holds for
+  what a read found under a process being stopped: for a one-shot command,
+  what the table its signal uses lists under it; for a long-lived child,
+  what pi remembers a read having found under it, signalled while the
+  table the signal uses shows it with the command line pi recorded for it.
+  After pi was killed, it holds too for what the next pi stops: the
   processes the record names, once a read has shown each one's command
   line, and what a read found under them. A process this pi started itself
-  isn't signalled by an ID read from the table: pi signals it only until
-  it learns that the process has exited.
+  isn't signalled by an ID read from the table.
 
 ## 16. Where the code doesn't yet meet this document
 
