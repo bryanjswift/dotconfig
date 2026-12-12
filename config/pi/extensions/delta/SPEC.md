@@ -576,12 +576,14 @@ Kept current until empty. As of 2026-12-12:
   between them doesn't count for that subagent, so one whose run starts
   after the pause can be recorded, and one whose run starts after the resume
   not.
-- **S12.1** When `thread watch` keeps exiting right after it becomes ready,
-  the footer shows the session as syncing from the moment each watch is
-  ready until it exits, between stretches of showing it not connected: at
-  each of the session's restarts of the watch, and at each try to reconnect
-  once those are used up. Seen only with a stand-in whose watch exits that
-  way.
+- **S12.1** When `thread watch` keeps exiting right after it becomes ready
+  while `thread append` works, the footer shows the session as syncing for
+  a moment each time the watch comes back, between showing it not
+  connected: when the session restarts the watch while it counts itself
+  connected, from the restarted watch being ready until its exit is
+  handled; and when a try to reconnect gets as far as connected, from then
+  until the watch's exit is handled. Seen only with a stand-in whose watch
+  exits that way.
 - **S13.2** When a `delta` process doesn't end as soon as it is asked to,
   pi's exit from a syncing session takes longer than the wait of S6.4, by
   up to several seconds: after that wait pi gives the step under way up to
