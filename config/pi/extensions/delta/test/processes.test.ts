@@ -702,6 +702,7 @@ describe('a mount being stopped', () => {
       });
       const s = inside(session);
       const mountPid = s.mount.pid as number;
+      const watchPid = s.watch.pid as number;
       // The teardown stops the sender before the mount: holding that stop
       // holds the teardown, with the mount let go of, until released.
       let release = () => {};
@@ -722,8 +723,15 @@ describe('a mount being stopped', () => {
         session.onMessageEnd({role: 'user', content: 'not sent'});
         await waitFor(() => s.mount === undefined, 'the teardown under way');
         assert.ok(alive(mountPid), 'the mount stopped before shutdown');
+        assert.ok(alive(watchPid), 'the watch stopped before shutdown');
         await session.shutdown();
         assert.equal(alive(mountPid), false, 'the mount outlived shutdown');
+        // The watch, let go of with the mount, and every append too: the
+        // held teardown has nothing left to stop.
+        const {append, watch} = fake.state().pids;
+        for (const pid of [...append, ...watch]) {
+          assert.equal(alive(pid), false, `process ${pid} outlived shutdown`);
+        }
       } finally {
         release();
         fake.script({});
