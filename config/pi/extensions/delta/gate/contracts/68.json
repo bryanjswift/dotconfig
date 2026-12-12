@@ -1,0 +1,13 @@
+{
+  "issue": 68,
+  "title": "A `delta` process that outlives its stop is given up on, with no record for the next pi",
+  "require": {
+    "failsOnBase": true,
+    "covers": ["S13.3", "S13.4"]
+  },
+  "waive": {
+    "spec": {
+      "16:added": "This work fixes part of what the section 16 entry that starts S13.3, S13.4 describes, so the entry can't go whole: it loses the clauses the work makes untrue, and the gate reads a shortened entry as one removed and one added. The waiver is for that and nothing else. The entry may only say less than it did: no shortfall is added that it didn't already describe, and the review reads the shortened entry against the code, clause by clause, and each removed clause against a test that fails without the fix."
+    }
+  }
+}
