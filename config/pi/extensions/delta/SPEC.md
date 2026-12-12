@@ -539,7 +539,7 @@ say that they exist.
     `/delta resume`. Under a thread the session already had from an earlier
     run, the subagent's thread is then made at once and records while the
     session stays paused; otherwise what it says stays in its journal,
-    unsent, until the session is resumed.
+    unsent, until the session has a thread, as it does once it is resumed.
   - A resumed run that was recorded continues its thread at once, whatever
     the mode turns out to be (S11.5).
   - Its tool calls made in that moment don't wait (S11.7): pi runs the tool
