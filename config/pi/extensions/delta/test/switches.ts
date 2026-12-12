@@ -90,6 +90,15 @@ export interface Switches {
   held?: Partial<Record<Command, boolean>>;
 
   /**
+   * A command waiting under `held` ignores SIGTERM, adding its PID to
+   * `oneshot-pids.jsonl` under its command and ` SIGTERM` each time one
+   * arrives.
+   *
+   * Observed: not recorded.
+   */
+  heldIgnoreTerm?: boolean;
+
+  /**
    * The next n lines that any `thread append` reads are answered with
    * `disconnected`, which ends the process: nothing of them is stored.
    *
@@ -433,6 +442,7 @@ const NAMES: Names<Switches> = {
   },
   delays: COMMANDS,
   held: COMMANDS,
+  heldIgnoreTerm: true,
   appendFailLines: true,
   reject: [{sequence: true, error: ERROR, times: true}],
   gapAt: true,
