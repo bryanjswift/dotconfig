@@ -42,6 +42,16 @@ export interface LinkHost {
   reportError(context: string, err: unknown): void;
 }
 
+/** A recorded subagent's controller, as the session sees it. */
+export interface LinkedChild {
+  /**
+   * It has records to send and nowhere to send them until the session has a
+   * thread: it has no thread of its own and none to make it under, and it
+   * can still send (it hasn't stopped and its journal can be written).
+   */
+  waitsForSessionThread(): boolean;
+}
+
 export class SubagentLink {
   private readonly host: LinkHost;
   /**
@@ -55,10 +65,10 @@ export class SubagentLink {
    */
   private readonly attaches = new Set<string>();
   /**
-   * Recorded subagents' controllers whose records wait for the session's
-   * thread, which their own threads are made under (`needThread`).
+   * Recorded subagents' controllers that are up, each asked afresh whether
+   * its records wait for the session's thread (`threadWanted`).
    */
-  private readonly needing = new Set<object>();
+  private readonly children = new Set<LinkedChild>();
   /** What `/delta status` says about subagents. */
   private info: () => SubagentStatus;
   /**
@@ -96,12 +106,16 @@ export class SubagentLink {
   }
 
   /**
-   * A recorded subagent's records wait for the session's thread, which the
-   * session doesn't have: whether it connects for them is the session's to
-   * decide, as for a record of its own (S11.13).
+   * A recorded subagent's records wait for the session's thread, read from
+   * the controllers that are up when asked: whether the session connects
+   * for them is the session's to decide, as for a record of its own
+   * (S11.13).
    */
   threadWanted(): boolean {
-    return this.needing.size > 0;
+    for (const child of this.children) {
+      if (child.waitsForSessionThread()) return true;
+    }
+    return false;
   }
 
   // -------------------------------------------------------------------------
@@ -115,19 +129,22 @@ export class SubagentLink {
     this.listeners.delete(listener);
   }
 
-  /**
-   * `who`, a recorded subagent's controller, has records for a thread of
-   * its own and the session has no thread to make it under: the session
-   * is asked to connect, and keeps counting `who` until `noLongerNeeds`.
-   */
-  needThread(who: object): void {
-    this.needing.add(who);
-    this.host.threadNeeded();
+  /** A recorded subagent's controller is up, until `untrack`. */
+  track(child: LinkedChild): void {
+    this.children.add(child);
   }
 
-  /** `who` has its thread, or has shut down. */
-  noLongerNeeds(who: object): void {
-    this.needing.delete(who);
+  /** The controller has shut down. */
+  untrack(child: LinkedChild): void {
+    this.children.delete(child);
+  }
+
+  /**
+   * A recorded subagent's records wait for the session's thread, which the
+   * session doesn't have: the session is asked to connect, if it may.
+   */
+  askForThread(): void {
+    this.host.threadNeeded();
   }
 
   /**

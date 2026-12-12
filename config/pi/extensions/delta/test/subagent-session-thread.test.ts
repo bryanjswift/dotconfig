@@ -9,13 +9,23 @@
 // session is queued before the session's queue is waited out.
 
 import assert from 'node:assert/strict';
+import {chmodSync, readFileSync, writeFileSync} from 'node:fs';
+import path from 'node:path';
 import {describe, it} from 'node:test';
+import type {ExtensionFactory} from '@earendil-works/pi-coding-agent';
+import {type ProcessOps, realProcessOps} from '../housekeeping.ts';
 import {deriveTitle} from '../records.ts';
 import type {DeltaSession} from '../session.ts';
+import {startSubagentRecorder} from '../subagents.ts';
 import {
+  CAPTURE_TIMING,
+  FAST_TIMING,
   type FakeDelta,
+  inside,
+  newSession,
   REPO_CHECKOUT,
   simpleRun,
+  testConfig,
   waitFor,
   withFake,
 } from './helpers.ts';
@@ -25,6 +35,7 @@ import {
   childRecords,
   childThreads,
   entryOf,
+  PARENT_FILE,
   type Parent,
   recordedTexts,
   root,
@@ -110,6 +121,88 @@ async function leftUnsent(
   fake.killLiveChildren();
   fake.script({});
   assertNoThread(fake);
+}
+
+/** A promise the test lets go of when it chooses. */
+function gate(): {wait: Promise<void>; release: () => void} {
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {wait, release};
+}
+
+/** A process an earlier pi left running, as the subagent's state lists it. */
+const ORPHAN_PID = 3_999_990;
+
+/** Lists `ORPHAN_PID` in subagent `sessionId`'s state as left behind. */
+function listOrphan(fake: FakeDelta, sessionId: string): void {
+  const file = path.join(fake.stateDir, `${sessionId}.json`);
+  const state = JSON.parse(readFileSync(file, 'utf8'));
+  state.orphans = [{pid: ORPHAN_PID, kind: 'append', target: 'thread-left'}];
+  writeFileSync(file, JSON.stringify(state));
+}
+
+/**
+ * Process operations in which `ORPHAN_PID` is running, and reading its
+ * command line waits for `wait`, then finds nothing it could verify: the
+ * controller then stops nothing, and connects.
+ */
+function holdingOrphan(wait: Promise<void>): ProcessOps {
+  return {
+    ...realProcessOps,
+    isAlive: (pid) => pid === ORPHAN_PID || realProcessOps.isAlive(pid),
+    commandLine: (pid) =>
+      pid === ORPHAN_PID
+        ? wait.then(() => undefined)
+        : realProcessOps.commandLine(pid),
+  };
+}
+
+/**
+ * A parent as `startParent` makes one, whose subagents' controllers use
+ * `processOps`.
+ */
+function startParentWith(
+  fake: FakeDelta,
+  sessions: DeltaSession[],
+  options: {
+    pid: number;
+    processOps: ProcessOps;
+    timing: Partial<typeof FAST_TIMING>;
+  },
+): Parent {
+  const checkoutRoot = root(fake);
+  const timing = {
+    ...FAST_TIMING,
+    captureStartTimeoutMs: CAPTURE_TIMING.captureStartTimeoutMs,
+    ...options.timing,
+  };
+  const {session, host} = newSession(fake, {
+    sessionId: 'session-1',
+    checkout: REPO_CHECKOUT(checkoutRoot),
+    sessionFile: PARENT_FILE,
+    pid: options.pid,
+    timing,
+  });
+  sessions.push(session);
+  const registry = new Map<string, ExtensionFactory>();
+  const notes: string[] = [];
+  const stderr: string[] = [];
+  const recorder = startSubagentRecorder({
+    parent: session,
+    config: testConfig(fake),
+    sessionId: 'session-1',
+    sessionFile: PARENT_FILE,
+    cwd: checkoutRoot,
+    notify: (m) => notes.push(m),
+    stderr: (l) => stderr.push(l),
+    childOptions: {timing, pid: options.pid, processOps: options.processOps},
+    registry,
+    pid: options.pid,
+  });
+  assert.ok(recorder, 'the recorder started');
+  return {session, host, recorder, registry, notes, stderr, root: checkoutRoot};
 }
 
 describe('a session that has said nothing of its own', () => {
@@ -375,6 +468,96 @@ describe('connecting for a subagent', () => {
       ]);
       assert.deepEqual(parent.stderr, [], 'nothing reported unsent');
       assert.deepEqual(parent.host.stderr, []);
+    });
+  });
+
+  it('waits at exit for a subagent whose records are journalled but which hasn’t yet asked for the thread (S6.4, S11.13)', async () => {
+    await withFake(async (fake, sessions) => {
+      await leftUnsent(fake, sessions);
+      // The subagent's controller stops a process an earlier pi left before
+      // it connects, and that waits here until the test lets it go.
+      listOrphan(fake, 'child-1');
+      const orphan = gate();
+      // The session's own connection waits too, so that it has no thread
+      // when pi begins to exit.
+      fake.script({held: {'thread contract': true}});
+      const parent = startParentWith(fake, sessions, {
+        pid: 3_999_974,
+        processOps: holdingOrphan(orphan.wait),
+        timing: {shutdownFlushMs: 30_000},
+      });
+      try {
+        await parent.session.whenModeReady();
+        const stopping = shutdown(parent);
+        // The session's wait at exit has begun, or it has already ended.
+        await waitFor(
+          () =>
+            inside(parent.session).ackWaiters.length > 0 ||
+            inside(parent.session).stopped,
+          'the session’s exit has looked at what is owed',
+        );
+        fake.script({});
+        await waitFor(
+          () => parent.session.status().threadId !== undefined,
+          'the session made its thread',
+        );
+        orphan.release();
+        await stopping;
+      } finally {
+        orphan.release();
+        fake.script({});
+      }
+      assert.equal(fake.producer('child-1')?.turn?.status, 'finished');
+      assert.deepEqual(recordedTexts(fake, 'child-1'), [
+        'Task left unsent',
+        'Answer left unsent',
+      ]);
+      assert.deepEqual(parent.stderr, [], 'nothing reported unsent');
+    });
+  });
+});
+
+describe('a subagent that can no longer send', () => {
+  it('gets no thread made for it, and the session stops trying for it (S6.9, S11.13)', {
+    skip: process.getuid?.() === 0 ? 'root ignores file modes' : false,
+  }, async () => {
+    await withFake(async (fake, sessions) => {
+      fake.script({offline: true});
+      const parent = startParent(fake, sessions, {
+        timing: {oneShotAttempts: 1},
+      });
+      await parent.session.whenModeReady();
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('Subagent task');
+      await waitFor(
+        () => tries(fake) >= 1 && !inside(parent.session).connectQueued,
+        'the first try failed',
+      );
+      const controller = controllerOf(parent, 'child-1');
+      const journal = path.join(fake.stateDir, 'child-1.journal.jsonl');
+      chmodSync(journal, 0o444);
+      try {
+        child.answer('Subagent answer');
+        await waitFor(
+          () => controller.status().connection === 'error',
+          'the subagent’s journal can’t be written',
+        );
+        fake.script({});
+        // The try the session had scheduled has come, and no connection is
+        // queued or running: a try for the subagent would have run by now.
+        await waitFor(
+          () =>
+            inside(parent.session).reconnectTimer === undefined &&
+            !inside(parent.session).connectQueued,
+          'the scheduled try came',
+        );
+        await queueRun(parent.session);
+        assertNoThread(fake);
+      } finally {
+        chmodSync(journal, 0o644);
+      }
+      await shutdown(parent);
+      assertNoThread(fake);
     });
   });
 });

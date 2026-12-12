@@ -15,7 +15,7 @@ import type {
   ToolCallEvent,
 } from './session.ts';
 import type {ChildThreadState, SessionStore} from './store.ts';
-import type {SubagentLink} from './subagent-link.ts';
+import type {LinkedChild, SubagentLink} from './subagent-link.ts';
 
 /**
  * Makes the controller a subagent's: its conversation is a child thread of
@@ -82,7 +82,7 @@ export interface SubagentRoleHost {
   guard(fn: () => void): void;
 }
 
-export class SubagentRole implements Role {
+export class SubagentRole implements Role, LinkedChild {
   /**
    * A subagent may work in a checkout of its own that pi removes when it is
    * cancelled, before its records are sent (S11.5): its commands run where
@@ -130,7 +130,8 @@ export class SubagentRole implements Role {
 
   /**
    * Its state says which session it belongs to and what its thread is
-   * called; it hears of that session's changes from now on.
+   * called; it hears of that session's changes from now on, and the
+   * session can ask it whether its records wait for the session's thread.
    */
   adopt(): void {
     const state = this.host.store().state;
@@ -140,6 +141,7 @@ export class SubagentRole implements Role {
       ? {...known, name: known.name || this.child.name}
       : {parentSessionId, name: this.child.name, shared: this.child.shared};
     this.link.listen(this.parentChanged);
+    this.link.track(this);
   }
 
   /**
@@ -183,11 +185,10 @@ export class SubagentRole implements Role {
       const parentThread = info.parentThread ?? this.link.threadId();
       if (!parentThread) {
         host.setConn('idle'); // connects when the parent's thread exists
-        // Whose records wait for it: the parent makes it, if it may.
-        this.link.needThread(this);
+        // The parent makes it for these records, if it may.
+        this.link.askForThread();
         return false;
       }
-      this.link.noLongerNeeds(this);
       const externalId = host.externalId();
       const worktree = this.link.worktree();
       const created = await host.call(() =>
@@ -262,6 +263,15 @@ export class SubagentRole implements Role {
       this.link.attachLater(target);
     }
     this.child.onDrained();
+  }
+
+  waitsForSessionThread(): boolean {
+    const host = this.host;
+    if (host.inert() || host.stopped() || host.journalBroken()) return false;
+    if (this.refusedForGood) return false;
+    const state = host.store().state;
+    if (state.threadId || state.child?.parentThread) return false;
+    return host.store().queued > 0;
   }
 
   /** `delta` can't be run for its parent either (S3.5): nothing is said. */
@@ -368,7 +378,7 @@ export class SubagentRole implements Role {
 
   close(): void {
     this.link.unlisten(this.parentChanged);
-    this.link.noLongerNeeds(this);
+    this.link.untrack(this);
   }
 
   /**
