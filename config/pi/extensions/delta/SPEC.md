@@ -603,7 +603,11 @@ Kept current until empty. As of 2026-12-12:
   shutdown.
 - **S13.3, S13.4** A `delta` process can outlive the session, with no
   record left for the next pi. A stop of `thread append`, the watch or the
-  file-sync mount stops waiting after limits of its own. Shutdown then stops
+  file-sync mount stops waiting after limits of its own. A stop of
+  `thread append` begun before shutdown can outlast shutdown's wait for it
+  when pi is held up, and then still have its SIGKILL to send when
+  shutdown returns; on an interactive quit pi 1.9.1 exits without waiting
+  for it, and that SIGKILL is never sent. Shutdown then stops
   again a `thread append` that an earlier stop hasn't finished with, but
   not a watch whose stop has already begun, nor a mount the session has
   already begun stopping, and it empties the record of this pi's
