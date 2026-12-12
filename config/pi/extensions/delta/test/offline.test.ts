@@ -532,9 +532,17 @@ describe('a failure that can pass by itself never needs the user', () => {
       const connects = auths();
       fake.script({offline: true});
       simpleRun(session, host, 'a question', 'offline answer');
-      // Its retries within the connection used up, it tries to connect anew.
-      // A few `delta` starts, one after another.
-      await waitFor(() => auths() > connects, 'a try to reconnect', 30_000);
+      // Its retries within the connection used up, it tries to connect anew
+      // and fails. Only a try to connect runs `delta auth status`, up to
+      // `oneShotAttempts` times while it fails, so one call more than that
+      // since Delta went away means a second try has begun and the first has
+      // failed. Many `delta` starts, one after another.
+      const tries = FAST_TIMING.oneShotAttempts + 1;
+      await waitFor(
+        () => auths() >= connects + tries,
+        'a try to reconnect that failed',
+        30_000,
+      );
       assert.equal(session.status().connection, 'offline');
       assert.match(footer(host) ?? '', /^Δ○\d+$/);
       const status = formatStatus(session.status());
