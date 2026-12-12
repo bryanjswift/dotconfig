@@ -4,11 +4,13 @@
 // the session's processes still finds it (SPEC.md S13.3): the recorded
 // children, the exit backstop, and the teardown that shutdown falls back on.
 // One whose stop ended with its process still running stays: stopping is an
-// attempt, and a process can outlive it.
+// attempt, and a process can outlive it. The stops under way are kept too,
+// so that shutdown can wait for one another step began (`ended`).
 
 export class Stopping<T> {
   private readonly parts = new Set<T>();
   private readonly running: (part: T) => boolean;
+  private readonly underway = new Set<Promise<void>>();
 
   /** `running` says whether a part's process may still be running. */
   constructor(running: (part: T) => boolean) {
@@ -26,11 +28,24 @@ export class Stopping<T> {
    * running, however `stop` ended.
    */
   async stop(part: T, stop: () => Promise<void>): Promise<void> {
+    const stopping = (async () => {
+      try {
+        await stop();
+      } finally {
+        if (!this.running(part)) this.parts.delete(part);
+      }
+    })();
+    this.underway.add(stopping);
     try {
-      await stop();
+      await stopping;
     } finally {
-      if (!this.running(part)) this.parts.delete(part);
+      this.underway.delete(stopping);
     }
+  }
+
+  /** Resolves once every stop under way now has ended, however it ended. */
+  ended(): Promise<void> {
+    return Promise.allSettled([...this.underway]).then(() => {});
   }
 
   /** Every part kept, in the order they were let go of. */
