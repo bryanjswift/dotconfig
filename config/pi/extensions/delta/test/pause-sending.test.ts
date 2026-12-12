@@ -198,6 +198,9 @@ describe('/delta pause run again in the same moment as /delta resume', () => {
         assert.equal(s.mount, undefined, 'mounted while paused');
         releases[1]?.();
         // Resumed while the second pause sends, on the same connection.
+        await waitFor(() => s.pauseDraining, 'the second pause sending');
+        const {sender, watch} = s;
+        assert.ok(sender && watch, 'not connected');
         fake.script({receiptsHeld: true});
         assert.equal(session.resume().ok, true);
         await waitFor(
@@ -205,6 +208,8 @@ describe('/delta pause run again in the same moment as /delta resume', () => {
           'mounted again',
         );
         assert.notEqual(s.mount, failed);
+        assert.equal(s.sender, sender, 'connected again');
+        assert.equal(s.watch, watch, 'connected again');
       } finally {
         for (const release of releases) release();
         fake.script({});
