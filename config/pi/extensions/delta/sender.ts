@@ -130,8 +130,14 @@ export class Sender {
     return this.child?.alive() ?? false;
   }
 
+  /** Until the child's output has closed: see `runningPid`. */
   get pid(): number | undefined {
     return this.child?.pid;
+  }
+
+  /** The child's PID while it hasn't exited, for the state file. */
+  get runningPid(): number | undefined {
+    return this.child?.running() ? this.child.pid : undefined;
   }
 
   /** SIGTERM to the child and what it started, at once; for `process` exit. */

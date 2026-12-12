@@ -501,7 +501,9 @@ export class DeltaSession {
    * Those let go of and not known to have stopped (`stopping.ts`): their
    * processes are still listed, killed at exit and taken in by shutdown's
    * teardown, though `sender`, `watch` and `mount` no longer name them,
-   * which say only what is in use now.
+   * which say only what is in use now. A sender or watch is kept while it
+   * holds its child, until the child's output closes, so the backstop and
+   * shutdown still reach what a wrapper started.
    */
   private readonly stoppingSenders = new Stopping<Sender>((s) => !!s.pid);
   private readonly stoppingWatches = new Stopping<ThreadWatch>((w) => !!w.pid);
@@ -2876,13 +2878,14 @@ export class DeltaSession {
   private recordChildren(): void {
     if (this.inert) return;
     const children: ChildRecord[] = [];
+    // Only a PID that hasn't exited: it may since be another process's.
     for (const watch of [this.watch, ...this.stoppingWatches.all]) {
-      if (!watch?.pid) continue;
-      children.push({pid: watch.pid, kind: 'watch', target: watch.threadId});
+      const pid = watch?.runningPid;
+      if (pid) children.push({pid, kind: 'watch', target: watch.threadId});
     }
     for (const sender of [this.sender, ...this.stoppingSenders.all]) {
-      if (!sender?.pid) continue;
-      children.push({pid: sender.pid, kind: 'append', target: sender.threadId});
+      const pid = sender?.runningPid;
+      if (pid) children.push({pid, kind: 'append', target: sender.threadId});
     }
     for (const mount of [this.mount, ...this.stoppingMounts.all]) {
       const mounted = mount?.childInfo;

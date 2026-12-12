@@ -23,6 +23,7 @@ import {
   waitFor,
   withFake,
 } from './helpers.ts';
+import type {Switches} from './switches.ts';
 
 /** The session's children, as its state file records them. */
 const children = (fake: FakeDelta): ChildRecord[] =>
@@ -31,6 +32,9 @@ const children = (fake: FakeDelta): ChildRecord[] =>
 
 const listed = (fake: FakeDelta, pid: number) =>
   children(fake).some((c) => c.pid === pid);
+
+const recorded = (what: string, fake: FakeDelta) =>
+  `${what} among the recorded children: ${JSON.stringify(children(fake))}`;
 
 const left = (what: string, fake: FakeDelta) =>
   `the ${what} left out of the recorded children: ${JSON.stringify(children(fake))}`;
@@ -59,10 +63,14 @@ function pause(session: DeltaSession, host: RecordingHost): void {
  * Hands the append a record that it holds, unanswered, until the script
  * changes; until then the end of its input doesn't end it.
  */
-async function heldRecord(fake: FakeDelta, session: DeltaSession) {
+async function heldRecord(
+  fake: FakeDelta,
+  session: DeltaSession,
+  also: Switches = {},
+) {
   const s = inside(session);
   const before = s.store.state.sentThrough as number;
-  fake.script({receiptsHeld: true});
+  fake.script({...also, receiptsHeld: true});
   session.onMessageEnd({role: 'user', content: 'held'});
   await waitFor(
     () => s.store.state.sentThrough > before,
@@ -83,20 +91,21 @@ interface Signal {
 }
 
 /**
- * The CLI a session in the fake's checkout builds for itself, except that
- * each signal it sends a `thread append` or `thread watch` is first added
- * to `log`, and then sent only while `withheld` doesn't hold it back. Each
- * append and watch it starts is added to `spawned`, in the order started.
+ * The CLI a session in the fake's checkout builds for itself, running
+ * `binary` if given, except that each signal it sends a `thread append` or
+ * `thread watch` is first added to `log`, and then sent only while
+ * `withheld` doesn't hold it back. Each append and watch it starts is added
+ * to `spawned`, in the order started.
  */
 function withholdingCli(
   fake: FakeDelta,
   withheld: (signal: Signal) => boolean,
-  options: {log?: Signal[]; spawned?: Spawned[]} = {},
+  options: {log?: Signal[]; spawned?: Spawned[]; binary?: string} = {},
 ): DeltaCli {
   const {log = [], spawned = []} = options;
   const config = testConfig(fake);
   const cli = createDeltaCli({
-    binary: config.deltaBinary,
+    binary: options.binary ?? config.deltaBinary,
     source: config.source,
     acknowledge: config.acknowledge,
     participateName: config.participateName,
@@ -451,6 +460,95 @@ describe('a watch being stopped', () => {
         const pid = spawned.find((p) => p.kind === 'watch')?.pid as number;
         assert.ok(pid && alive(pid), 'the watch exited');
         assert.ok(listed(fake, pid), left('watch', fake));
+      } finally {
+        withholding = false;
+        fake.script({});
+        await killAll(fake);
+      }
+    }));
+});
+
+describe('a wrapper script that has exited while its delta runs on', () => {
+  /**
+   * A mounted session whose `deltaBinary` is a wrapper script running
+   * `delta` as its child, paused. The stop's SIGTERM ends the wrapper, its
+   * `delta` ignores it and keeps the wrapper's output open, and the stop's
+   * SIGKILL never reaches either, so the session keeps the handle. A resume
+   * then makes the session record its children again, once the wrapper is
+   * known to have exited.
+   */
+  async function resumedAfterWrapperExited(
+    fake: FakeDelta,
+    sessions: DeltaSession[],
+    kind: Signal['kind'],
+    withholding: () => boolean,
+    before: (session: DeltaSession) => Promise<void> = async () => {},
+  ): Promise<number> {
+    const cli = withholdingCli(
+      fake,
+      (sig) =>
+        withholding() &&
+        sig.kind === kind &&
+        sig.how === 'kill' &&
+        sig.signal === 'SIGKILL',
+      {binary: fake.wrapper()},
+    );
+    const {session, host} = await mounted(fake, sessions, {
+      timing: {...CAPTURE_TIMING, pauseDrainMs: 50},
+      cli,
+    });
+    const s = inside(session);
+    const wrapperPid = (kind === 'watch' ? s.watch : s.sender).pid as number;
+    await before(session);
+    pause(session, host);
+    await waitFor(
+      () => session.status().connection === 'paused' && !alive(wrapperPid),
+      'the pause done and the wrapper exited',
+    );
+    const {append, watch} = fake.state().pids;
+    const inner = (kind === 'watch' ? watch : append).filter(alive);
+    assert.equal(inner.length, 1, 'its delta exited');
+    assert.equal(session.resume().ok, true);
+    await waitFor(
+      () => children(fake).some((c) => c.kind === kind && c.pid !== wrapperPid),
+      'the children recorded with the resumed connection',
+    );
+    return wrapperPid;
+  }
+
+  it('is left out of the recorded children, for a watch being stopped (S13.3, L15.19)', () =>
+    withFake(async (fake, sessions) => {
+      let withholding = true;
+      try {
+        fake.script({watchIgnoreTerm: true});
+        const pid = await resumedAfterWrapperExited(
+          fake,
+          sessions,
+          'watch',
+          () => withholding,
+        );
+        assert.ok(!listed(fake, pid), recorded('the exited wrapper', fake));
+      } finally {
+        withholding = false;
+        fake.script({});
+        await killAll(fake);
+      }
+    }));
+
+  it('is left out of the recorded children, for a sender being stopped (S13.3, L15.19)', () =>
+    withFake(async (fake, sessions) => {
+      let withholding = true;
+      try {
+        // Its delta holds a record, so the end of its input doesn't end it.
+        fake.script({appendIgnoreTerm: true});
+        const pid = await resumedAfterWrapperExited(
+          fake,
+          sessions,
+          'append',
+          () => withholding,
+          (session) => heldRecord(fake, session, {appendIgnoreTerm: true}),
+        );
+        assert.ok(!listed(fake, pid), recorded('the exited wrapper', fake));
       } finally {
         withholding = false;
         fake.script({});
