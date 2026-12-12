@@ -124,7 +124,8 @@ const readTable = (commands: boolean) =>
 describe('reading the process table', () => {
   it('gives no table from a ps that ends part-way through its output (S13.3)', () =>
     withPs(
-      // The last row is cut short: it reads as process 4, child of 1.
+      // One whole row, then part of another, and `ps` is killed: neither
+      // row is used.
       `printf '  10 1\\n  4'\nkill -9 $$`,
       async () => {
         assert.equal(await readTable(false), '');
