@@ -1,63 +1,77 @@
 ---
-name: pi-subagents-patch
-description: Keep the local patch to @nicknisi/pi-subagents in config/pi working, so pi subagents keep running the GPG check and pi-automode. Use when updating @nicknisi/pi-subagents, pi or pi-automode; when patch-package fails on the @nicknisi/pi-subagents patch during `npm ci` or `npm install` in config/pi; when subagents.ts fails to load or the `dispatch` tool is missing; when changing which extensions subagents load; or when changing the `dispatch` text subagents.ts rewrites.
+name: pi-subagents-maintenance
+description: Keep pi subagents started through config/pi's subagents.ts running the GPG check and pi-automode. Use when updating @nicknisi/pi-subagents, pi or pi-automode; when subagents.ts fails to load or the `dispatch` tool is missing; when changing which extensions subagents load; or when changing the `dispatch` text subagents.ts rewrites.
 ---
 
-# Keeping the pi-subagents patch working
+# Maintaining pi subagents
 
-`config/pi/extensions/subagents.ts` loads `@nicknisi/pi-subagents` so
-that every subagent runs `require-gpg-unlocked.ts` and pi-automode. The package
-starts subagents with no extensions, so this depends on a local patch, applied
-by patch-package on every `npm ci` or `npm install` in `config/pi`.
+`config/pi/extensions/subagents.ts` loads `@nicknisi/pi-subagents` and
+passes it an `extensionPaths` list, so that every subagent runs
+`require-gpg-unlocked.ts` and pi-automode. The package applies the list to
+every child it starts or resumes. This skill keeps that true across updates.
 
 Paths below are relative to the repository root.
 
 ## Read first
 
-- The `@nicknisi+pi-subagents+<version>.patch` section of
-  `config/pi/patches/README.md`: why the patch exists, the five things it
-  must do, and the steps for updating the package or recreating the
-  patch with `npx patch-package @nicknisi/pi-subagents`. Treat its list of
-  requirements as the specification.
 - The header comment of `config/pi/extensions/subagents.ts`: which
   extensions subagents load, how they're found, how it fails closed, why
   `automode-router.ts` is left out, and why it rewrites parts of the
   `dispatch` tool's text (`DISPATCH_TEXT`).
 - `config/pi/README.md`: setup (`npm ci`) and the version pins.
 
+## What the guardrails depend on
+
+Since 0.9.0, the package:
+
+1. calls the `extensionPaths` function again for every child: foreground
+   and background `dispatch`, inline `&` tasks, `/again`, and interrupted
+   runs resumed on `session_start`;
+2. puts that list ahead of anything a task supplies, so nothing the model
+   controls (a `dispatch` parameter or a profile field) removes it;
+3. doesn't start a child when the function throws or any listed extension
+   fails to load, and leaves a resumed run interrupted so it's tried again.
+
 ## What each change needs
 
-- **Updating `@nicknisi/pi-subagents`:** follow "Updating the package" in
-  `patches/README.md`. Expect the install to fail even when the patch applies,
-  because `--error-on-warn` forces the review described there. Then run both
-  checks below.
+- **Updating `@nicknisi/pi-subagents`:**
+  1. Set the new version, exact, in `config/pi/package.json` and run
+     `npm install` in `config/pi`. It stays exact because that is the
+     version `subagents.ts` is tested against.
+  2. Read the package's `CHANGELOG.md`, and `@nicknisi/pi-shared`'s if its
+     version changed too, for every release since the old version. Look for
+     changes to the three behaviours above, and for any new way for a task
+     or profile to set a child's extensions. If you find one, stop and tell
+     the user before going on.
+  3. Run `npm run check` in `config/pi`. It fails if `SubagentsOptions` no
+     longer has `extensionPaths`.
+  4. Run both checks below.
 - **Updating pi:** update the pinned pi packages as `config/pi/README.md`
-  describes, run `npm run check`, then run the check below. The package builds
-  subagents from pi's SDK (`createAgentSession`, `DefaultResourceLoader`), so a
-  pi update can change how children load extensions.
+  describes, run `npm run check`, then run the guardrail check below. The
+  package builds subagents from pi's SDK (`createAgentSession`,
+  `DefaultResourceLoader`, `DefaultPackageManager`), so a pi update can
+  change how children load extensions.
 - **Updating pi-automode:** `subagents.ts` finds pi-automode through the source
   file of its `automode_inspect` tool. If that tool is renamed or removed,
   `dispatch` refuses to start subagents; update `AUTOMODE_TOOL` in
-  `subagents.ts`. Run the check below.
+  `subagents.ts`. Run the guardrail check below.
 - **Adding an extension to the subagents' list:** read the `subagents.ts`
   header first. An extension that registers something shared with the parent,
   such as a provider or virtual model, breaks the parent once the subagent
-  ends. Subagents don't receive `session_start`. `DISPATCH_TEXT` names the
-  extensions children load, so update its description text too. Run both
-  checks below.
+  ends. Subagents don't receive `session_start`. An extension that fails to
+  load stops every subagent. `DISPATCH_TEXT` names the extensions children
+  load, so update its description text too. Run both checks below.
 - **Changing `DISPATCH_TEXT`:** run the dispatch text check below.
 
 ## Don't
 
 - Don't let the model choose the extension list: no `dispatch` parameter and
-  no profile field for it (see "Why it exists" in `patches/README.md`).
+  no profile field for it. The parent model could then leave the guardrails
+  out.
 - Don't add `automode-router.ts` to the subagents' list.
-- Don't remove `--error-on-fail` or `--error-on-warn` from the `postinstall`
-  script, or remove the `OPERATOR_EXTENSION_PATHS_PATCH` check in
-  `subagents.ts`, to get past a failure. They exist so a broken patch disables
-  `dispatch` instead of running subagents without guardrails.
-- Don't edit `node_modules` without saving the patch again with
-  `npx patch-package @nicknisi/pi-subagents`; the next install discards it.
+- Don't lower `EXTENSION_PATHS_VERSION` or remove the version check in
+  `subagents.ts` to get past a failure. Older versions of the package ignore
+  `extensionPaths`, so they would run subagents without guardrails.
 
 ## Checking the dispatch text
 
@@ -68,7 +82,7 @@ contains is silently left unrewritten. Run this yourself; it makes no model
 calls and starts no subagents:
 
 ```sh
-node .agents/skills/pi-subagents-patch/scripts/check-dispatch-text.mjs
+node .agents/skills/pi-subagents-maintenance/scripts/check-dispatch-text.mjs
 ```
 
 It exits 0 when every passage matched and was rewritten, and 1 otherwise.
@@ -103,5 +117,7 @@ parent's classifier refused to dispatch a task containing `curl --insecure`.
 Keep commands that the classifier might treat as dangerous out of the
 subagent's task.
 
-The check doesn't cover resuming interrupted runs (requirement 4 in
-`patches/README.md`); verify that by reading the patched code.
+The check doesn't cover resuming interrupted runs; verify that by reading
+the package's code: the `session_start` handler in
+`node_modules/@nicknisi/pi-subagents/index.ts` and `spawnChild()` in
+`node_modules/@nicknisi/pi-shared/subagents.ts`.

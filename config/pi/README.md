@@ -44,9 +44,8 @@ The examples below assume this repository is checked out at
   [`@nicknisi/pi-subagents`](https://github.com/nicknisi/pi-extensions/tree/main/packages/subagents),
   which adds the `dispatch` and `fleet` tools for running subagents, so that
   every subagent also runs `require-gpg-unlocked.ts` and pi-automode, and
-  pi-exa when the parent session has it. It
-  depends on a local patch to the package, described in
-  [`patches/README.md`](patches/README.md), and needs `npm ci` (see Setup).
+  pi-exa when the parent session has it, through the package's
+  `extensionPaths` option. It needs `npm ci` (see Setup).
   Its header comment explains which extensions subagents load and why, and
   why it rewrites parts of the `dispatch` tool's text to match. It also runs
   each `dispatch` call inside `lib/dispatch-context.ts`, so that
@@ -202,6 +201,7 @@ They are also `peerDependencies` with `"*"`: pi supplies them at runtime, and
 listing them in `dependencies` would load a second copy. `pi-tui` and
 `typebox` are there because `@nicknisi/pi-subagents` imports them.
 
-`@nicknisi/pi-subagents` is pinned to an exact version because the patch
-fits only that version. [`patches/README.md`](patches/README.md) describes
-how to update it.
+`@nicknisi/pi-subagents` is pinned to an exact version because that is the
+version `extensions/subagents.ts` is tested against. The
+`pi-subagents-maintenance` skill in `.agents/skills/` describes how to update
+it.
