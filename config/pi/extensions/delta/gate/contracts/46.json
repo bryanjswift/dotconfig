@@ -4,5 +4,10 @@
   "require": {
     "failsOnBase": true,
     "covers": ["S11.1"]
+  },
+  "waive": {
+    "spec": {
+      "L15.14": "It says a subagent started while its session has no thread and can't get one, \"offline throughout\", is sent only after the session has been closed and opened again. With this work the session keeps trying to make its thread for a recorded subagent while pi runs, so the subagent's records go when Delta comes back before pi exits. The limit is reworded to say when it still applies: when the session gets no thread before pi exits. That makes the limit smaller, not larger. The review reads the new wording against what the code does."
+    }
   }
 }
