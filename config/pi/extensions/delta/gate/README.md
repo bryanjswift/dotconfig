@@ -32,7 +32,7 @@ as it is now.
 | Check                                                            | What it stops                                                                   |
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | Touches only what its contract allows, and never the gate        | Changes to the gate, the package's dependencies, and files outside the work.    |
-| Every commit is signed                                           | Commits made around the repository's signing.                                   |
+| Every commit is signed, while the repository signs commits       | Commits made around the repository's signing.                                   |
 | Publishes no address or home folder                              | Email addresses and home folder paths in a public repository.                   |
 | Merges without conflicts; type check; Biome                      | A tree that doesn't build.                                                      |
 | Its tests pass several times in a row                            | Failing, skipped and unreliable tests, and processes left running.              |
@@ -44,6 +44,13 @@ as it is now.
 | No long file gets much longer                                    | Undoing the work of splitting the large files.                                  |
 | Does what its contract asks for                                  | Work that is handed back incomplete.                                            |
 | An independent review of this exact commit is recorded           | Merging what only its author has read, or commits pushed after the review.      |
+
+While the owner has commit signing turned off, a commit without a signature
+passes, and one whose signature fails still doesn't. That takes both the
+switch `SIGNING` in `gate.mjs` saying off and the repository's own
+`commit.gpgsign` being off: the git setting alone can't let an unsigned
+commit through while the gate says signing is on, and turning the git setting
+back on requires signatures again whatever the gate says.
 
 A fix has to prove itself: when section 16 of `SPEC.md` loses an entry, or
 the contract asks for it, at least one new test must fail against the code as

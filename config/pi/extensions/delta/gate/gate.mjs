@@ -34,6 +34,10 @@ const LOCKED = [`${EXT}/tsconfig.json`];
 // Files this long may grow by only a little, and no file may become this long.
 const LONG_FILE = 1000;
 const LONG_FILE_GROWTH = 40;
+// Whether the owner has commit signing turned on. An unsigned commit passes
+// only while this says off and the repository's own `commit.gpgsign` is off
+// too, so turning signing back on in git is enough to require it again.
+const SIGNING = false;
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(HERE, 'reporter.mjs');
@@ -478,10 +482,18 @@ function check(options) {
       .split('\n')
       .filter(Boolean)
       .map((line) => line.split('\t'));
+    const unsigned =
+      !SIGNING &&
+      sh('git', ['config', '--type=bool', '--get', 'commit.gpgsign'], {
+        cwd: ROOT,
+      }).stdout.trim() === 'false';
+    const signedWell = unsigned ? ['G', 'U', 'N'] : ['G', 'U'];
     add(
-      'Every commit is signed',
+      unsigned
+        ? 'No commit has a signature that fails (signing is turned off)'
+        : 'Every commit is signed',
       commits
-        .filter(([, signed]) => signed !== 'G' && signed !== 'U')
+        .filter(([, signed]) => !signedWell.includes(signed))
         .map(
           ([sha, signed, subject]) =>
             `${sha.slice(0, 7)} (${signed}) ${subject}`,
