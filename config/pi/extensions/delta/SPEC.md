@@ -593,15 +593,21 @@ Kept current until empty. As of 2026-12-12:
   handled; and when a try to reconnect gets as far as connected, from then
   until the watch's exit is handled. Seen only with a stand-in whose watch
   exits that way.
-- **S13.2** When a `delta` process doesn't end as soon as it is asked to,
-  pi's exit from a syncing session takes longer than the wait of S6.4, by
-  up to several seconds: after that wait pi gives the step under way up to
-  a second to end, then stops `thread append`, and then the watch and the
-  file-sync mount, giving each process a second after SIGTERM before
-  SIGKILL. Shutdown also stops again a `thread append` that an earlier stop
-  hasn't finished with, and in print and JSON mode pi can then wait besides
-  for a read of the process table that this second stop began, normally
-  for milliseconds and at most two seconds.
+- **S13.1, S13.2** pi's exit from a syncing session can wait on Delta
+  beyond `shutdownFlushMs`, and take longer than the wait of S6.4. Before
+  that wait, and after it for any that failed, pi waits for the `delta`
+  commands that end the captures of tool calls for edit attribution
+  (section 10), within their own time limits. After it, pi waits for the
+  step under way and stops the session's `delta` processes and commands,
+  which can take seconds when one doesn't end as soon as it is asked to.
+  In print and JSON mode, which in pi 1.9.1 end without `process.exit()`
+  and so wait for every child process to end, pi also waits for a one-shot
+  `delta` command that shutdown sent only SIGTERM until it ends, and for a
+  read of the process table still under way after shutdown: one begun when
+  shutdown stops again a `thread append` that an earlier stop hadn't
+  finished with, or when a file-sync mount that never became ready, and
+  was still running after its stop, reaches its time limit for becoming
+  ready and is stopped again.
 - **S13.3, S13.4** A `delta` process that is still running when pi has
   given up stopping it, half a second after SIGKILL, is left running and
   unrecorded: shutdown doesn't signal a watch or a file-sync mount again
