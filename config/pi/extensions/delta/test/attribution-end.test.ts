@@ -6,6 +6,7 @@ import {describe, it} from 'node:test';
 import type {DeltaSession} from '../session.ts';
 import {formatStatus} from '../slash.ts';
 import {
+  alive,
   call,
   captureCalls,
   captured,
@@ -15,6 +16,7 @@ import {
   inside,
   leftover,
   mounted,
+  type RecordingHost,
   running,
   CAPTURE_TIMING as TIMING,
   waitFor,
@@ -254,5 +256,85 @@ describe('a stop that fails', () => {
       sessions.length = 0;
       assert.deepEqual(running(fake), []);
       assert.equal(stopTimes(fake, 'a').length, 2);
+    }));
+});
+
+describe('the mount outlasts the captures', () => {
+  /**
+   * Holds the next `thread capture` until the script changes, does `stop`
+   * with a capture of `a` open, and returns once the session has let go of
+   * its mount and that capture's end is under way. The session lets go of
+   * the mount and, if it doesn't wait for the captures, begins stopping it
+   * in one step, without waiting on any process.
+   */
+  async function stoppingWithCaptureHeld(
+    fake: FakeDelta,
+    sessions: DeltaSession[],
+    stop: (session: DeltaSession, host: RecordingHost) => void,
+  ) {
+    const {session, host} = await mounted(fake, sessions);
+    const mount = inside(session).mount;
+    const mountPid = mount.pid as number;
+    await session.onToolCall(call('a'));
+    assert.ok(captured(fake, 'a')?.startedAt, 'the capture started');
+    await waitFor(() => session.status().queued === 0, 'the turn');
+    stop(session, host);
+    await waitFor(
+      () =>
+        inside(session).mount === undefined &&
+        fake.oneshotPids().some((p) => p.command === 'thread capture'),
+      'the capture ending',
+    );
+    return {mount, mountPid};
+  }
+
+  it('ends a capture before a pause stops the mount (S9.1, S10.6)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {mount, mountPid} = await stoppingWithCaptureHeld(
+          fake,
+          sessions,
+          (session, host) => {
+            fake.script({held: {'thread capture': true}});
+            assert.equal(session.pause().ok, true);
+            host.idle = true;
+            session.onAgentSettled({aborted: false});
+          },
+        );
+        assert.equal(mount.stopped, false, 'the mount stopping');
+        assert.ok(alive(mountPid));
+        fake.script({});
+        await waitFor(() => !alive(mountPid), 'the mount stopped');
+        assert.ok(captured(fake, 'a')?.endedAt);
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('ends a capture before a disconnection stops the mount (S10.6)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {mount, mountPid} = await stoppingWithCaptureHeld(
+          fake,
+          sessions,
+          (session) => {
+            // Every append fails as Delta going away does, until the session
+            // gives up and goes offline. Its last append has exited then,
+            // so stopping the sender waits on no process.
+            fake.script({
+              held: {'thread capture': true},
+              appendFailLines: 1000,
+            });
+            session.onMessageEnd({role: 'user', content: 'not sent'});
+          },
+        );
+        assert.equal(mount.stopped, false, 'the mount stopping');
+        assert.ok(alive(mountPid));
+        fake.script({});
+        await waitFor(() => !alive(mountPid), 'the mount stopped');
+        assert.ok(captured(fake, 'a')?.endedAt);
+      } finally {
+        fake.script({});
+      }
     }));
 });
