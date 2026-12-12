@@ -12,6 +12,7 @@ import {describe, it} from 'node:test';
 import {EditCapture} from '../capture.ts';
 import {createDeltaCli} from '../cli.ts';
 import {isDeltaChild, type ProcessOps, stopOrphans} from '../housekeeping.ts';
+import {raceTimeout} from '../processes.ts';
 import {type DeltaSession, realProcessOps} from '../session.ts';
 import type {ChildRecord} from '../store.ts';
 import {
@@ -621,6 +622,7 @@ describe('a mount being stopped', () => {
         // While the captures end: the watch exiting makes the session
         // record its children again.
         const watchPid = inside(session).watch.pid as number;
+        assert.ok(children(fake).some((c) => c.pid === watchPid));
         process.kill(watchPid, 'SIGKILL');
         await waitFor(
           () => !children(fake).some((c) => c.pid === watchPid),
@@ -634,6 +636,7 @@ describe('a mount being stopped', () => {
           'the mount signalled',
         );
         const appendPid = inside(session).sender.pid as number;
+        assert.ok(children(fake).some((c) => c.pid === appendPid));
         process.kill(appendPid, 'SIGKILL');
         await waitFor(
           () => !children(fake).some((c) => c.pid === appendPid),
@@ -723,6 +726,9 @@ describe('a mount being stopped', () => {
       } finally {
         release();
         fake.script({});
+        // What the teardown has left to do runs out here, not in the next
+        // test.
+        await raceTimeout(s.opChain, 10_000, undefined);
       }
     }));
 });
