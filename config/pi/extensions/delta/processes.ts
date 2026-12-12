@@ -490,10 +490,9 @@ export function spawnLineChild(
 
 /**
  * SIGTERM to the child and what it started, then SIGKILL to whatever of
- * them hasn't exited after `graceMs`. It waits for each signal to be sent
- * (`LineChild.kill`), so it doesn't end before the SIGKILL it asks for has
- * been. With each read of the process table taking at most `LOOKUP_MS`, it
- * ends within max(`graceMs`, `LOOKUP_MS`) + 2 `LOOKUP_MS` + 2 `REAP_MS`.
+ * them hasn't exited `graceMs` after the stop began. It waits for each
+ * signal to be sent (`LineChild.kill`), so it doesn't end before the
+ * SIGKILL it asks for has been. It ends within `stopChildMs(graceMs)`.
  */
 export async function stopChild(
   child: LineChild | undefined,
@@ -514,13 +513,31 @@ export async function stopChild(
   }
   // A wrapper script may exit at once and leave its `delta` stopping.
   while (child.startedAlive() && Date.now() < deadline) {
-    await sleep(25);
+    await sleep(POLL_MS);
   }
   if (child.startedAlive()) {
     await child.kill('SIGKILL');
     const until = Date.now() + REAP_MS;
-    while (child.startedAlive() && Date.now() < until) await sleep(25);
+    while (child.startedAlive() && Date.now() < until) await sleep(POLL_MS);
   }
+}
+
+/** How often `stopChild` looks whether what a child started has exited. */
+const POLL_MS = 25;
+
+/**
+ * The longest `stopChild(child, graceMs)` takes, with timers firing on
+ * time: SIGTERM's read of the process table, which the grace runs beside;
+ * SIGKILL's read, and `REAP_MS` for the child to be reaped; a second
+ * SIGKILL, for what the child started that still runs, with its read and
+ * `REAP_MS`; and one polling interval. Each read is a step of `LOOKUP_MS`
+ * at most. Not all can take that long in one stop: the second SIGKILL is
+ * sent only to what a read that returned a table found, and SIGKILL's read
+ * is one of its own only when SIGTERM's has ended by then, which for one
+ * that missed its limit is `REAP_MS` later (`readProcessTable`).
+ */
+export function stopChildMs(graceMs: number): number {
+  return Math.max(graceMs, LOOKUP_MS) + 2 * LOOKUP_MS + 2 * REAP_MS + POLL_MS;
 }
 
 // Timers. pi's print and JSON modes return without `process.exit()`, so a

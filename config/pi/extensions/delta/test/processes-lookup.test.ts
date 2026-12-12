@@ -7,6 +7,8 @@
 
 import assert from 'node:assert/strict';
 import {ChildProcess, spawn} from 'node:child_process';
+import {chmodSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
+import path from 'node:path';
 import {describe, it} from 'node:test';
 import {createDeltaCli, type DeltaCli} from '../cli.ts';
 import {
@@ -74,15 +76,19 @@ function heldTables() {
   return tables;
 }
 
-/** The CLI a session in the fake's checkout builds, reading with `reader`. */
+/**
+ * The CLI a session in the fake's checkout builds, reading with `reader`,
+ * and running `binary` in place of the fake if given.
+ */
 function cliWith(
   fake: FakeDelta,
   reader: ProcessTableReader,
   timeoutMs?: number,
+  binary?: string,
 ): DeltaCli {
   const config = testConfig(fake);
   return createDeltaCli({
-    binary: config.deltaBinary,
+    binary: binary ?? config.deltaBinary,
     source: config.source,
     acknowledge: config.acknowledge,
     participateName: config.participateName,
@@ -408,17 +414,33 @@ describe('shutdown', () => {
     session.onAgentSettled({aborted: false});
   }
 
-  it('stops a thread append again by joining the read under way, and returns once no read is (S13.2, S13.3)', () =>
+  /**
+   * Sends the append a record it holds, so that the end of its input
+   * doesn't end it.
+   */
+  async function heldRecord(fake: FakeDelta, session: DeltaSession) {
+    const s = inside(session);
+    const before = s.store.state.sentThrough as number;
+    fake.script({receiptsHeld: true});
+    session.onMessageEnd({role: 'user', content: 'held'});
+    await waitFor(
+      () => s.store.state.sentThrough > before,
+      'the record handed to the append',
+    );
+  }
+
+  it('stops a thread append again by joining the read under way, and returns once no read is (S13.3)', () =>
     withFake(async (fake, sessions) => {
       const tables = heldTables();
       const real = cliWith(fake, tables.reader);
-      // Each read still held when shutdown waits for reads to end is let
-      // go once that wait has begun, after anything that doesn't wait.
+      // Shutdown's wait for the reads is seen to begin; the test then lets
+      // go of the read it holds.
+      let draining = false;
       const cli: DeltaCli = {
         ...real,
-        readsEnded: () => {
-          setImmediate(() => tables.release());
-          return real.readsEnded();
+        readsEnded: (withinMs) => {
+          draining = true;
+          return real.readsEnded(withinMs);
         },
       };
       let appendPid: number | undefined;
@@ -426,7 +448,10 @@ describe('shutdown', () => {
       const signals = recordSignals(
         (sent) => withholding && sent.pid === appendPid,
       );
+      let shutdown: Promise<void> | undefined;
       try {
+        // The append ignores SIGTERM from its start.
+        fake.script({appendIgnoreTerm: true});
         const {session, host} = await mounted(fake, sessions, {
           timing: {...CAPTURE_TIMING, shutdownFlushMs: 0, pauseDrainMs: 50},
           cli,
@@ -434,15 +459,7 @@ describe('shutdown', () => {
         const s = inside(session);
         const sender = s.sender;
         appendPid = sender.pid as number;
-        // The append holds a record, so the end of its input doesn't end
-        // it, and ignores SIGTERM.
-        const before = s.store.state.sentThrough as number;
-        fake.script({receiptsHeld: true, appendIgnoreTerm: true});
-        session.onMessageEnd({role: 'user', content: 'held'});
-        await waitFor(
-          () => s.store.state.sentThrough > before,
-          'the record handed to the append',
-        );
+        await heldRecord(fake, session);
         // From the pause's stop of the append on, every read is held; and
         // until shutdown stops it again no signal reaches it, so it is
         // still running then however long that takes.
@@ -467,13 +484,17 @@ describe('shutdown', () => {
           'the pause’s stop of the append reading the process table',
         );
         let underway: number | undefined;
-        const shutdown = session.shutdown().then(() => {
+        shutdown = session.shutdown().then(() => {
           underway = tables.underway();
         });
-        // Each stop waits the limit for a read that is held throughout.
+        // Each signal waits the limit for the read held throughout, and
+        // the append is gone before shutdown waits for the reads.
+        await waitFor(() => draining, 'shutdown waiting for the reads');
+        assert.equal(alive(appendPid), false, 'the append outlived its stop');
+        tables.release();
         const returned = await raceTimeout(
           shutdown.then(() => true),
-          30_000 + 4 * processes.LOOKUP_MS,
+          30_000,
           false,
         );
         assert.ok(returned, 'shutdown still waiting');
@@ -483,12 +504,98 @@ describe('shutdown', () => {
           'a read of its own',
         );
         assert.equal(underway, 0, 'a read under way after shutdown');
-        assert.equal(alive(appendPid), false, 'the append outlived shutdown');
       } finally {
         signals.restore();
         tables.release();
         fake.script({});
         if (appendPid && alive(appendPid)) process.kill(appendPid, 'SIGKILL');
+        await raceTimeout(shutdown ?? Promise.resolve(), 30_000, undefined);
+      }
+    }));
+
+  it('waits for a stop another step began, so what a wrapper script started gets that stop’s SIGKILL before it returns (S13.3)', () =>
+    withFake(async (fake, sessions) => {
+      // A `thread append` run by a wrapper script that has also started a
+      // process of its own, which ignores SIGTERM and doesn't hold the
+      // wrapper's output open: a SIGTERM ends the wrapper and the append,
+      // and that process runs on until SIGKILL.
+      const started = path.join(fake.root, 'started.pid');
+      const wrapper = path.join(fake.root, 'bin', 'delta-append-wrapper');
+      writeFileSync(
+        wrapper,
+        [
+          '#!/bin/sh',
+          'if [ "$2 $3" = "thread append" ]; then',
+          `  '${process.execPath}' -e "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)" </dev/null >/dev/null 2>&1 &`,
+          `  echo $! > '${started}'`,
+          `  '${fake.binary}' "$@"`,
+          '  exit $?',
+          'fi',
+          `exec '${fake.binary}' "$@"`,
+          '',
+        ].join('\n'),
+      );
+      chmodSync(wrapper, 0o755);
+      const tables = heldTables();
+      const cli = cliWith(fake, tables.reader, undefined, wrapper);
+      let startedPid: number | undefined;
+      let earlier: Promise<void> | undefined;
+      let shutdown: Promise<void> | undefined;
+      try {
+        const {session, host} = await mounted(fake, sessions, {
+          timing: {
+            ...CAPTURE_TIMING,
+            killGraceMs: 200,
+            shutdownFlushMs: 0,
+            pauseDrainMs: 50,
+          },
+          cli,
+        });
+        const sender = inside(session).sender;
+        const wrapperPid = sender.pid as number;
+        await waitFor(() => existsSync(started), 'the wrapper’s own process');
+        startedPid = Number(readFileSync(started, 'utf8'));
+        await heldRecord(fake, session);
+        // The pause's stop of the append gets a grace longer than
+        // shutdown waits for the step under way: it is still waiting for
+        // what the wrapper started to exit, with no read under way, once
+        // shutdown has stopped everything else.
+        const stop = sender.stop.bind(sender);
+        sender.stop = () => {
+          earlier = stop(3000);
+          return earlier;
+        };
+        pause(session, host);
+        await waitFor(
+          () => earlier !== undefined && !alive(wrapperPid),
+          'the pause’s stop ending the wrapper',
+        );
+        assert.ok(alive(startedPid), 'the SIGKILL sent already');
+        let left: boolean | undefined;
+        let underway: number | undefined;
+        shutdown = session.shutdown().then(() => {
+          left = alive(startedPid as number);
+          underway = tables.underway();
+        });
+        const returned = await raceTimeout(
+          shutdown.then(() => true),
+          30_000,
+          false,
+        );
+        assert.ok(returned, 'shutdown still waiting');
+        assert.equal(left, false, 'what the wrapper started outlived shutdown');
+        assert.equal(underway, 0, 'a read under way after shutdown');
+      } finally {
+        tables.release();
+        fake.script({});
+        await raceTimeout(
+          Promise.allSettled([earlier, shutdown]),
+          30_000,
+          undefined,
+        );
+        if (startedPid && alive(startedPid)) {
+          process.kill(startedPid, 'SIGKILL');
+        }
       }
     }));
 });

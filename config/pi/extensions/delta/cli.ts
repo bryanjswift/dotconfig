@@ -20,6 +20,7 @@ import {
   type LineHandlers,
   Lookup,
   type ProcessTableReader,
+  raceTimeout,
   readProcessTable,
   signalCommand,
   signalCommandNow,
@@ -175,10 +176,13 @@ export interface DeltaCli {
   close(): void;
   /**
    * Resolves once no read of the process table that a signal from here
-   * began is under way. Each ends within `LOOKUP_MS` + `REAP_MS`
-   * (`readProcessTable`). For shutdown, once it has stopped everything.
+   * began is under way, or `withinMs` from now, whichever is first. Each
+   * read ends within `LOOKUP_MS` + `REAP_MS` (`readProcessTable`), so with
+   * that as `withinMs` it waits for every read begun before it; one begun
+   * later may still be under way when it resolves. For shutdown, once it
+   * has stopped everything.
    */
-  readsEnded(): Promise<void>;
+  readsEnded(withinMs: number): Promise<void>;
 }
 
 export interface CliOptions {
@@ -658,8 +662,14 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       inflight.clear();
     },
 
-    async readsEnded() {
-      while (reads.size > 0) await Promise.all(reads);
+    readsEnded(withinMs) {
+      let over = false;
+      const drained = (async () => {
+        while (reads.size > 0 && !over) await Promise.all(reads);
+      })();
+      return raceTimeout(drained, withinMs, undefined).finally(() => {
+        over = true;
+      });
     },
 
     spawnAppend: (threadId, externalId, handlers) =>

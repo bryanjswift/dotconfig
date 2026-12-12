@@ -104,7 +104,13 @@ import {
   Inbox,
 } from './inbox.ts';
 import {MountManager, type MountState} from './mount.ts';
-import {raceTimeout, sleep} from './processes.ts';
+import {
+  LOOKUP_MS,
+  REAP_MS,
+  raceTimeout,
+  sleep,
+  stopChildMs,
+} from './processes.ts';
 import {
   type AcpUpdate,
   type DeltaRecord,
@@ -3332,9 +3338,20 @@ export class DeltaSession {
         // Let a running operation notice; then stop whatever is left.
         await raceTimeout(this.opChain, this.timing.killGraceMs, undefined);
         await this.teardownNow();
-        // Then wait until no read of the process table a signal began is
-        // under way.
-        await this.cli.readsEnded();
+        // A stop another step began, which teardown stops again without
+        // waiting for (a sender's), can still be signalling; then the reads
+        // of the process table its signals and the others' began.
+        const grace = this.timing.killGraceMs;
+        await raceTimeout(
+          Promise.all([
+            this.stoppingSenders.ended(),
+            this.stoppingWatches.ended(),
+            this.stoppingMounts.ended(),
+          ]),
+          grace + stopChildMs(grace),
+          undefined,
+        );
+        await this.cli.readsEnded(LOOKUP_MS + REAP_MS);
         clearTimeout(this.saveTimer);
         const unsent = this.store.queued;
         if (report && unsent > 0) {
