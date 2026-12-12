@@ -24,17 +24,35 @@ export interface LinkHost {
   deltaMissing(): boolean;
   /** The session's connection is in a state where waiting at exit can't help. */
   cannotSend(): boolean;
-  /** The session has stopped, or is giving up waiting at exit. */
+  /**
+   * The session has stopped, or is giving up waiting at exit: not merely
+   * because it is still learning whether it syncs.
+   */
   givesUp(): boolean;
   stopped(): boolean;
   /** Attaches `reference` to thread `target`, retried as any command is. */
   attach(reference: string, target: string): Promise<CliResult<unknown>>;
+  /**
+   * A recorded subagent waits for the session's thread: the session
+   * connects, if it may, as it would for a record of its own.
+   */
+  threadNeeded(): void;
   notifyOnce(
     key: string,
     message: string,
     level: 'info' | 'warning' | 'error',
   ): void;
   reportError(context: string, err: unknown): void;
+}
+
+/** A recorded subagent's controller, as the session sees it. */
+export interface LinkedChild {
+  /**
+   * It has records to send and nowhere to send them until the session has a
+   * thread: it has no thread of its own and none to make it under, and it
+   * can still send (it hasn't stopped and its journal can be written).
+   */
+  waitsForSessionThread(): boolean;
 }
 
 export class SubagentLink {
@@ -49,6 +67,11 @@ export class SubagentLink {
    * attached: they get it once it is (`attachFinished`).
    */
   private readonly attaches = new Set<string>();
+  /**
+   * Recorded subagents' controllers that are up, each asked afresh whether
+   * its records wait for the session's thread (`threadWanted`).
+   */
+  private readonly children = new Set<LinkedChild>();
   /** What `/delta status` says about subagents. */
   private info: () => SubagentStatus;
   /**
@@ -85,6 +108,19 @@ export class SubagentLink {
     this.attachFinished();
   }
 
+  /**
+   * A recorded subagent's records wait for the session's thread, read from
+   * the controllers that are up when asked: whether the session connects
+   * for them is the session's to decide, as for a record of its own
+   * (S11.13).
+   */
+  threadWanted(): boolean {
+    for (const child of this.children) {
+      if (child.waitsForSessionThread()) return true;
+    }
+    return false;
+  }
+
   // -------------------------------------------------------------------------
   // For a subagent's controller
 
@@ -94,6 +130,24 @@ export class SubagentLink {
 
   unlisten(listener: () => void): void {
     this.listeners.delete(listener);
+  }
+
+  /** A recorded subagent's controller is up, until `untrack`. */
+  track(child: LinkedChild): void {
+    this.children.add(child);
+  }
+
+  /** The controller has shut down. */
+  untrack(child: LinkedChild): void {
+    this.children.delete(child);
+  }
+
+  /**
+   * A recorded subagent's records wait for the session's thread, which the
+   * session doesn't have: the session is asked to connect, if it may.
+   */
+  askForThread(): void {
+    this.host.threadNeeded();
   }
 
   /**

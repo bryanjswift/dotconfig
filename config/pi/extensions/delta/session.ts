@@ -50,13 +50,15 @@
 //
 // Shutdown keeps the sender and the watch until nothing sendable is left
 // unacknowledged (checked afresh each time round, since a replaced record or
-// a new generation can add records), within `shutdownFlushMs`, giving up at
-// once when waiting can't help (signed out, an error, offline, paused, or
-// never shared). Records waiting for nobody else to be running a turn don't
-// count while the watch reports one running, nor, from `shutdownStateWaitMs`
-// after the wait began, while the thread's state is unreported (`flushable`).
-// Only then does it stop the sender, then the watch and mount. Whatever is
-// left is reported on stderr and sent when the session is resumed.
+// a new generation can add records), and a session without a thread connects
+// until it has one while a recorded subagent waits for it (`threadOwed`),
+// within `shutdownFlushMs`, giving up at once when waiting can't help (signed
+// out, an error, offline, paused, or never shared). Records waiting for
+// nobody else to be running a turn don't count while the watch reports one
+// running, nor, from `shutdownStateWaitMs` after the wait began, while the
+// thread's state is unreported (`flushable`). Only then does it stop the
+// sender, then the watch and mount. Whatever is left is reported on stderr
+// and sent when the session is resumed.
 //
 // A recorded subagent's controller (`subagents.ts`) is this class too. What
 // differs between it and a session's is asked of the controller's role
@@ -656,10 +658,15 @@ export class DeltaSession {
       worktree: () => this.parentWorktree(),
       deltaMissing: () => this.deltaMissing,
       cannotSend: () => GIVE_UP_STATES.has(this.conn),
-      givesUp: () => this.stopped || this.shutdownGivesUp(),
+      // The session's own wait at exit waits for the mode
+      // (`flushForShutdown`), and so do its subagents, unless what is
+      // known without the mode already says that waiting can't help.
+      givesUp: () =>
+        this.stopped || this.shutdownGivesUp({modeUnknown: 'waits'}),
       stopped: () => this.stopped,
       attach: (reference, target) =>
         this.call(() => this.cli.worktreeAttach(reference, target)),
+      threadNeeded: () => this.maybeConnect(),
       notifyOnce: (key, message, level) => this.notifyOnce(key, message, level),
       reportError: (context, err) => this.reportError(context, err),
     });
@@ -1404,12 +1411,18 @@ export class DeltaSession {
     return !!s.threadId && !s.paused && this.mode?.mode === 'manual';
   }
 
+  /**
+   * Connects when the session may and has a reason to: something queued, a
+   * thread to keep up, or a recorded subagent waiting for the thread.
+   */
   private maybeConnect(): void {
     if (!this.mode || !this.sendingAllowed()) return;
     if (this.connectQueued) return;
     if (this.conn === 'connected' && this.sender?.canSend) return;
     if (this.nowFn() < this.nextConnectAt) return;
-    if (this.store.queued === 0 && !this.store.state.threadId) return;
+    if (this.store.queued === 0 && !this.store.state.threadId) {
+      if (!this.threadOwed()) return;
+    }
     this.connectQueued = true;
     void this.serial(
       'Delta connect failed',
@@ -1424,6 +1437,15 @@ export class DeltaSession {
       },
       undefined,
     );
+  }
+
+  /**
+   * The session has no thread, and a recorded subagent's records wait for
+   * it (S11.13). Whether it may connect for them is decided as for its
+   * own records (`sendingAllowed`, `shutdownGivesUp`).
+   */
+  private threadOwed(): boolean {
+    return !this.store.state.threadId && this.link.threadWanted();
   }
 
   /** Creates the thread if needed and starts the watch, sender and mount. */
@@ -3367,8 +3389,9 @@ export class DeltaSession {
 
   /**
    * Waits, until `deadline`, until nothing sendable (everything but held
-   * records) is unacknowledged, connecting first if a connection is due.
-   * Checked afresh each time round: a replaced `idle` or a new generation
+   * records) is unacknowledged and no recorded subagent waits for the
+   * thread, connecting first if a connection is due. Checked afresh each
+   * time round: a replaced `idle` or a new generation
    * adds records. Returns early when waiting can't help. Records waiting for
    * nobody else to be running a turn are waited for only until
    * `shutdownStateWaitMs` from now while the thread's state is unreported.
@@ -3377,15 +3400,24 @@ export class DeltaSession {
     this.stateWaitEnds = this.nowFn() + this.timing.shutdownStateWaitMs;
     const left = () => deadline - this.nowFn();
     if (left() > 0) await raceTimeout(this.modeReady, left(), undefined);
+    // A recorded subagent's records also wait for the thread (S11.13).
+    const done = () => this.flushable() === 0 && !this.threadOwed();
     for (;;) {
-      if (this.flushable() === 0) return;
+      if (done()) return;
       if (left() <= 0 || this.shutdownGivesUp()) return;
       this.maybeConnect();
-      await this.waitUntil(() => this.flushable() === 0, Math.min(50, left()));
+      await this.waitUntil(done, Math.min(50, left()));
     }
   }
 
-  private shutdownGivesUp(): boolean {
+  /**
+   * Waiting at exit can't help. While the mode is unknown the answer is
+   * whatever was decided without it, and then `modeUnknown`: a subagent
+   * waits for the mode as the session's own wait does.
+   */
+  private shutdownGivesUp(
+    options: {modeUnknown: 'gives up' | 'waits'} = {modeUnknown: 'gives up'},
+  ): boolean {
     if (this.journalBroken) return true;
     // A refusal whose mark can't be written holds back every acknowledgement
     // after it; resuming the session sends it again.
@@ -3394,7 +3426,7 @@ export class DeltaSession {
     if (this.role.parentGivesUp()) return true;
     const state = this.store.state;
     if (state.paused && !this.pausePending) return !this.sender;
-    if (!this.mode) return true;
+    if (!this.mode) return options.modeUnknown === 'gives up';
     if (!this.sendingAllowed()) return true;
     if (GIVE_UP_STATES.has(this.conn)) return true;
     if (this.sender && this.sender.consecutiveFailures >= 2) return true;

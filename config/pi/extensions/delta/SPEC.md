@@ -381,6 +381,24 @@ When requirements conflict, the earlier one wins.
   Where nothing is stored, or `null`, the extension makes the map as the
   package does (S11.1). Where something else that isn't a map is stored, no
   subagent of the session is recorded, and S11.11 says so.
+- **S11.13** A session that has no thread yet makes it when a recorded
+  subagent's records need it (S11.1), also when the session has recorded
+  nothing of its own, and as it would for a record of its own: only once
+  it knows that it syncs (L15.18), and never for a subagent that isn't
+  recorded. It doesn't begin to connect for a subagent while it is
+  paused; a connection already under way when `/delta pause` is run can
+  still make the thread. While Delta can't be reached it tries again as
+  S6.2 says. pi's exit waits for the thread and the subagent's records as
+  S6.4 says, also while the session is still learning whether it syncs,
+  unless what the session already knows means waiting can't help: it is
+  paused, its journal can't be written, or a refusal can't be noted in
+  it.
+  A subagent notices a thread the session makes while pi exits up to 50
+  milliseconds late, so its records can be left unsent when the thread
+  comes at the very end of that wait. This holds also for records a
+  subagent left unsent (S11.8). The thread is made without a name, as
+  any session's thread is, and gets its title the way any session's
+  thread does; the session's own records go to the same thread.
 
 ## 12. What the user sees
 
@@ -496,9 +514,10 @@ say that they exist.
   isn't named for their edits (S11.4). An edit a subagent makes while its own
   tool call couldn't be registered with Delta is then attributed to no tool
   call.
-- **L15.14** A subagent started while its parent session has no thread and
-  can't get one (offline throughout) is sent only after the session has been
-  closed and opened again.
+- **L15.14** A subagent started while its parent session has no thread is
+  sent only after the session has been closed and opened again when the
+  session can't get a thread before pi exits (Delta out of reach until
+  then). While pi runs, the session keeps trying to get one (S11.13).
 - **L15.15** While Delta can't be told that a tool call ended (S10.6), edits
   made in the checkout are credited to that call, until Delta can be told or
   pi exits.
@@ -726,7 +745,9 @@ Against the real service, through pi, as of 2026-12-11:
   `zsh`, `ksh` or `mksh`; file sync being started again while the session
   stays connected (S5.6); how long Delta takes to report whether a turn is
   running in the thread once the watch has started, which decides how long
-  pi's exit waits for that report (S6.4); and, on pi 1.9,
+  pi's exit waits for that report (S6.4); a session that has recorded
+  nothing of its own making its thread for a recorded subagent
+  (S11.13); and, on pi 1.9,
   whatever the 1.9.1 entry above doesn't name.
 - **Seen once and not explained:** attaching the checkout to the new thread
   of S6.7 failed straight after the thread was created (Delta answered that
