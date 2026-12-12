@@ -2940,15 +2940,16 @@ export class DeltaSession {
 
   /**
    * Stops a mount the session has let go of, and keeps what it was. Once
-   * shutting down, a `worktree` command under way is waited for only as
-   * long as a process being stopped is.
+   * shutting down, a `worktree` command under way, already signalled by
+   * `cli.close`, is stopped without waiting for it to end by itself.
    */
   private async stopMount(mount: MountManager | undefined): Promise<void> {
     if (!mount) return;
     try {
-      await mount.stop(this.stopped ? this.timing.killGraceMs : undefined);
+      await mount.stop(this.stopped ? 0 : undefined);
     } finally {
-      this.stoppingMounts.delete(mount);
+      // Kept while its process is alive, however `stop` ended.
+      if (!mount.childInfo) this.stoppingMounts.delete(mount);
     }
     this.lastMount = {
       state:

@@ -69,6 +69,18 @@ export interface CaptureCall {
   timeoutMs: number;
 }
 
+/**
+ * Lets whoever starts a one-shot command stop it: once `signal` is aborted,
+ * the command is sent SIGTERM with whatever it started, and SIGKILL if it is
+ * still running `graceMs` later. Its result comes back only once it has
+ * exited, as a non-retryable `stopped` error; one not yet started when the
+ * signal is aborted is never started.
+ */
+export interface OneShotStop {
+  signal: AbortSignal;
+  graceMs: number;
+}
+
 export interface DeltaCli {
   contract(): Promise<CliResult<{min: number; max: number}>>;
   authStatus(): Promise<
@@ -106,18 +118,21 @@ export interface DeltaCli {
     threadId: string,
     emails: readonly string[],
   ): Promise<CliResult<Record<string, unknown>>>;
-  worktreeList(): Promise<CliResult<WorktreeEntry[]>>;
+  worktreeList(stop?: OneShotStop): Promise<CliResult<WorktreeEntry[]>>;
   worktreeCreate(
     root: string,
     organization: string | undefined,
+    stop?: OneShotStop,
   ): Promise<CliResult<{reference: string}>>;
   worktreeAttach(
     reference: string,
     threadId: string,
+    stop?: OneShotStop,
   ): Promise<CliResult<{reference: string}>>;
   worktreeDetach(
     reference: string,
     threadId: string,
+    stop?: OneShotStop,
   ): Promise<CliResult<Record<string, unknown>>>;
   /** Attributes edits made from now on to the call, until `captureStop`. */
   captureStart(
@@ -181,6 +196,11 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
     message: 'stopped: pi is shutting down',
     retryable: false,
   };
+  const abortedError: DeltaError = {
+    code: 'stopped',
+    message: 'stopped: no longer needed',
+    retryable: false,
+  };
 
   const runRaw = (
     args: string[],
@@ -188,16 +208,31 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       timeoutMs: timeout,
       killSignal: 'SIGTERM',
     },
+    stop?: OneShotStop,
   ): Promise<RawResult> =>
     new Promise((resolve) => {
-      if (closed) {
-        resolve({code: null, stdout: '', stderr: '', error: stoppedError});
+      if (closed || stop?.signal.aborted) {
+        const error = closed ? stoppedError : abortedError;
+        resolve({code: null, stdout: '', stderr: '', error});
         return;
       }
       let child: ChildProcess | undefined;
       // Killed at the time limit with whatever it started (`killTree`).
       let timedOut = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      // Stopped by its caller (`OneShotStop`); both cleared once it exits.
+      let aborted = false;
+      let killTimer: ReturnType<typeof setTimeout> | undefined;
+      const onAbort = () => {
+        if (!child) return;
+        const started = child;
+        aborted = true;
+        killTree(started, 'SIGTERM');
+        killTimer = setTimeout(
+          () => killTree(started, 'SIGKILL'),
+          stop?.graceMs ?? 0,
+        );
+      };
       try {
         child = execFile(
           binary,
@@ -208,9 +243,20 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
           },
           (err, stdout, stderr) => {
             clearTimeout(timer);
+            clearTimeout(killTimer);
+            stop?.signal.removeEventListener('abort', onAbort);
             if (child) inflight.delete(child);
             const out = String(stdout ?? '');
             const errText = String(stderr ?? '');
+            if (aborted && err) {
+              resolve({
+                code: null,
+                stdout: out,
+                stderr: errText,
+                error: abortedError,
+              });
+              return;
+            }
             if (closed && err) {
               resolve({
                 code: null,
@@ -275,6 +321,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
         return;
       }
       inflight.add(child);
+      stop?.signal.addEventListener('abort', onAbort, {once: true});
       const started = child;
       timer = setTimeout(() => {
         timedOut = true;
@@ -285,8 +332,9 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
 
   const run = async (
     args: string[],
+    stop?: OneShotStop,
   ): Promise<CliResult<Record<string, unknown>>> => {
-    const raw = await runRaw(args);
+    const raw = await runRaw(args, undefined, stop);
     if (raw.error) return {ok: false, error: raw.error};
     const value = parseJsonOutput(raw.stdout);
     const error = toDeltaError(value);
@@ -320,8 +368,9 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
     args: string[],
     fn: (value: Record<string, unknown>) => T | undefined,
     what: string,
+    stop?: OneShotStop,
   ): Promise<CliResult<T>> => {
-    const r = await run(args);
+    const r = await run(args, stop);
     if (!r.ok) return r;
     const value = fn(r.value);
     if (value === undefined) {
@@ -514,10 +563,10 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
     threadInvite: (threadId, emails) =>
       run(['thread', 'invite', threadId, ...emails]),
 
-    worktreeList: () =>
-      map(['worktree', 'list'], parseWorktreeList, 'worktree list'),
+    worktreeList: (stop) =>
+      map(['worktree', 'list'], parseWorktreeList, 'worktree list', stop),
 
-    worktreeCreate: (root, organization) =>
+    worktreeCreate: (root, organization, stop) =>
       map(
         [
           'worktree',
@@ -530,17 +579,19 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
           return reference ? {reference} : undefined;
         },
         'worktree create',
+        stop,
       ),
 
-    worktreeAttach: (reference, threadId) =>
+    worktreeAttach: (reference, threadId, stop) =>
       map(
         ['worktree', 'attach', reference, '--thread', threadId],
         (v) => ({reference: str(v.reference) ?? reference}),
         'worktree attach',
+        stop,
       ),
 
-    worktreeDetach: (reference, threadId) =>
-      run(['worktree', 'detach', reference, '--thread', threadId]),
+    worktreeDetach: (reference, threadId, stop) =>
+      run(['worktree', 'detach', reference, '--thread', threadId], stop),
 
     captureStart: (call) =>
       capture('start', call, ['--owner-pid', String(call.ownerPid)]),
