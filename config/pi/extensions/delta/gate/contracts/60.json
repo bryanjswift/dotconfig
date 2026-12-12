@@ -1,0 +1,13 @@
+{
+  "issue": 60,
+  "title": "What a stop does around its read of the process table",
+  "require": {
+    "failsOnBase": true,
+    "covers": ["S13.3"]
+  },
+  "waive": {
+    "spec": {
+      "16:added": "This work fixes part of what three entries of section 16 describe (S13.1, S13.2; S13.3, S13.4; S13.3), so those entries can't go whole: each loses the clauses the work makes untrue, and the gate reads a shortened entry as one removed and one added. The waiver is for that and nothing else. An entry may only say less than it did: no shortfall is added that the entry didn't already describe, and the review reads each shortened entry against the code, clause by clause, and each removed clause against a test that fails without the fix."
+    }
+  }
+}
