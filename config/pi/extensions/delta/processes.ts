@@ -162,8 +162,10 @@ export function afterDue(fn: () => void): void {
  * successfully and its output has closed, or with '' once it has ended any
  * other way. At `LOOKUP_MS` + `REAP_MS`, after `afterDue`, it gives up on a
  * `ps` that hasn't ended: it kills it, stops reading from it and lets go of
- * it, so that it no longer keeps pi running, and calls `done` with ''. A
- * `ps` given up on may not have exited yet.
+ * it, so that it no longer keeps pi running, and calls `done` with ''. It
+ * lets go of it in the same way before calling `done` with '' when Node
+ * reports an error while `ps` still runs. A `ps` given up on may not have
+ * exited yet.
  */
 export const readProcessTable: ProcessTableReader = (done, commands) => {
   let ended = false;
@@ -187,20 +189,18 @@ export const readProcessTable: ProcessTableReader = (done, commands) => {
       'ps',
       psArgs(commands),
       {maxBuffer: MAX_TABLE},
-      (err, stdout) => end(err ? '' : String(stdout)),
+      (err, stdout) => {
+        // An error can be reported while `ps` still runs, as when killing
+        // it at the output limit fails.
+        if (err && ps.exitCode === null && ps.signalCode === null) letGo(ps);
+        end(err ? '' : String(stdout));
+      },
     );
     guard = setTimeout(
       () =>
         afterDue(() => {
           if (ended) return;
-          try {
-            ps.kill('SIGKILL');
-            ps.unref();
-            ps.stdout?.destroy();
-            ps.stderr?.destroy();
-          } catch {
-            // given up on anyway
-          }
+          letGo(ps);
           end('');
         }),
       LOOKUP_MS + REAP_MS,
@@ -209,6 +209,26 @@ export const readProcessTable: ProcessTableReader = (done, commands) => {
     end('');
   }
 };
+
+/**
+ * Kills `ps`, stops reading from it and lets go of it, so that it no longer
+ * keeps pi running. Each step is tried whatever the one before did.
+ */
+function letGo(ps: ChildProcess): void {
+  const steps = [
+    () => ps.kill('SIGKILL'),
+    () => ps.unref(),
+    () => ps.stdout?.destroy(),
+    () => ps.stderr?.destroy(),
+  ];
+  for (const step of steps) {
+    try {
+      step();
+    } catch {
+      // given up on anyway
+    }
+  }
+}
 
 /**
  * The process table read synchronously, as `readProcessTable` reads it, or
