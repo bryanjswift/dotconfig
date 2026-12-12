@@ -100,7 +100,7 @@ of that text contradicts the setup.
 session with the user's normal pi setup in a scratch repository. It dispatches
 a subagent that runs `echo` and a signed `git commit`, then reports whether:
 
-- `dispatch` came from `subagents.ts`;
+- `dispatch` came from this checkout's `subagents.ts`;
 - pi-automode checked the subagent's calls (from its decision log);
 - the GPG check blocked the subagent's commit;
 - the parent's classifier still works after the subagent ends.
@@ -111,6 +111,14 @@ reading its own logs. Afterwards, read `report.txt` in the run folder the
 script prints; it exits 0 when passed, 1 when failed and 2 when inconclusive.
 The pi-automode checks need its decision logging (`autoMode.log.enabled`)
 turned on.
+
+pi loads `config/pi` from the `packages` entry in
+`~/.pi/agent/settings.json`, normally the main checkout, whichever checkout
+the script runs from. The report fails when `dispatch` came from another
+checkout. To check a change in a linked worktree, tell the user to run
+`npm ci` in the worktree's `config/pi`, point that entry at it for the run,
+and point it back afterwards; or to run the check from the main checkout
+once the change is there.
 
 The subagent's commands are harmless on purpose. In an earlier version, the
 parent's classifier refused to dispatch a task containing `curl --insecure`.
