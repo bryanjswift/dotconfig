@@ -232,6 +232,17 @@ describe('formatStatus', () => {
     );
   });
 
+  it('says no subagents package was found until a subagent has been seen (S12.2)', () => {
+    const text = formatStatus(snapshot({subagents: {state: 'no_package'}}));
+    assert.ok(
+      text
+        .split('\n')
+        .includes('Subagents: none seen yet (no subagents package found)'),
+      text,
+    );
+    assert.doesNotMatch(text, /not loaded/);
+  });
+
   it('says why subagents are not recorded and what to do about it (S12.2, S12.4)', () => {
     const line = (problem: {message: string; fix?: string}) =>
       formatStatus(snapshot({subagents: {state: 'unavailable', problem}}))
