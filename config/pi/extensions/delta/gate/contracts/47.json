@@ -6,7 +6,8 @@
   },
   "waive": {
     "spec": {
-      "S11.2": "It doesn't say whether a subagent that starts after `/delta pause` is asked for, and before the pause takes effect, is recorded. The owner decided on the issue that it isn't. The requirement gains words that say so, which is what the code already does. Nothing else in it changes. The review reads the new wording against the owner's comment and against the code."
+      "S11.2": "It doesn't say whether a subagent that starts after `/delta pause` is asked for, and before the pause takes effect, is recorded. The owner decided on the issue that it isn't. The requirement gains words that say so, which is what the code already does. Nothing else in it changes. The review reads the new wording against the owner's comment and against the code.",
+      "16:added": "The review of this work found that, before a session knows whether it syncs, whether it was paused is read when a subagent's prompt is submitted and not when its run starts, so a subagent whose prompt pi refused and that is submitted again after `/delta pause` can be recorded. That was so before this work, and the sentence this work adds to S11.2 would be untrue without saying so. Section 16 gains an entry for it, and issue 52 is the fix. Nothing the code does changes."
     }
   }
 }
