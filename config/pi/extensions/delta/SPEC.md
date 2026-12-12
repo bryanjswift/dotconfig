@@ -576,6 +576,76 @@ Kept current until empty. As of 2026-12-12:
   between them doesn't count for that subagent, so one whose run starts
   after the pause can be recorded, and one whose run starts after the resume
   not.
+- **S6.2** When `thread watch` keeps exiting right after it becomes ready,
+  the waits between tries to bring it back don't only grow. Counted from
+  when pi opened the session, from when a watch last stayed up for 30
+  seconds or from the last `/delta resume`, whichever came last, the
+  session answers the watch's first six exits by starting it again while
+  it counts itself connected, after waits that double from half a second
+  to 16 seconds. At the seventh it goes offline, and its tries to
+  reconnect follow waits of their own, which double up to a minute and
+  start from half a second when the session hasn't had to reconnect in
+  that time. Seen only with a stand-in whose watch exits that way.
+- **S12.1** When `thread watch` keeps exiting right after it becomes
+  ready, the footer can show the session as syncing for a moment each time
+  the watch comes back, between showing it not connected: when the session
+  restarts the watch while it counts itself connected, from the restarted
+  watch being ready until its exit is handled; and when a try to reconnect
+  gets as far as connected, from then until the watch's exit is handled.
+  It shows not connected throughout such a moment while the session
+  still counts `thread append` as having lost Delta. Seen only with a
+  stand-in whose watch exits that way.
+- **S13.1, S13.2** pi's exit from a syncing session can wait on Delta
+  beyond `shutdownFlushMs`, and take longer than the wait of S6.4. Before
+  that wait begins, pi waits for the `delta` commands of the captures of
+  tool calls for edit attribution (section 10) to end: those under way,
+  those that end the captures still open, and those that try again the
+  ends still owed from an earlier failure. For one that reaches its time
+  limit pi asks for SIGKILL and goes on waiting until it has ended. After
+  the wait of S6.4, pi waits for the step under way and stops the
+  session's `delta` processes and commands, which can take seconds when
+  one doesn't end as soon as it is asked to. In print and JSON mode, which
+  in pi 1.9.1 end without `process.exit()`, pi also doesn't end while a
+  one-shot `delta` command that shutdown sent only SIGTERM is still
+  running, nor while a read of the process table is still under way after
+  shutdown, such as one begun when shutdown stops again a `thread append`
+  that an earlier stop hadn't finished with, or when a file-sync mount
+  that never became ready, and was still running after its stop, reaches
+  its time limit for becoming ready and is stopped again.
+- **S13.3, S13.4** A `delta` process can outlive the session, with no
+  record left for the next pi. A stop of `thread append`, the watch or the
+  file-sync mount stops waiting after limits of its own, also when the
+  SIGKILL it asked for hasn't been sent yet because the read of the
+  process table that comes before it hasn't returned. Shutdown then stops
+  again a `thread append` that an earlier stop hasn't finished with, but
+  not a watch or a mount whose stop has already begun, and it empties the
+  record of this pi's processes, from which the next pi stops what an
+  earlier one left, whatever is still running. Shutdown sends one-shot
+  `delta` commands only SIGTERM, except the `worktree` commands that a
+  file-sync mount being stopped has under way, whose SIGKILL can likewise
+  be unsent when their stop ends. On an interactive quit pi 1.9.1 exits
+  without waiting for such a read, so a process that ignores SIGTERM can
+  be left running, as can one that doesn't end when it is killed. After
+  `/reload`, the session's new processes can run beside one.
+- **S13.3** pi can signal processes this extension didn't start, once a
+  process ID it holds has passed to another process. To stop a one-shot
+  `delta` command it reads the process table and then signals each process
+  listed under the command's ID. At the command's time limit and at shutdown
+  it doesn't first check that the command is still running; when file sync
+  stops it checks only before the read. If the command has exited and its ID
+  has been reused by the time of the read, those processes are the new
+  one's. What a long-lived child started is signalled again by ID while a
+  process with that ID has the command line it had when found, so one that
+  has taken the ID with the same command line is signalled too. Any ID read
+  from the process table can also be reused before it is signalled. And the
+  record a killed pi leaves can name a `deltaBinary` wrapper script (L15.19)
+  that had already exited while the `delta` it started kept its output open.
+  The next pi signals whatever then has that ID if its command line passes a
+  check that compares only the program or shell script it runs with the
+  configured `deltaBinary`, by file name (by path for a script given as an
+  absolute path), and looks for the recorded command and thread or worktree
+  among its arguments, which a command run by hand can pass; it doesn't
+  check again before it signals.
 
 ## 17. What has been checked against Delta itself
 
