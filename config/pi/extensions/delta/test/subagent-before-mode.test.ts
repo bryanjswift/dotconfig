@@ -388,4 +388,148 @@ describe('a subagent that starts before its session knows its mode', () => {
       await shutdown(parent);
     });
   });
+
+  it('records a subagent that started unpaused although the session was paused before its mode was known, and keeps recording while it stays paused (L15.18, S11.2)', async () => {
+    await withFake(async (fake, sessions) => {
+      const held = heldMode(fake);
+      const parent = startParent(fake, sessions, {
+        detectCheckout: held.detectCheckout,
+      });
+      parentWithRun(parent);
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('Started before the pause');
+      child.answer('Said before the pause');
+      assert.equal(parent.session.pause().message, 'Delta paused.');
+
+      held.release();
+      await parent.session.whenModeReady();
+      assert.equal(parent.session.status().connection, 'paused');
+      // The session sent what it had before the pause, and so has a thread
+      // for the subagent's, which records although the session stays paused.
+      await waitFor(
+        () => said(fake, 'child-1').includes('Said before the pause'),
+        'the subagent’s thread has what it said before the pause',
+      );
+      child.answer('Said while paused');
+      child.settle();
+      await waitFor(
+        () => fake.producer('child-1')?.turn?.status === 'finished',
+        'the subagent’s turn finished',
+      );
+      await childDone(parent);
+
+      assert.deepEqual(said(fake, 'child-1'), [
+        'Started before the pause',
+        'Said before the pause',
+        'Said while paused',
+      ]);
+      const parentThread = parent.session.status().threadId as string;
+      assert.equal(childThreads(fake, parentThread).length, 1);
+      assert.equal(parent.session.status().connection, 'paused');
+      await shutdown(parent);
+    });
+  });
+
+  it('keeps what a subagent started before a pause says in its journal while the session has no thread, and sends it once the session is resumed (L15.18, S11.2)', async () => {
+    await withFake(async (fake, sessions) => {
+      const held = heldMode(fake);
+      // Nothing of the session's own is waiting to be sent, so a pause
+      // leaves it without a thread to put the subagent's under.
+      const parent = startParent(fake, sessions, {
+        detectCheckout: held.detectCheckout,
+      });
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('Started before the pause');
+      assert.equal(parent.session.pause().message, 'Delta paused.');
+
+      held.release();
+      await parent.session.whenModeReady();
+      child.answer('Said while paused');
+      child.settle();
+      // Journalled, not lost; nothing of it reaches Delta while paused.
+      await waitFor(
+        () => stateFiles(fake, 'child-1').length > 0,
+        'the subagent’s journal',
+      );
+      assert.equal(parent.session.status().threadId, undefined);
+      assert.equal(fake.producer('child-1'), undefined);
+
+      assert.equal(parent.session.resume().ok, true);
+      await waitFor(
+        () => fake.producer('child-1')?.turn?.status === 'finished',
+        'the subagent’s turn sent after the resume',
+      );
+      await childDone(parent);
+      assert.deepEqual(said(fake, 'child-1'), [
+        'Started before the pause',
+        'Said while paused',
+      ]);
+      assert.ok(
+        contiguous(childRecords(fake, 'child-1').map((r) => r.sequence)),
+      );
+      await shutdown(parent);
+    });
+  });
+
+  it('records nothing of a subagent that started while the session was paused, though the session is resumed before its mode is known (L15.18, S11.2)', async () => {
+    await withFake(async (fake, sessions) => {
+      const held = heldMode(fake);
+      const parent = startParent(fake, sessions, {
+        detectCheckout: held.detectCheckout,
+      });
+      parentWithRun(parent);
+      assert.equal(parent.session.pause().message, 'Delta paused.');
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('Started while paused');
+      assert.equal(parent.session.resume().ok, true);
+      child.answer('Said after the resume');
+
+      held.release();
+      await parent.session.whenModeReady();
+      assert.notEqual(parent.session.status().connection, 'paused');
+      child.answer('Said once the mode was known');
+      child.settle();
+      await waitFor(
+        () => parent.session.status().connection === 'connected',
+        'the session connected',
+      );
+      await shutdown(parent);
+
+      assertNothingOf(fake, 'child-1');
+      assert.deepEqual(parent.recorder.status(), {
+        state: 'on',
+        recorded: 0,
+        recording: 0,
+        failed: 0,
+        waiting: 0,
+      });
+    });
+  });
+
+  it('records nothing of a subagent that started while a pause was waiting for the session’s run to end (L15.18, S11.2)', async () => {
+    await withFake(async (fake, sessions) => {
+      const held = heldMode(fake);
+      const parent = startParent(fake, sessions, {
+        detectCheckout: held.detectCheckout,
+      });
+      parent.host.idle = false;
+      parent.session.onAgentStart();
+      assert.equal(
+        parent.session.pause().message,
+        'Delta will pause when the current turn finishes.',
+      );
+      const child = new Subagent('child-1', parent.root).load(parent.registry);
+      child.start('Started while the pause was pending');
+
+      held.release();
+      await parent.session.whenModeReady();
+      child.answer('Said once the mode was known');
+      child.settle();
+      parent.host.idle = true;
+      parent.session.onAgentSettled({aborted: false});
+      await shutdown(parent);
+
+      assertNothingOf(fake, 'child-1');
+    });
+  });
 });

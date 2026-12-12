@@ -28,8 +28,12 @@
 // - otherwise nothing: no journal, no state file, no thread later.
 //
 // Its events wait in memory while this session's mode is still being worked
-// out. A run pi resumes keeps the decision it got when it started: recorded
-// when it has state here, not otherwise.
+// out. When its first event comes before that, whether this session is paused
+// or pausing is taken at that first event (`startedPaused`), and whether it
+// syncs once the mode is known: a pause that comes meanwhile doesn't stop the
+// subagent, and a resume doesn't start it. A run pi resumes keeps the
+// decision it got when it started: recorded when it has state here, not
+// otherwise.
 //
 // A recorded subagent gets a controller of its own: a `DeltaSession` with
 // `child` set, under the subagent's pi session ID, with the same records,
@@ -163,6 +167,11 @@ interface Entry {
   decision: 'record' | 'skip' | undefined;
   /** It has state here: how it records was settled when it first started. */
   saved: boolean;
+  /**
+   * Whether this session was paused when the subagent started, kept only for
+   * one that started before the mode was known; otherwise undefined.
+   */
+  startedPaused: boolean | undefined;
   /** From its first prompt. */
   name: string;
   session: DeltaSession | undefined;
@@ -493,6 +502,7 @@ export class SubagentRecorder {
         cwd: ctx.cwd,
         decision: undefined,
         saved: false,
+        startedPaused: this.modeKnown ? undefined : this.options.parent.paused,
         name: prompt ? (deriveTitle(prompt) ?? '') : '',
         session: undefined,
         closing: undefined,
@@ -558,7 +568,7 @@ export class SubagentRecorder {
     try {
       if (this.closed) return;
       if (entry.decision === undefined && this.modeKnown) {
-        const policy = this.options.parent.subagentPolicy();
+        const policy = this.options.parent.subagentPolicy(entry.startedPaused);
         if (policy === undefined) return;
         entry.decision = policy;
       }
@@ -590,7 +600,7 @@ export class SubagentRecorder {
     if (entry.session) return entry.session;
     if (entry.decision === undefined) {
       if (!this.modeKnown) return undefined;
-      const policy = this.options.parent.subagentPolicy();
+      const policy = this.options.parent.subagentPolicy(entry.startedPaused);
       if (policy === undefined) return undefined;
       entry.decision = policy;
     }
@@ -706,6 +716,7 @@ export class SubagentRecorder {
           cwd: this.options.cwd,
           decision: 'record',
           saved: true,
+          startedPaused: undefined,
           name: '',
           session: undefined,
           closing: undefined,

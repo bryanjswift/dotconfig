@@ -314,7 +314,10 @@ When requirements conflict, the earlier one wins.
   thinking, replies, tool calls and results. Two sessions in one pi process
   each record their own subagents.
 - **S11.2** Whether a subagent is recorded is decided when it starts and never
-  changes. Started while its parent session is syncing and not paused, it
+  changes. For one that starts before its session knows whether it syncs
+  (L15.18), whether the session syncs is settled when the session knows, and
+  whether the session was paused is as it was when the subagent started.
+  Started while its parent session is syncing and not paused, it
   records until it finishes, whatever the parent does afterwards, including
   `/delta pause`: a subagent's thread is a separate conversation. Started
   while the parent is paused or not syncing, it records nothing, keeps no
@@ -524,10 +527,13 @@ say that they exist.
   - One with nothing recorded here yet (a new run, or a resumed run that has
     no state here and no earlier message) is not recorded yet. What it says
     is kept in memory, and it has no journal, state file or thread, until
-    the session knows. Then it is recorded, or not, as S11.2 says of the
-    session at that point. When it is, its thread is created as a child of
-    the session's thread once that exists, and what it said is sent in order,
-    once.
+    the session knows. Then it is recorded, or not, as S11.2 says. When it is,
+    its thread is created as a child of the session's thread once that
+    exists, and what it said is sent in order, once. One that started while
+    the session wasn't paused is recorded although the session was paused
+    before it knew. The session sends what came before the pause, so it has a
+    thread unless nothing of its own came before; then what the subagent says
+    stays in its journal, unsent, until the session is resumed.
   - A resumed run that was recorded continues its thread at once, whatever
     the mode turns out to be (S11.5).
   - Its tool calls made in that moment don't wait (S11.7): pi runs the tool
