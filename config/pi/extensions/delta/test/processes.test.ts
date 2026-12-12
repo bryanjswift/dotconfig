@@ -715,6 +715,7 @@ describe('a mount being stopped', () => {
         await held;
         return stopSender(graceMs);
       };
+      let shutdown: Promise<unknown> | undefined;
       let finished = false;
       try {
         // Every append fails as Delta going away does, until the session
@@ -724,7 +725,16 @@ describe('a mount being stopped', () => {
         await waitFor(() => s.mount === undefined, 'the teardown under way');
         assert.ok(alive(mountPid), 'the mount stopped before shutdown');
         assert.ok(alive(watchPid), 'the watch stopped before shutdown');
-        await session.shutdown();
+        // With these timings a correct shutdown takes under 5 s: a kill
+        // grace (300 ms) waiting for the queue, then the watch's stop and
+        // the mount's, which stops a `worktree` command within about 3 s.
+        shutdown = session.shutdown();
+        const returned = await raceTimeout(
+          shutdown.then(() => true),
+          30_000,
+          false,
+        );
+        assert.ok(returned, 'shutdown still waiting for the held teardown');
         assert.equal(alive(mountPid), false, 'the mount outlived shutdown');
         // The watch, let go of with the mount, and every append too: the
         // held teardown has nothing left to stop.
@@ -735,11 +745,14 @@ describe('a mount being stopped', () => {
       } finally {
         release();
         fake.script({});
-        // What the teardown has left to do runs out here, not in the next
-        // test.
-        const rest = (s.opChain as Promise<void>).then(() => true);
+        // What the shutdown and the teardown have left to do runs out
+        // here, not in the next test.
+        const rest = Promise.all([shutdown, s.opChain]).then(() => true);
         finished = await raceTimeout(rest, 10_000, false);
       }
-      assert.ok(finished, 'the held teardown was still running');
+      assert.ok(
+        finished,
+        'the shutdown or the held teardown was still running',
+      );
     }));
 });

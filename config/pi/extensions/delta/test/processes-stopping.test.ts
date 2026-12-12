@@ -70,6 +70,11 @@ async function heldRecord(fake: FakeDelta, session: DeltaSession) {
   );
 }
 
+interface Spawned {
+  kind: 'append' | 'watch';
+  pid: number | undefined;
+}
+
 interface Signal {
   kind: 'append' | 'watch';
   /** `kill` is how a stop signals; `killNow`, how the exit backstop does. */
@@ -80,13 +85,15 @@ interface Signal {
 /**
  * The CLI a session in the fake's checkout builds for itself, except that
  * each signal it sends a `thread append` or `thread watch` is first added
- * to `log`, and then sent only while `withheld` doesn't hold it back.
+ * to `log`, and then sent only while `withheld` doesn't hold it back. Each
+ * append and watch it starts is added to `spawned`, in the order started.
  */
 function withholdingCli(
   fake: FakeDelta,
   withheld: (signal: Signal) => boolean,
-  log: Signal[] = [],
+  options: {log?: Signal[]; spawned?: Spawned[]} = {},
 ): DeltaCli {
+  const {log = [], spawned = []} = options;
   const config = testConfig(fake);
   const cli = createDeltaCli({
     binary: config.deltaBinary,
@@ -95,8 +102,9 @@ function withholdingCli(
     participateName: config.participateName,
     cwd: fake.root,
   });
-  const wrap = (kind: Signal['kind'], child: LineChild): LineChild =>
-    new Proxy(child, {
+  const wrap = (kind: Signal['kind'], child: LineChild): LineChild => {
+    spawned.push({kind, pid: child.pid});
+    return new Proxy(child, {
       get(target, key) {
         if (key === 'kill' || key === 'killNow') {
           return (signal: NodeJS.Signals = 'SIGTERM') => {
@@ -109,6 +117,7 @@ function withholdingCli(
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
+  };
   return {
     ...cli,
     spawnAppend: (threadId, externalId, handlers) =>
@@ -120,54 +129,69 @@ function withholdingCli(
 
 /**
  * A mounted session paused while the sender's stop is held: the teardown
- * has let go of the sender and the watch, and waits for the sender's stop,
- * which waits for `release` before it begins. Only that first call to
- * `stop` is held.
+ * has let go of the sender and the watch, and waits for the sender's stop.
+ * Every call to `stop` waits for `hold.release`, which is set before
+ * anything here can fail, so the caller can always release it.
  */
-async function pausedWhileHeld(fake: FakeDelta, sessions: DeltaSession[]) {
+async function pausedWhileHeld(
+  fake: FakeDelta,
+  sessions: DeltaSession[],
+  hold: {release: () => void},
+) {
   const {session, host} = await mounted(fake, sessions, {
     timing: {...CAPTURE_TIMING, shutdownFlushMs: 0},
   });
   const s = inside(session);
-  const appendPid = s.sender.pid as number;
-  const watchPid = s.watch.pid as number;
-  let release = () => {};
   const held = new Promise<void>((r) => {
-    release = r;
+    hold.release = r;
   });
   const sender = s.sender;
   const stop = sender.stop.bind(sender);
   let calls = 0;
   sender.stop = async (graceMs?: number) => {
-    if (calls++ === 0) await held;
+    calls++;
+    await held;
     return stop(graceMs);
   };
+  const appendPid = sender.pid as number;
+  const watchPid = s.watch.pid as number;
   pause(session, host);
   await waitFor(() => calls > 0, 'the teardown stopping the sender');
   assert.equal(s.sender, undefined);
   assert.equal(s.watch, undefined);
-  return {session, appendPid, watchPid, release};
+  return {session, appendPid, watchPid};
 }
 
 /**
- * Shuts `session` down; then lets the held teardown go on and waits for it
- * to end, so that what it has left to do doesn't run into the next test.
+ * Shuts `session` down while the teardown is held, and runs `check` once
+ * shutdown has returned; then releases the hold and waits for the shutdown
+ * and the teardown to end, so that nothing runs into the next test. With
+ * these timings a correct shutdown takes under 5 s: a kill grace (300 ms)
+ * waiting for the queue, then a kill grace and about a second for each of
+ * the sender and the watch, alongside the mount's stop, which stops a
+ * `worktree` command within about 3 s.
  */
 async function shutDownWhileHeld(
   session: DeltaSession,
   release: () => void,
   check: () => void,
 ): Promise<void> {
+  const shutdown = session.shutdown().then(() => true);
   let finished = false;
   try {
-    await session.shutdown();
+    const returned = await raceTimeout(shutdown, 30_000, false);
+    assert.ok(returned, 'shutdown still waiting for the held teardown');
     check();
   } finally {
     release();
-    const rest = (inside(session).opChain as Promise<void>).then(() => true);
-    finished = await raceTimeout(rest, 10_000, false);
+    const rest = Promise.all([shutdown, inside(session).opChain]);
+    finished = await raceTimeout(
+      rest.then(() => true),
+      10_000,
+      false,
+    );
   }
-  assert.ok(finished, 'the held teardown was still running');
+  assert.ok(finished, 'the shutdown or the held teardown was still running');
 }
 
 describe('a sender being stopped', () => {
@@ -272,16 +296,19 @@ describe('a sender being stopped', () => {
 
   it('is stopped by a shutdown that can no longer wait for the step stopping it (S13.3)', () =>
     withFake(async (fake, sessions) => {
+      const hold = {release: () => {}};
       try {
-        const {session, appendPid, release} = await pausedWhileHeld(
+        const {session, appendPid} = await pausedWhileHeld(
           fake,
           sessions,
+          hold,
         );
         assert.ok(alive(appendPid), 'the append exited');
-        await shutDownWhileHeld(session, release, () =>
+        await shutDownWhileHeld(session, hold.release, () =>
           assert.equal(alive(appendPid), false, 'the append outlived shutdown'),
         );
       } finally {
+        hold.release();
         await killAll(fake);
       }
     }));
@@ -359,7 +386,7 @@ describe('a watch being stopped', () => {
         const cli = withholdingCli(
           fake,
           (sig) => withholding && sig.kind === 'watch' && sig.how === 'kill',
-          log,
+          {log},
         );
         const {session, host} = await mounted(fake, sessions, {
           timing: {...CAPTURE_TIMING, killGraceMs: 30_000},
@@ -383,18 +410,17 @@ describe('a watch being stopped', () => {
 
   it('is stopped by a shutdown that can no longer wait for the step stopping it (S13.3)', () =>
     withFake(async (fake, sessions) => {
+      const hold = {release: () => {}};
       try {
         // The teardown stops the sender before the watch: holding that
         // stop holds the teardown, with the watch let go of.
-        const {session, watchPid, release} = await pausedWhileHeld(
-          fake,
-          sessions,
-        );
+        const {session, watchPid} = await pausedWhileHeld(fake, sessions, hold);
         assert.ok(alive(watchPid), 'the watch exited');
-        await shutDownWhileHeld(session, release, () =>
+        await shutDownWhileHeld(session, hold.release, () =>
           assert.equal(alive(watchPid), false, 'the watch outlived shutdown'),
         );
       } finally {
+        hold.release();
         await killAll(fake);
       }
     }));
@@ -406,9 +432,11 @@ describe('a watch being stopped', () => {
         // A watch that never becomes ready, and that the stop its time
         // limit begins can't reach.
         fake.script({watchReadyDelayMs: 600_000});
+        const spawned: Spawned[] = [];
         const cli = withholdingCli(
           fake,
           (sig) => withholding && sig.kind === 'watch' && sig.how === 'kill',
+          {spawned},
         );
         const {session} = privateSession(fake, sessions, {
           timing: {
@@ -419,12 +447,9 @@ describe('a watch being stopped', () => {
           cli,
         });
         assert.equal(await session.connect(), false);
-        await waitFor(
-          () => fake.state().pids.watch.length > 0,
-          'the watch started',
-        );
-        const pid = fake.state().pids.watch[0] as number;
-        assert.ok(alive(pid), 'the watch exited');
+        // The first try's watch: a reconnection may have started another.
+        const pid = spawned.find((p) => p.kind === 'watch')?.pid as number;
+        assert.ok(pid && alive(pid), 'the watch exited');
         assert.ok(listed(fake, pid), left('watch', fake));
       } finally {
         withholding = false;
