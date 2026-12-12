@@ -1,0 +1,8 @@
+{
+  "issue": 46,
+  "title": "A subagent's records wait when its session has said nothing of its own",
+  "require": {
+    "failsOnBase": true,
+    "covers": ["S11.1"]
+  }
+}
