@@ -180,8 +180,7 @@ export class ThreadWatch {
         resolve(r);
       };
       this.readyWaiter = settle;
-      // Cleared by `settle`, which the child's exit always reaches; `stop`
-      // kills the child, so it never outlives the watch.
+      // Cleared by `settle`, which the child's exit and `stop` reach.
       const timer = setTimeout(() => {
         settle({
           ok: false,
@@ -234,12 +233,21 @@ export class ThreadWatch {
   }
 
   /**
-   * `stopChild`. Every call waits for the stop the first began. The child
-   * stays (`pid`, `killNow`) until it has exited, also when it outlives the
-   * stop.
+   * `stopChild`. Every call waits for the stop the first began. A `start`
+   * still waiting for `ready` ends at once with a `stopped` error, its timer
+   * cleared, also when the child's output stays open. The child stays
+   * (`pid`, `killNow`) until it has exited, also when it outlives the stop.
    */
   stop(graceMs: number): Promise<void> {
     this.stopping = true;
+    this.readyWaiter?.({
+      ok: false,
+      error: {
+        code: 'stopped',
+        message: 'stopped: the watch is stopping',
+        retryable: false,
+      },
+    });
     this.stopped ??= stopChild(this.child, graceMs);
     return this.stopped;
   }

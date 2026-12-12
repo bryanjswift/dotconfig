@@ -15,10 +15,16 @@ import {
   toDeltaError,
 } from './delta-output.ts';
 import {
+  afterDue,
   cwdMissing,
-  killTree,
   type LineChild,
   type LineHandlers,
+  Lookup,
+  type ProcessTableReader,
+  readProcessTable,
+  signalCommand,
+  signalCommandNow,
+  sleep,
   spawnLineChild,
 } from './processes.ts';
 
@@ -72,7 +78,9 @@ export interface CaptureCall {
 /**
  * Lets whoever starts a one-shot command stop it: once `signal` is aborted,
  * the command is sent SIGTERM with whatever it started, and SIGKILL if it
- * has not exited `graceMs` later. Its result, a non-retryable `stopped`
+ * has not exited `graceMs` after the abort. The grace runs while SIGTERM
+ * waits for its read of the process table, so after a slow read SIGKILL
+ * can follow SIGTERM at once. Its result, a non-retryable `stopped`
  * error unless it succeeded meanwhile, comes back once `execFile` reports
  * its end, which is after it has exited. One not yet started when the
  * signal is aborted is never started.
@@ -80,6 +88,16 @@ export interface CaptureCall {
 export interface OneShotStop {
   signal: AbortSignal;
   graceMs: number;
+  /**
+   * Called as a command still running is told to stop, with what resolves
+   * once the last signal the stop asks for has been sent, or is no longer
+   * needed because the command has exited. Each signal waits at most
+   * `LOOKUP_MS` for the read of the process table, so that is within
+   * max(`graceMs`, `LOOKUP_MS`) + `LOOKUP_MS`. It is called as the abort
+   * is dispatched: an exception it throws is caught, but what it returns
+   * isn't looked at, so a promise it returns that rejects isn't handled.
+   */
+  onStopping?(sent: Promise<void>): void;
 }
 
 export interface DeltaCli {
@@ -160,6 +178,17 @@ export interface DeltaCli {
    * shutdown: their results come back as a non-retryable `stopped` error.
    */
   close(): void;
+  /**
+   * Resolves once no read of the process table that a signal from here
+   * began is under way, or `withinMs` from now and then `afterDue`,
+   * whichever is first. `readProcessTable` gives up on a read `LOOKUP_MS`
+   * + `REAP_MS` after it began, also after `afterDue`, and the deadline's
+   * own wait is queued after any such give-up that is due with it; so with
+   * that as `withinMs` it waits for every such read begun before it. One
+   * begun later may still be under way when it resolves. For shutdown,
+   * once it has stopped everything.
+   */
+  readsEnded(withinMs: number): Promise<void>;
 }
 
 export interface CliOptions {
@@ -170,6 +199,13 @@ export interface CliOptions {
   cwd?: string;
   /** Per one-shot command. */
   timeoutMs?: number;
+  /** How the process table is read; `readProcessTable` unless a test says. */
+  processTable?: ProcessTableReader;
+  /**
+   * How long a one-shot command's signal waits for its read of the process
+   * table; `LOOKUP_MS` unless a test says.
+   */
+  lookupMs?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -191,6 +227,29 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
 
   // One-shot commands in flight, so shutdown can stop them.
   const inflight = new Set<ChildProcess>();
+  // Reads of the process table under way, so shutdown can wait for them.
+  const reads = new Set<Promise<void>>();
+  const readTable = options.processTable ?? readProcessTable;
+  const read: ProcessTableReader = (done, commands) => {
+    let end = () => {};
+    const reading = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    reads.add(reading);
+    let ended = false;
+    const finish = (table: string) => {
+      if (ended) return;
+      ended = true;
+      reads.delete(reading);
+      end();
+      done(table);
+    };
+    try {
+      readTable(finish, commands);
+    } catch {
+      finish('');
+    }
+  };
   let closed = false;
   const stoppedError: DeltaError = {
     code: 'stopped',
@@ -218,23 +277,33 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
         return;
       }
       let child: ChildProcess | undefined;
-      // Killed at the time limit with whatever it started (`killTree`).
+      // Signalled with whatever it started, found by reading the process
+      // table (`signalCommand`) one read at a time.
+      const lookup = new Lookup(read, false, options.lookupMs);
+      // Killed at the time limit; cleared once it ends.
       let timedOut = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      // Stopped by its caller (`OneShotStop`); both cleared once it exits.
+      // Stopped by its caller (`OneShotStop`). `ended` ends the grace
+      // before SIGKILL once it has exited, clearing its timer.
       let aborted = false;
-      let killTimer: ReturnType<typeof setTimeout> | undefined;
-      // Not sent to one that has exited: its PID may be another's by then.
-      const exited = (c: ChildProcess) =>
-        c.exitCode !== null || c.signalCode !== null;
+      const ended = new AbortController();
       const onAbort = () => {
-        if (!child || exited(child)) return;
+        if (!child || child.exitCode !== null || child.signalCode !== null) {
+          return;
+        }
         const started = child;
         aborted = true;
-        killTree(started, 'SIGTERM');
-        killTimer = setTimeout(() => {
-          if (!exited(started)) killTree(started, 'SIGKILL');
-        }, stop?.graceMs ?? 0);
+        const grace = sleep(stop?.graceMs ?? 0, ended.signal);
+        const sent = signalCommand(started, 'SIGTERM', lookup)
+          .then(() => grace)
+          .then(() => signalCommand(started, 'SIGKILL', lookup))
+          .catch(() => {});
+        try {
+          stop?.onStopping?.(sent);
+        } catch {
+          // never escape: this runs as the abort is dispatched. Only a
+          // throw: what the hook returns isn't looked at.
+        }
       };
       try {
         child = execFile(
@@ -246,7 +315,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
           },
           (err, stdout, stderr) => {
             clearTimeout(timer);
-            clearTimeout(killTimer);
+            ended.abort();
             stop?.signal.removeEventListener('abort', onAbort);
             if (child) inflight.delete(child);
             const out = String(stdout ?? '');
@@ -328,7 +397,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       const started = child;
       timer = setTimeout(() => {
         timedOut = true;
-        killTree(started, limit.killSignal);
+        void signalCommand(started, limit.killSignal, lookup).catch(() => {});
       }, limit.timeoutMs);
       timer.unref?.();
     });
@@ -448,6 +517,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       options.cwd,
       withStdin,
       handlers,
+      read,
     );
 
   return {
@@ -604,8 +674,25 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
 
     close() {
       closed = true;
-      for (const child of inflight) killTree(child, 'SIGTERM', true);
+      for (const child of inflight) signalCommandNow(child, 'SIGTERM');
       inflight.clear();
+    },
+
+    readsEnded(withinMs) {
+      let over = false;
+      const drained = (async () => {
+        while (reads.size > 0 && !over) await Promise.all(reads);
+      })();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      // After `afterDue`, as a reader's own give-up is, so that one due at
+      // the same moment has run first.
+      const deadline = new Promise<void>((resolve) => {
+        timer = setTimeout(() => afterDue(resolve), withinMs);
+      });
+      return Promise.race([drained, deadline]).finally(() => {
+        over = true;
+        clearTimeout(timer);
+      });
     },
 
     spawnAppend: (threadId, externalId, handlers) =>

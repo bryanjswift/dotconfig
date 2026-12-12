@@ -102,7 +102,8 @@ check, following the specification's sections: `activation` (3 and 4);
 `subagent-before-mode`, `subagent-refused-prompt`, `subagent-recording`,
 `subagent-registry`, `subagent-runs`, `subagent-tool-calls` and
 `subagent-leftovers` (11);
-`footer` (12); `processes` and `processes-stopping` (13). `config`,
+`footer` (12); `processes`, `processes-stopping`, `processes-lookup` and
+`processes-shutdown` (13). `config`,
 `records`, `store`, `lock`, `housekeeping`, `inbox`, `mount`, `render`,
 `slash` and `index` test the module of that name, whichever sections it
 serves. A requirement can have tests in more than one file, so search
