@@ -43,6 +43,7 @@ tool's own `--help` output are fine to use.
 | `cli.ts`                | Running `delta`: its commands, and stopping the one-shot ones at their time limits.        |
 | `delta-output.ts`       | Reading what `delta` prints, including its errors.                                         |
 | `processes.ts`          | Long-lived children, stopping a process with whatever it started, and timers.              |
+| `stopping.ts`           | Senders, watches and mounts a session has let go of and is still stopping.                 |
 | `config.ts`             | Settings from `delta.json`, each documented where it is defined.                           |
 | `slash.ts`, `render.ts` | The `/delta` command and the block that shows others' activity.                            |
 | `test/`                 | Tests, and `fake-delta.mjs`, a stand-in for the `delta` tool.                              |

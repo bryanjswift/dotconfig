@@ -87,7 +87,8 @@ export function parseReceipt(value: unknown): Receipt | undefined {
 
 export class Sender {
   private readonly cli: DeltaCli;
-  private readonly threadId: string;
+  /** The thread in the child's arguments. */
+  readonly threadId: string;
   private readonly externalId: string;
   private readonly source: RecordSource;
   private readonly hooks: SenderHooks;
@@ -106,6 +107,8 @@ export class Sender {
   /** Ends `down` for a child that has nothing to send; cleared when it exits. */
   private settleTimer: ReturnType<typeof setTimeout> | undefined;
   private stopping = false;
+  /** `stop`'s work, once begun. */
+  private stopped: Promise<void> | undefined;
 
   constructor(options: {
     cli: DeltaCli;
@@ -297,13 +300,38 @@ export class Sender {
     }, delayMs);
   }
 
-  /** Closes stdin so the child exits after its last receipt; kills it if it doesn't. */
-  async stop(graceMs = this.timing.killGraceMs): Promise<void> {
+  /**
+   * Closes stdin so the child exits after its last receipt; if it hasn't
+   * within `graceMs`, `stopChild`. Every call waits for the stop the first
+   * began. The child stays (`pid`, `killNow`) until it has exited, also
+   * when it outlives the stop.
+   */
+  stop(graceMs = this.timing.killGraceMs): Promise<void> {
+    this.halt();
+    this.stopped ??= this.stopNow(graceMs);
+    return this.stopped;
+  }
+
+  /**
+   * `stopChild` now, without waiting for the child to finish reading: for
+   * shutdown, which can no longer wait for a `stop` another step began. The
+   * child stays as with `stop`.
+   */
+  stopAtOnce(graceMs = this.timing.killGraceMs): Promise<void> {
+    this.halt();
+    return stopChild(this.child, graceMs);
+  }
+
+  /** From now on nothing is started again, nor counted as reaching Delta. */
+  private halt(): void {
     this.stopping = true;
     clearTimeout(this.restartTimer);
     this.restartTimer = undefined;
     clearTimeout(this.settleTimer);
     this.settleTimer = undefined;
+  }
+
+  private async stopNow(graceMs: number): Promise<void> {
     const child = this.child;
     if (!child) return;
     child.endInput();
@@ -313,6 +341,5 @@ export class Sender {
       false,
     );
     if (!exited) await stopChild(child, graceMs);
-    this.child = undefined;
   }
 }
