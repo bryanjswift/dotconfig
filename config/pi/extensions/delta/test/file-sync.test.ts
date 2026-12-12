@@ -170,18 +170,19 @@ describe('a mount that fails', () => {
       fake.script({mountFailTimes: FAST_TIMING.maxConsecutiveFailures + 4});
       const {session, host} = privateSession(fake, sessions);
       simpleRun(session, host, 'a question', 'an answer');
-      await waitFor(
-        () => session.status().mount.state === 'failed',
-        'the mount gave up',
-      );
+      const notes = () => host.notes.filter((n) => /file sync/.test(n.message));
+      // Giving up shows a notice, which stays: the mount's `failed` lasts
+      // only until it is started again, `retryBaseMs` later. Both waits run
+      // `delta` many times, one start after another.
+      await waitFor(() => notes().length > 0, 'the mount gave up', 15_000);
       await waitFor(
         () => session.status().mount.state === 'mounted',
         'the mount started again',
+        15_000,
       );
       assert.equal(footer(host), 'Δ●');
-      const notes = host.notes.filter((n) => /file sync/.test(n.message));
-      assert.equal(notes.length, 1, JSON.stringify(host.notes));
-      assert.match(notes[0]?.message ?? '', /pi keeps trying/);
+      assert.equal(notes().length, 1, JSON.stringify(host.notes));
+      assert.match(notes()[0]?.message ?? '', /pi keeps trying/);
     }));
 
   it('waits the shortest time again before starting file sync after /delta resume (S5.6, S9.4)', () =>
