@@ -9,6 +9,7 @@ import {describe, it} from 'node:test';
 import {createDeltaCli, type DeltaCli} from '../cli.ts';
 import type {DeltaSession} from '../session.ts';
 import {formatStatus} from '../slash.ts';
+import {parseWatchEvent} from '../watch.ts';
 import {
   connected,
   contiguous,
@@ -164,6 +165,8 @@ interface Decision {
   tried: boolean;
   /** `thread watch` launches since its timer ran and before the next's. */
   launches: number;
+  /** The last of those launches exited before it had said it was ready. */
+  unready: boolean;
 }
 
 /** A clock for a session's `now` that keeps the time it last gave. */
@@ -196,8 +199,8 @@ const LAST_TRY_MS = 30_000;
  * what it decides each time, until it has decided on `reconnects`
  * reconnects and has had to start each of their timers, and until it has
  * then tried the last of them and launched its watch. Everything is seen on
- * the session's side, so nothing but the test's own waits depends on how
- * long `delta` takes to start:
+ * the session's side, so that a `delta` that is slow to start only makes
+ * the test's own waits longer:
  *
  * - Each decision is the handle the session keeps of the timer for its
  *   wait (`watchRestartTimer`, `reconnectTimer`), with the `setTimeout`
@@ -212,12 +215,18 @@ const LAST_TRY_MS = 30_000;
  * when it ran, and each launch beyond the first since a decision's timer
  * ran, or before any had. Each restart and reconnect here leads to exactly
  * one, and the last wait is for the last one's: a restart starts the
- * watch, and a reconnect's try reaches it, as no `delta` command fails in
- * this fixture. The session rightly launches another when a watch misses
- * its readiness limit (`slowLimits` puts that past these waits), when it
- * replaces a stale watch (after somebody else takes over a turn, which
- * nobody does here), and when Delta has more of the session than it knows
- * of (nothing else writes the thread here).
+ * watch, and a reconnect's try reaches it, unless a `delta` command fails,
+ * which nothing here asks the stand-in to do. A stand-in starved of the
+ * processor can still fail by itself (it breaks a lock on its state that
+ * has been held for two seconds, and a command is stopped at its time
+ * limit). A watch that exits before it has said it is ready is rightly
+ * started again: a launch that follows such an exit is listed as the
+ * stand-in's failure, not as the session's. A try that doesn't reach the
+ * watch ends in the last wait. The session rightly launches another when a
+ * watch misses its readiness limit (`slowLimits` puts that past these
+ * waits), when it replaces a stale watch (after somebody else takes over a
+ * turn, which nobody does here), and when Delta has more of the session
+ * than it knows of (nothing else writes the thread here).
  *
  * `timing` must make the session wait for its watch to become ready, and
  * keep its count of failures (`stableMs`), for longer than these waits
@@ -233,7 +242,8 @@ async function followWatchExits(
   return recordTimers(async (calls) => {
     const list: Decision[] = [];
     const problems: string[] = [];
-    let firstLaunches = 0;
+    // The first connection's launches, counted as a decision's are.
+    const first = {launches: 0, unready: false};
     const config = testConfig(fake);
     const real = createDeltaCli({
       binary: config.deltaBinary,
@@ -249,22 +259,37 @@ async function followWatchExits(
         if (d?.timer?.entered) d.tried = true;
         return real.authStatus();
       },
-      spawnWatch: (...args) => {
+      spawnWatch: (threadId, externalId, handlers) => {
         let last: Decision | undefined;
         for (const d of list) {
           if (d.timer?.entered && d.timer.order > (last?.timer?.order ?? 0)) {
             last = d;
           }
         }
-        const n = last ? ++last.launches : ++firstLaunches;
+        const since = last ?? first;
+        const n = ++since.launches;
         if (n > 1) {
+          const when = last
+            ? `since ${last.name}'s timer ran`
+            : 'before any restart or reconnect began';
           problems.push(
-            last
-              ? `watch launch ${n} since ${last.name}'s timer ran`
-              : `watch launch ${n} before any restart or reconnect began`,
+            since.unready
+              ? `the stand-in's watch exited before it was ready (launch ${n - 1} ${when}): the stand-in failed, not the session`
+              : `watch launch ${n} ${when}`,
           );
         }
-        return real.spawnWatch(...args);
+        since.unready = false;
+        let ready = false;
+        return real.spawnWatch(threadId, externalId, {
+          onJson: (value) => {
+            if (parseWatchEvent(value)?.type === 'ready') ready = true;
+            handlers.onJson(value);
+          },
+          onExit: (exit) => {
+            if (!ready) since.unready = true;
+            handlers.onExit(exit);
+          },
+        });
       },
     };
     const clock = sessionClock();
@@ -293,6 +318,7 @@ async function followWatchExits(
         queued: undefined,
         tried: false,
         launches: 0,
+        unready: false,
       };
       list.push(d);
       if (!timer) return;
