@@ -16,11 +16,14 @@ import {type DeltaSession, realProcessOps} from '../session.ts';
 import type {ChildRecord} from '../store.ts';
 import {
   alive,
+  call,
+  captured,
   connected,
   drained,
   FAST_TIMING,
   type FakeDelta,
   inside,
+  mounted,
   newSession,
   privateSession,
   REPO_CHECKOUT,
@@ -550,6 +553,123 @@ exit 0
         assert.ok(!existsSync(w.finished), 'the child went on running');
       } finally {
         w.cleanup();
+      }
+    }));
+});
+
+describe('a mount being stopped', () => {
+  /** The session's children, as its state file records them. */
+  const children = (fake: FakeDelta): ChildRecord[] =>
+    (stateFile(fake).owner as {children: ChildRecord[]} | undefined)
+      ?.children ?? [];
+
+  /** A `thread capture` held by the `held` switch has started. */
+  const stopHeld = (fake: FakeDelta) =>
+    fake.oneshotPids().some((p) => p.command === 'thread capture');
+
+  /**
+   * A mounted session in a run with a tool call captured, paused once the
+   * run settles. Returns once the pause has let go of the mount and waits
+   * for the call's capture to end, which the stand-in holds until its
+   * script changes.
+   */
+  async function pausedWhileStopping(
+    fake: FakeDelta,
+    sessions: DeltaSession[],
+  ): Promise<{session: DeltaSession; mountPid: number}> {
+    const {session, host} = await mounted(fake, sessions);
+    const mountPid = inside(session).mount.pid as number;
+    await session.onToolCall(call('a'));
+    assert.ok(captured(fake, 'a')?.startedAt, 'the capture started');
+    fake.script({held: {'thread capture': true}});
+    assert.equal(session.pause().ok, true);
+    host.idle = true;
+    session.onAgentSettled({aborted: false});
+    await waitFor(
+      () => inside(session).mount === undefined && stopHeld(fake),
+      'the pause waiting for the capture to end',
+    );
+    return {session, mountPid};
+  }
+
+  it('stays among the session’s recorded children until it has stopped (S13.3)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, mountPid} = await pausedWhileStopping(fake, sessions);
+        // The watch exiting makes the session record its children again.
+        const watchPid = inside(session).watch.pid as number;
+        process.kill(watchPid, 'SIGKILL');
+        await waitFor(
+          () => !children(fake).some((c) => c.pid === watchPid),
+          'the children recorded without the watch',
+        );
+        assert.ok(
+          children(fake).some((c) => c.kind === 'mount' && c.pid === mountPid),
+          JSON.stringify(children(fake)),
+        );
+        fake.script({});
+        await waitFor(() => !alive(mountPid), 'the mount stopped');
+        await waitFor(
+          () => !children(fake).some((c) => c.kind === 'mount'),
+          'the children recorded without the mount',
+        );
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('is killed by the exit backstop (S13.3)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, mountPid} = await pausedWhileStopping(fake, sessions);
+        // What runs when pi's process exits without shutting down.
+        session.killProcessesNow();
+        // The pause still waits for the capture, so only the backstop can
+        // have stopped it.
+        await waitFor(() => !alive(mountPid), 'the mount killed');
+        assert.ok(stopHeld(fake));
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('is stopped by a shutdown that can no longer wait for the step stopping it (S13.3)', () =>
+    withFake(async (fake, sessions) => {
+      // An append that outlasts its stop's grace twice over: it holds a
+      // record past the end of its input, and ignores SIGTERM.
+      fake.script({appendIgnoreTerm: true});
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {...FAST_TIMING, killGraceMs: 1000, shutdownFlushMs: 0},
+      });
+      simpleRun(session, host, 'a question', 'an answer');
+      await waitFor(
+        () =>
+          session.status().mount.state === 'mounted' &&
+          session.status().queued === 0,
+        'mounted and sent',
+      );
+      const mountPid = inside(session).mount.pid as number;
+      const appendPid = inside(session).sender.pid as number;
+      try {
+        fake.script({appendIgnoreTerm: true, receiptsHeld: true});
+        simpleRun(session, host, 'held', 'by the append');
+        // As going offline or an error does: the teardown lets go of the
+        // mount first, and stops it only once the append has stopped.
+        inside(session).queueTeardown();
+        await waitFor(
+          () => inside(session).mount === undefined,
+          'the teardown under way',
+        );
+        await session.shutdown();
+        assert.equal(alive(mountPid), false, 'the mount outlived shutdown');
+        assert.deepEqual(children(fake), []);
+      } finally {
+        fake.script({});
+        try {
+          process.kill(appendPid, 'SIGKILL');
+        } catch {
+          // gone
+        }
       }
     }));
 });

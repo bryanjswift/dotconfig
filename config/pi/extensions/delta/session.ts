@@ -496,6 +496,12 @@ export class DeltaSession {
   private sender: Sender | undefined;
   private watch: ThreadWatch | undefined;
   private mount: MountManager | undefined;
+  /**
+   * Mounts let go of and not yet stopped: their processes are still listed,
+   * killed at exit and stopped by shutdown, though `mount` no longer names
+   * them, which says only what file sync is doing now.
+   */
+  private readonly stoppingMounts = new Set<MountManager>();
   private lastMount: {state: MountState; reason: string | undefined} = {
     state: 'off',
     reason: undefined,
@@ -610,7 +616,8 @@ export class DeltaSession {
   private readonly exitBackstop = () => {
     // With whatever each started (a wrapper script's `delta`), listed with
     // `ps` only for a child still there.
-    for (const part of [this.sender, this.watch, this.mount]) {
+    const mounts = [this.mount, ...this.stoppingMounts];
+    for (const part of [this.sender, this.watch, ...mounts]) {
       try {
         part?.killNow();
       } catch {
@@ -2865,13 +2872,15 @@ export class DeltaSession {
     if (appendPid && threadId) {
       children.push({pid: appendPid, kind: 'append', target: threadId});
     }
-    const mounted = this.mount?.childInfo;
-    if (mounted) {
-      children.push({
-        pid: mounted.pid,
-        kind: 'mount',
-        target: mounted.reference,
-      });
+    for (const mount of [this.mount, ...this.stoppingMounts]) {
+      const mounted = mount?.childInfo;
+      if (mounted) {
+        children.push({
+          pid: mounted.pid,
+          kind: 'mount',
+          target: mounted.reference,
+        });
+      }
     }
     this.store.state.owner = {pid: this.pid, children};
     this.save();
@@ -2879,10 +2888,10 @@ export class DeltaSession {
 
   /** Stops the sender first (its last receipts arrive), then watch and mount. */
   private async teardownNow(): Promise<void> {
-    const {sender, watch, mount} = this;
+    const {sender, watch} = this;
     this.sender = undefined;
     this.watch = undefined;
-    this.mount = undefined;
+    this.letGoOfMount();
     this.forgetRuns();
     this.threadIdle = false;
     this.threadSeen = false;
@@ -2896,9 +2905,11 @@ export class DeltaSession {
     const captures = this.capture.endAll();
     if (sender) await sender.stop(this.timing.killGraceMs);
     await captures;
+    // Also those another step is stopping, for shutdown, which runs this
+    // when that step is too slow.
     await Promise.all([
       watch?.stop(this.timing.killGraceMs),
-      this.stopMount(mount),
+      ...[...this.stoppingMounts].map((mount) => this.stopMount(mount)),
     ]);
     this.recordChildren();
     this.refreshStatusLine();
@@ -2910,14 +2921,21 @@ export class DeltaSession {
    * the edits already made land.
    */
   private async stopFileSync(): Promise<void> {
-    const mount = this.mount;
-    this.mount = undefined;
+    const mount = this.letGoOfMount();
     clearTimeout(this.mountRestartTimer);
     this.mountRestartTimer = undefined;
     await this.capture.endAll();
     await this.stopMount(mount);
     this.recordChildren();
     this.refreshStatusLine();
+  }
+
+  /** The mount is let go of; it is among `stoppingMounts` until stopped. */
+  private letGoOfMount(): MountManager | undefined {
+    const mount = this.mount;
+    this.mount = undefined;
+    if (mount) this.stoppingMounts.add(mount);
+    return mount;
   }
 
   /**
@@ -2927,7 +2945,11 @@ export class DeltaSession {
    */
   private async stopMount(mount: MountManager | undefined): Promise<void> {
     if (!mount) return;
-    await mount.stop(this.stopped ? this.timing.killGraceMs : undefined);
+    try {
+      await mount.stop(this.stopped ? this.timing.killGraceMs : undefined);
+    } finally {
+      this.stoppingMounts.delete(mount);
+    }
     this.lastMount = {
       state:
         mount.state === 'mounted' || mount.state === 'starting'
