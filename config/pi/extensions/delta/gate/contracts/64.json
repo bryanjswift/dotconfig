@@ -1,0 +1,13 @@
+{
+  "issue": 64,
+  "title": "What was said while paused never takes a teammate's turn over at resume",
+  "require": {
+    "failsOnBase": true,
+    "covers": ["S6.6"]
+  },
+  "waive": {
+    "spec": {
+      "S6.6": "The owner decided on issue 64 that what was said while a session was paused is held at `/delta resume` until a turn somebody else is running has ended, in every case, where today it takes that turn over when the run and the resume both fall within the time the pause is still sending. S6.6 gains words that say so. Nothing else it says may be taken away, and the review reads the new wording against the decision and the code."
+    }
+  }
+}
