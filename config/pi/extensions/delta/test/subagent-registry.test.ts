@@ -406,10 +406,10 @@ describe('a session where what stands in the registry’s place is not a map', (
           assert.equal(shared[SYMBOL], foreign, 'the same value is there');
           assert.deepEqual(calls, [], 'nothing was written to it');
           if (foreign instanceof Set) assert.deepEqual([...foreign], before);
-          const reason = `what another extension stored where the subagents package keeps the extensions its subagents load is a value of type ${type}, not a Map, so it was left as it is`;
+          const reason = `another extension stored a value of type ${type}, not a Map, under Symbol.for('@nicknisi/pi-shared/child-extensions'), where the subagents package keeps the extensions its subagents load; it was left as it is`;
           assert.equal(
             subagentsLine(formatStatus(session.status())),
-            `Subagents: not recorded in this session: ${reason}. Find the extension that stored it and update or remove it, then start pi again`,
+            `Subagents: not recorded in this session: ${reason}. Update or remove the extension that stored it, then start pi again`,
           );
           assert.deepEqual(stderr, [`Delta: ${reason}`]);
           assert.equal(process.listenerCount('exit'), listeners);
@@ -431,7 +431,7 @@ describe('a session where what stands in the registry’s place is not a map', (
     );
     assert.match(
       result.line ?? '',
-      /^Subagents: not recorded in this session: .*type Object, not a Map.*\. Find the extension/,
+      /^Subagents: not recorded in this session: .*type Object, not a Map, under Symbol\.for\('@nicknisi\/pi-shared\/child-extensions'\).*\. Update or remove the extension/,
     );
     assert.equal(held, foreign);
     assert.equal(result.during, undefined, 'no map was made');

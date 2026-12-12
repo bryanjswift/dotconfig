@@ -111,7 +111,7 @@ export class RegistryNotAMap extends Error {
         ? Object.prototype.toString.call(found).slice(8, -1)
         : typeof found;
     super(
-      `what another extension stored where the subagents package keeps the extensions its subagents load is a value of type ${what}, not a Map, so it was left as it is`,
+      `another extension stored a value of type ${what}, not a Map, under Symbol.for('${REGISTRY.description}'), where the subagents package keeps the extensions its subagents load; it was left as it is`,
     );
   }
 }
@@ -217,7 +217,7 @@ export function startSubagentRecorder(
       err instanceof RegistryNotAMap
         ? {
             message: err.message,
-            fix: 'Find the extension that stored it and update or remove it, then start pi again',
+            fix: 'Update or remove the extension that stored it, then start pi again',
           }
         : {
             message: `recording subagents failed to start (${err})`,
