@@ -368,6 +368,11 @@ When requirements conflict, the earlier one wins.
 - **S11.11** When recording subagents can't start in a session that syncs,
   the session carries on, and `/delta status` says on its subagents line
   that they aren't recorded, why, and what to do about it (S12.2, S12.4).
+- **S11.12** What another extension stored where the subagents package
+  keeps the extensions its subagents load is never replaced or changed.
+  Where nothing is stored, or `null`, the extension makes the map as the
+  package does (S11.1). Where something else that isn't a map is stored, no
+  subagent of the session is recorded, and S11.11 says so.
 
 ## 12. What the user sees
 

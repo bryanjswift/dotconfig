@@ -73,15 +73,15 @@ const unreadable: Commands = () => {
 };
 
 /**
- * Runs `fn` as in a process where `pi-shared`'s map is `existing`, or hasn't
- * been made, and puts back what was there.
+ * Runs `fn` as in a process where what is under `pi-shared`'s symbol is
+ * `existing`, or nothing is, and puts back what was there.
  */
 async function withGlobalRegistry(
-  existing: Registry | undefined,
+  existing: unknown,
   fn: () => Promise<void>,
 ): Promise<void> {
   const saved = shared[SYMBOL];
-  if (existing) shared[SYMBOL] = existing;
+  if (existing !== undefined) shared[SYMBOL] = existing;
   else delete shared[SYMBOL];
   try {
     await fn();
@@ -359,6 +359,111 @@ describe('a session whose recorder of subagents throws as it starts', () => {
     }));
 });
 
+describe('a session where what stands in the registry’s place is not a map', () => {
+  /** An object that looks enough like a map to be written to. */
+  const calls: unknown[][] = [];
+  const mapLike = {
+    set: (...args: unknown[]) => calls.push(args),
+    get: () => undefined,
+    delete: () => false,
+  };
+  const cases: [string, () => unknown, string][] = [
+    ['a plain object', () => ({}), 'Object'],
+    ['a Set', () => new Set(['x']), 'Set'],
+    ['a string', () => 'registry', 'string'],
+    ['an object with the methods of a map', () => mapLike, 'Object'],
+  ];
+  for (const [what, make, type] of cases) {
+    it(`leaves ${what} as it is, records nothing, and says what to do (S11.12, S12.2, S12.4)`, () => {
+      calls.length = 0;
+      const foreign = make();
+      const before = foreign instanceof Set ? [...foreign] : undefined;
+      return withGlobalRegistry(foreign, () =>
+        withFake(async (fake, sessions) => {
+          const {session} = newSession(fake, {sessionFile: PARENT_FILE});
+          sessions.push(session);
+          const stderr: string[] = [];
+          const listeners = process.listenerCount('exit');
+          const recorder = startSubagentRecorder({
+            parent: session,
+            config: testConfig(fake),
+            sessionId: 'session-1',
+            sessionFile: PARENT_FILE,
+            cwd: fake.root,
+            notify: () => {},
+            stderr: (l) => stderr.push(l),
+            commands: packageCommands,
+          });
+          assert.equal(recorder, undefined);
+          assert.equal(shared[SYMBOL], foreign, 'the same value is there');
+          assert.deepEqual(calls, [], 'nothing was written to it');
+          if (foreign instanceof Set) assert.deepEqual([...foreign], before);
+          const reason = `what another extension stored where the subagents package keeps the extensions its subagents load is a value of type ${type}, not a Map, so it was left as it is`;
+          assert.equal(
+            subagentsLine(formatStatus(session.status())),
+            `Subagents: not recorded in this session: ${reason}. Find the extension that stored it and update or remove it, then start pi again`,
+          );
+          assert.deepEqual(stderr, [`Delta: ${reason}`]);
+          assert.equal(process.listenerCount('exit'), listeners);
+        }),
+      );
+    });
+  }
+
+  it('says so through the entry file, and leaves the value as it is (S11.12, S12.2)', async () => {
+    const foreign = {made: 'by another extension'};
+    let held: unknown;
+    const result = await startedWith(
+      'registry-8',
+      foreign,
+      packageCommands,
+      () => {
+        held = shared[SYMBOL];
+      },
+    );
+    assert.match(
+      result.line ?? '',
+      /^Subagents: not recorded in this session: .*type Object, not a Map.*\. Find the extension/,
+    );
+    assert.equal(held, foreign);
+    assert.equal(result.during, undefined, 'no map was made');
+    assert.deepEqual(foreign, {made: 'by another extension'});
+  });
+
+  it('makes the registry where null stands, as pi-shared does (S11.1)', () =>
+    withGlobalRegistry(null, () =>
+      withFake(async (fake, sessions) => {
+        const {session} = newSession(fake, {sessionFile: PARENT_FILE});
+        sessions.push(session);
+        const recorder = startSubagentRecorder({
+          parent: session,
+          config: testConfig(fake),
+          sessionId: 'session-1',
+          sessionFile: PARENT_FILE,
+          cwd: fake.root,
+          notify: () => {},
+          commands: packageCommands,
+        });
+        try {
+          assert.ok(recorder, 'the recorder started');
+          assert.ok(shared[SYMBOL] instanceof Map, 'a map is there');
+          assert.deepEqual(
+            [...(shared[SYMBOL] as Registry).keys()],
+            [registryKey('session-1')],
+          );
+          assert.equal(session.status().subagents.state, 'on');
+        } finally {
+          await recorder?.shutdown();
+        }
+      }),
+    ));
+});
+
+/** The keys of what is under the symbol, if it is a map. */
+function keysOf(value: unknown): string[] | undefined {
+  return value instanceof Map ? [...value.keys()] : undefined;
+}
+
 /**
  * Loads the entry file with a stub `pi` whose `getCommands` is `getCommands`
  * (undefined: it has none), starts a session, runs `/delta status` and shuts
@@ -367,9 +472,15 @@ describe('a session whose recorder of subagents throws as it starts', () => {
  */
 async function startedWith(
   sessionId: string,
-  existing: Registry | undefined,
+  existing: unknown,
   getCommands: Commands | undefined,
-): Promise<{line: string | undefined; during: string[]; after: string[]}> {
+  /** Called while the session runs, after `/delta status`. */
+  inspect?: () => void,
+): Promise<{
+  line: string | undefined;
+  during: string[] | undefined;
+  after: string[] | undefined;
+}> {
   type Handler = (event: unknown, ctx: unknown) => unknown;
   const handlers = new Map<string, Handler>();
   let command: ((args: string, ctx: unknown) => Promise<void>) | undefined;
@@ -398,18 +509,19 @@ async function startedWith(
       getSessionFile: () => `/tmp/${sessionId}.jsonl`,
     },
   };
-  let during: string[] = [];
-  let afterwards: string[] = [];
+  let during: string[] | undefined;
+  let afterwards: string[] | undefined;
   await withGlobalRegistry(existing, async () => {
     process.env.PI_DELTA = '1';
     extension(pi as unknown as ExtensionAPI);
     try {
       await handlers.get('session_start')?.({type: 'session_start'}, ctx);
       await command?.('status', ctx);
-      during = [...sharedRegistry().keys()];
+      inspect?.();
+      during = keysOf(shared[SYMBOL]);
     } finally {
       await handlers.get('session_shutdown')?.({type: 'session_shutdown'}, ctx);
-      afterwards = [...sharedRegistry().keys()];
+      afterwards = keysOf(shared[SYMBOL]);
       delete process.env.PI_DELTA;
     }
   });

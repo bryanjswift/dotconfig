@@ -59,6 +59,7 @@
 
 import {realpathSync} from 'node:fs';
 import path from 'node:path';
+import {types} from 'node:util';
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -99,11 +100,33 @@ export function registryKey(sessionId: string): string {
   return `${REGISTRY_KEY}:${sessionId}`;
 }
 
-/** The map, made first, as `pi-shared` makes it, if there is none. */
+/**
+ * What stands where the map should be, though it is no map: the recorder
+ * can't register there, and what is there is not its to change.
+ */
+export class RegistryNotAMap extends Error {
+  constructor(found: unknown) {
+    const what =
+      typeof found === 'object' || typeof found === 'function'
+        ? Object.prototype.toString.call(found).slice(8, -1)
+        : typeof found;
+    super(
+      `what another extension stored where the subagents package keeps the extensions its subagents load is a value of type ${what}, not a Map, so it was left as it is`,
+    );
+  }
+}
+
+/**
+ * The map, made first, as `pi-shared` makes it, if there is none: nothing
+ * there, or null, as for its `??=`. Anything else there that isn't a map
+ * throws `RegistryNotAMap` and stays as it is.
+ */
 export function childExtensionRegistry(): Map<string, ExtensionFactory> {
   const g = globalThis as Record<symbol, unknown>;
   g[REGISTRY] ??= new Map<string, ExtensionFactory>();
-  return g[REGISTRY] as Map<string, ExtensionFactory>;
+  const found = g[REGISTRY];
+  if (!types.isMap(found)) throw new RegistryNotAMap(found);
+  return found as Map<string, ExtensionFactory>;
 }
 
 /** What is used of a subagent's `ctx`. */
@@ -190,10 +213,16 @@ export function startSubagentRecorder(
     recorder.start();
     return recorder;
   } catch (err) {
-    const problem: StatusError = {
-      message: `recording subagents failed to start (${err})`,
-      fix: 'Start pi again, and if it keeps failing set recordSubagents to false in delta.json',
-    };
+    const problem: StatusError =
+      err instanceof RegistryNotAMap
+        ? {
+            message: err.message,
+            fix: 'Find the extension that stored it and update or remove it, then start pi again',
+          }
+        : {
+            message: `recording subagents failed to start (${err})`,
+            fix: 'Start pi again, and if it keeps failing set recordSubagents to false in delta.json',
+          };
     options.parent.setSubagentStatus(() => ({state: 'unavailable', problem}));
     try {
       (options.stderr ?? ((l) => console.error(l)))(
