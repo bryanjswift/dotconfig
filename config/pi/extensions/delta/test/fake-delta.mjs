@@ -140,7 +140,8 @@ function norm(state) {
 }
 
 /**
- * Waits while the switch `name` is set. A script that can't be read as JSON
+ * Waits while the switch `name` is set (a list names one under another). A
+ * script that can't be read as JSON
  * is one the test is writing just then: it changes nothing, where `script()`
  * would read it as no switches at all and let go too soon.
  */
@@ -152,7 +153,7 @@ async function whileHeld(name, each = () => {}) {
     } catch (err) {
       if (err?.code === 'ENOENT') return;
     }
-    if (switches && !switches[name]) return;
+    if (switches && ![name].flat().reduce((v, k) => v?.[k], switches)) return;
     await sleep(25);
     each();
   }
@@ -318,14 +319,17 @@ function threadRunning(s, threadId) {
 
 async function main() {
   if (script().offline) fail(disconnected, group === 'worktree' ? 2 : 1);
-  const delay = script().delays?.[`${group} ${command}`];
-  if (delay) {
+  const name = `${group} ${command}`;
+  const delay = script().delays?.[name];
+  const held = script().held?.[name];
+  if (delay || held) {
     appendFileSync(
       path.join(dir, 'oneshot-pids.jsonl'),
-      `${JSON.stringify({command: `${group} ${command}`, pid: process.pid})}\n`,
+      `${JSON.stringify({command: name, pid: process.pid})}\n`,
     );
-    await sleep(delay);
   }
+  if (delay) await sleep(delay);
+  if (held) await whileHeld(['held', name]);
   if (group === 'thread' && command === 'contract') {
     out({operation: 'contract', ...(script().contract ?? {min: 8, max: 13})});
     return;
@@ -1143,6 +1147,7 @@ async function append() {
   flag('--acknowledge');
   const threadId = argv[0];
   if (failFirst('append')) fail(disconnected);
+  if (script().appendIgnoreTerm) process.on('SIGTERM', () => {});
   withLock((s) => {
     norm(s).pids.append.push(process.pid);
   });
