@@ -25,8 +25,8 @@
 //
 // Stopping starts nothing more. A `worktree` command already under way gets
 // the kill grace to end by itself; then it is stopped as a long-lived child
-// is (SIGTERM, then SIGKILL after the grace), and stopping ends only once it
-// has exited, so that a start that follows can't overlap it.
+// is (SIGTERM, then SIGKILL after the grace), and stopping waits for it to
+// exit, within a limit, so that a start that follows doesn't overlap it.
 
 import type {CliResult, DeltaCli, DeltaError, OneShotStop} from './cli.ts';
 import {attachConflictReference, isBoundElsewhere} from './delta-output.ts';
@@ -434,16 +434,18 @@ export class MountManager {
    * one-shot `worktree` command under way gets `waitMs` (by default the
    * kill grace) to end by itself, and is then stopped with whatever it
    * started: SIGTERM, then SIGKILL after the kill grace. Each signal is sent
-   * once the process table has been read, which takes up to `LOOKUP_MS`;
-   * the command then gets `REAP_MS` to be reaped. A later call waits for the
+   * once the process table has been read, which is given `LOOKUP_MS`; the
+   * command then gets `REAP_MS` to be reaped. A later call waits for the
    * same, ending the wait for the command sooner if its `waitMs` says so.
    *
    * Resolves within `waitMs` + kill grace + `LOOKUP_MS` + `REAP_MS`, or
    * `stopChild`'s limit if that is longer, whatever happened. A caller may
-   * then assume that no command will be started, and that every command
-   * and the mount child have been signalled; not that they have exited.
-   * Normally they have: only a process that outlives SIGKILL, or a CLI that
-   * doesn't report a command's end, is still running then.
+   * then assume that no command will be started, and that the mount child
+   * and every command still under way have been told to stop; not that
+   * they have exited, nor that a signal has been sent whose read of the
+   * process table was still under way. Normally they have exited: one is
+   * still running then only if it outlives SIGKILL, if the CLI doesn't
+   * report its end, or if that read took longer than it is given.
    */
   async stop(waitMs = this.options.timing.killGraceMs): Promise<void> {
     this.stopped = true;
