@@ -19,6 +19,7 @@ import type {DeltaSession} from '../session.ts';
 import {startSubagentRecorder} from '../subagents.ts';
 import {
   CAPTURE_TIMING,
+  contiguous,
   FAST_TIMING,
   type FakeDelta,
   inside,
@@ -211,6 +212,10 @@ describe('a session that has said nothing of its own', () => {
       const parent = startParent(fake, sessions);
       await parent.session.whenModeReady();
       assert.equal(parent.session.status().queued, 0, 'nothing of its own');
+      // The mode is known and the session's queue has run: a session that
+      // made its thread on its own would have asked for it by now.
+      await queueRun(parent.session);
+      assertNoThread(fake);
       const child = new Subagent('child-1', parent.root).load(parent.registry);
       child.run('Subagent task', 'Subagent answer');
       await childSent(fake);
@@ -249,11 +254,17 @@ describe('a session that has said nothing of its own', () => {
       const prompt = 'Fix the flaky parser test';
       simpleRun(parent.session, parent.host, prompt, 'Fixed it');
       await waitFor(
-        () => recordedTexts(fake, 'session-1').length === 2,
+        () =>
+          parent.session.status().connection === 'connected' &&
+          parent.session.status().queued === 0,
         'the session’s own records sent',
       );
-      assert.equal(parent.session.status().threadId, thread, 'same thread');
-      assert.equal(fake.threadOf('session-1'), thread);
+      await childDone(parent);
+      await shutdown(parent);
+
+      // Checked on what Delta has once pi has exited: anything sent twice
+      // has landed by then.
+      assert.equal(fake.threadOf('session-1'), thread, 'same thread');
       const topLevel = Object.values(fake.state().threads).filter(
         (t) => t.parent === undefined,
       );
@@ -263,21 +274,39 @@ describe('a session that has said nothing of its own', () => {
         'one thread for the session',
       );
       assert.equal(fake.state().threads[thread]?.title, deriveTitle(prompt));
-      const titles = childRecords(fake, 'session-1').filter(
-        (r) =>
-          (r.update as {sessionUpdate: string}).sessionUpdate ===
-          'session_info_update',
+      const own = childRecords(fake, 'session-1');
+      assert.ok(contiguous(own.map((r) => r.sequence)), 'in order, once each');
+      assert.deepEqual(
+        own.filter((r) => r.disposition !== 'recorded'),
+        [],
+        'nothing sent twice',
       );
-      assert.equal(titles.length, 1, 'the title sent once');
+      const updates = own.map(
+        (r) => (r.update as {sessionUpdate: string}).sessionUpdate,
+      );
+      const title = updates.indexOf('session_info_update');
+      assert.equal(
+        updates.filter((u) => u === 'session_info_update').length,
+        1,
+        'the title sent once',
+      );
+      assert.ok(
+        title >= 0 && title < updates.indexOf('user_message'),
+        `the title before the prompt: ${JSON.stringify(updates)}`,
+      );
       assert.deepEqual(recordedTexts(fake, 'session-1'), [prompt, 'Fixed it']);
       assert.deepEqual(recordedTexts(fake, 'child-1'), [
         'Subagent task',
         'Subagent answer',
       ]);
+      assert.deepEqual(
+        childRecords(fake, 'child-1').filter(
+          (r) => r.disposition !== 'recorded',
+        ),
+        [],
+      );
       assert.deepEqual(fake.state().conflicts ?? [], []);
-      assert.deepEqual(childThreads(fake, thread).length, 1);
-      await childDone(parent);
-      await shutdown(parent);
+      assert.equal(childThreads(fake, thread).length, 1);
     });
   });
 
@@ -430,15 +459,25 @@ describe('connecting for a subagent', () => {
   it('keeps trying while Delta can’t be reached, and sends the subagent’s records once it can, without the user (S6.2, S11.13)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({offline: true});
-      const parent = startParent(fake, sessions);
+      // One command per try: each `thread contract` is a try of its own.
+      const parent = startParent(fake, sessions, {
+        timing: {oneShotAttempts: 1},
+      });
       await parent.session.whenModeReady();
       const child = new Subagent('child-1', parent.root).load(parent.registry);
       child.run('Subagent task', 'Subagent answer');
-      await waitFor(() => tries(fake) >= 2, 'a second try');
+      // The subagent asked once; a second try is one the session scheduled
+      // itself, and it has failed once no connection is queued or running.
+      await waitFor(
+        () => tries(fake) >= 2 && !inside(parent.session).connectQueued,
+        'a scheduled try failed',
+      );
       assert.equal(parent.session.status().threadId, undefined);
+      const before = tries(fake);
 
       fake.script({});
       await childSent(fake);
+      assert.ok(tries(fake) > before, 'a further try sent them');
       const thread = parent.session.status().threadId as string;
       assert.deepEqual(
         childThreads(fake, thread).map((t) => t.id),
