@@ -2,6 +2,7 @@
   "issue": 33,
   "title": "Small gaps left by the subagent-registry fix",
   "require": {
+    "failsOnBase": true,
     "covers": ["S11.1", "S12.2"]
   },
   "waive": {
