@@ -20,11 +20,13 @@ import {
 } from './subagent-harness.ts';
 
 /**
- * The time `captureStartTimeoutMs` allows a tool call to wait for `delta`.
- * Long, so that a recorded subagent's call is attributed however slowly
- * `delta` starts on a loaded machine, and only a wrong decision shows.
+ * Two of the extension's own time limits, made long so that neither runs out
+ * on a loaded machine and only a wrong decision shows:
+ * `captureStartTimeoutMs`, which a recorded subagent's tool call waits for
+ * `delta` within, and `pauseDrainMs`, which a pause that takes effect sends
+ * the rest of the run within.
  */
-const TIMING = {captureStartTimeoutMs: 15_000};
+const TIMING = {captureStartTimeoutMs: 15_000, pauseDrainMs: 15_000};
 
 /** The session's own run is under way: it has an open turn to pause in. */
 function beginRun(parent: Parent, prompt: string): void {
@@ -33,7 +35,38 @@ function beginRun(parent: Parent, prompt: string): void {
   parent.session.onMessageEnd({role: 'user', content: prompt});
 }
 
+/**
+ * The session's model says something and calls the tool that starts
+ * subagents, which leaves the run open: a reply sent during the run.
+ */
+function replyAndDispatch(parent: Parent, text: string): void {
+  parent.session.onMessageEnd({
+    role: 'assistant',
+    content: [
+      {type: 'text', text},
+      {type: 'toolCall', id: 'd-1', name: 'dispatch', arguments: {}},
+    ],
+    stopReason: 'toolUse',
+  });
+  parent.session.onToolStart({
+    toolCallId: 'd-1',
+    toolName: 'dispatch',
+    args: {},
+  });
+}
+
+/** The tool that starts subagents returns, and the run ends with `answer`. */
 function endRun(parent: Parent, answer: string): void {
+  parent.session.onToolEnd({
+    toolCallId: 'd-1',
+    toolName: 'dispatch',
+    result: {content: [{type: 'text', text: 'dispatched'}]},
+    isError: false,
+  });
+  parent.session.onMessageEnd({
+    role: 'toolResult',
+    content: [{type: 'text', text: 'dispatched'}],
+  });
   parent.session.onMessageEnd({
     role: 'assistant',
     content: [{type: 'text', text: answer}],
@@ -62,15 +95,14 @@ const NOT_RECORDING = {
   waiting: 0,
 };
 
-/** The subagent speaks, and makes a tool call that could write. */
-async function subagentSays(child: Subagent, what: string): Promise<void> {
-  child.answer(`${what}: first`);
+/** The subagent makes a tool call that could write, then answers. */
+function subagentWorks(child: Subagent, answer: string): void {
   // A call that could write files waits for a recorded subagent's thread
   // (S11.7); pi is given nothing to wait for when it isn't recorded.
   const call = child.callTool('c-1', 'write', {path: 'a.txt', content: 'x'});
   assert.equal(call, undefined, 'pi runs the tool at once');
   child.toolEnd('c-1', 'write', 'written');
-  child.answer(`${what}: second`);
+  child.answer(answer);
 }
 
 /** Shuts the parent down also when `body` throws. */
@@ -106,11 +138,7 @@ describe('a subagent that starts while a pause waits for the session’s run to 
         // The session's own run is still being sent: the pause has not taken
         // effect (S9.3). Reading that from Delta, not from the session's
         // state, shows both things side by side.
-        parent.session.onMessageEnd({
-          role: 'assistant',
-          content: [{type: 'text', text: 'said while the pause was pending'}],
-          stopReason: 'stop',
-        });
+        replyAndDispatch(parent, 'said while the pause was pending');
         await waitFor(
           () =>
             recordedTexts(fake, 'session-1').includes(
@@ -120,7 +148,8 @@ describe('a subagent that starts while a pause waits for the session’s run to 
         );
         assert.equal(parent.session.status().connection, 'connected');
 
-        await subagentSays(child, 'Said before the pause took effect');
+        subagentWorks(child, 'Said before the pause took effect');
+        child.settle();
 
         // The run ends, and the pause takes effect.
         endRun(parent, 'the end of the run');
@@ -137,10 +166,12 @@ describe('a subagent that starts while a pause waits for the session’s run to 
         );
 
         // Resumed later, the session sends again; the subagent is still
-        // nobody's business, and what it says now isn't recorded either.
+        // nobody's business, and a further run of it isn't recorded either.
         assert.equal(parent.session.resume().ok, true);
-        child.answer('Said after the session was resumed');
-        child.settle();
+        child.run(
+          'Asked after the session was resumed',
+          'Said after the session was resumed',
+        );
         await waitFor(
           () =>
             parent.session.status().connection === 'connected' &&
@@ -179,11 +210,7 @@ describe('a subagent that starts while a pause waits for the session’s run to 
         first.start('Started while the pause was pending');
 
         // The session's own run is still sent while the pause is waiting.
-        parent.session.onMessageEnd({
-          role: 'assistant',
-          content: [{type: 'text', text: 'said while the pause was pending'}],
-          stopReason: 'stop',
-        });
+        replyAndDispatch(parent, 'said while the pause was pending');
         await waitFor(
           () =>
             recordedTexts(fake, 'session-1').includes(
@@ -198,7 +225,7 @@ describe('a subagent that starts while a pause waits for the session’s run to 
         assert.equal(parent.session.status().pausePending, false);
 
         // The first subagent keeps saying things; it is not recorded now.
-        await subagentSays(first, 'Said after the pause was cancelled');
+        subagentWorks(first, 'Said after the pause was cancelled');
         first.settle();
 
         // One that starts after the cancel is recorded, as any is.
@@ -219,6 +246,10 @@ describe('a subagent that starts while a pause waits for the session’s run to 
             parent.session.status().queued === 0 &&
             recordedTexts(fake, 'session-1').includes('the end of the run'),
           'the session’s own run was sent to its end',
+        );
+        await waitFor(
+          () => fake.producer('session-1')?.turn?.status === 'finished',
+          'the session’s turn finished',
         );
         assert.equal(parent.session.status().connection, 'connected');
         await sleep(300);
