@@ -186,6 +186,8 @@ describe('a stop that fails', () => {
       assert.equal(session.pause().ok, true);
       await waitFor(() => stopTimes(fake, 'a').length === 3, 'one more');
       await waitFor(() => retryDone(session), 'that to fail');
+      // Stopped, so that the resume connects afresh.
+      await waitFor(() => session.status().connection === 'paused', 'paused');
       assert.deepEqual(running(fake), ['a']);
       const before = stopTimes(fake, 'a').length;
       fake.script({});
