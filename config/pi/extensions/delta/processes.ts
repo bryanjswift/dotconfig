@@ -2,6 +2,11 @@
 // Only processes this extension started may be stopped (SPEC.md S13.3,
 // L15.19). The timer helpers, `raceTimeout` and `sleep`, are here too.
 //
+// To find what a process started, a signal first reads the process table
+// (`Lookup`). Each such read is a step with a limit of its own: a signal
+// waits for the read at most `LOOKUP_MS`, and is then sent to the process
+// alone.
+//
 // Not all stopping is here. `cli.ts` stops a one-shot command at its time
 // limit and when the session shuts down, and `housekeeping.ts` stops what a
 // pi that was killed left behind.
@@ -38,9 +43,11 @@ export interface LineChild {
   /**
    * Signals the child and what it started (a wrapper script's `delta`),
    * found when it is first killed: each such process is signalled again
-   * only while its command line is the one it had then.
+   * only while its command line is the one it had then. Resolves once the
+   * signal has been sent, to the child alone when the read of the process
+   * table misses `LOOKUP_MS`, or isn't to be sent because they have exited.
    */
-  kill(signal?: NodeJS.Signals): void;
+  kill(signal?: NodeJS.Signals): Promise<void>;
   /** `kill`, listing what it started synchronously; for `process` exit. */
   killNow(signal: NodeJS.Signals): void;
   /** Until its output has closed, which what it started may hold open. */
@@ -83,6 +90,18 @@ export function descendants(pid: number, table: string): number[] {
 
 const PS_ARGS = ['-A', '-o', 'pid=,ppid=,command='];
 
+/**
+ * How long a signal waits for the read of the process table that finds what
+ * its process started, and how long `ps` may run for that read. Past it the
+ * signal goes to the process alone: a stop can't wait on a `ps` that hangs,
+ * nor end before the SIGKILL it asked for has been sent. `ps` normally takes
+ * some tens of milliseconds.
+ */
+export const LOOKUP_MS = 2000;
+
+/** How long a process gets to be reaped once it has been sent SIGKILL. */
+export const REAP_MS = 500;
+
 /** `pid -> command` from a table as `ps -A -o pid=,ppid=,command=` prints it. */
 export function processCommands(table: string): Map<number, string> {
   const found = new Map<number, string>();
@@ -100,7 +119,7 @@ export function processCommands(table: string): Map<number, string> {
  */
 export type ProcessTableReader = (done: (table: string) => void) => void;
 
-/** Runs `ps`, which is killed after two seconds. */
+/** Runs `ps`, which is killed at `LOOKUP_MS`. */
 export const readProcessTable: ProcessTableReader = (done) => {
   const end = (table: string) => {
     try {
@@ -117,7 +136,7 @@ export const readProcessTable: ProcessTableReader = (done) => {
     execFile(
       'ps',
       PS_ARGS,
-      {timeout: 2000, maxBuffer: 16 * 1024 * 1024},
+      {timeout: LOOKUP_MS, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024},
       (_err, stdout) => end(String(stdout ?? '')),
     );
   } catch {
@@ -131,11 +150,35 @@ function processTableNow(): string {
   try {
     return execFileSync('ps', PS_ARGS, {
       encoding: 'utf8',
-      timeout: 2000,
+      timeout: LOOKUP_MS,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
   } catch {
     return ''; // only the process, then
+  }
+}
+
+/**
+ * The reads of the process table that one process's signals wait for. A
+ * signal waits for a read `LOOKUP_MS` at most, and gets no table
+ * (`undefined`) when the read misses that limit.
+ */
+export class Lookup {
+  private readonly read: ProcessTableReader;
+
+  constructor(read: ProcessTableReader) {
+    this.read = read;
+  }
+
+  table(): Promise<string | undefined> {
+    const read = new Promise<string>((resolve) => {
+      try {
+        this.read(resolve);
+      } catch {
+        resolve('');
+      }
+    });
+    return raceTimeout(read, LOOKUP_MS, undefined);
   }
 }
 
@@ -175,30 +218,21 @@ function sendTo(
 /**
  * Signals a one-shot command and whatever it started: a `deltaBinary` that
  * is a wrapper script may run the CLI as its child rather than replace
- * itself with it. Those are found with `read` before any is signalled,
+ * itself with it. Those are found with `lookup` before any is signalled,
  * since a process whose parent died is no longer found under it. Nothing is
  * signalled once the command is known to have exited, whether before the
  * read or by the time it returns, since its PID may be another process's by
- * then. Where `ps` can't run, the command alone is signalled. Resolves once
- * the signal has been sent or isn't to be.
+ * then. When the read misses `LOOKUP_MS`, or `ps` can't run, the command
+ * alone is signalled. Resolves once the signal has been sent or isn't to be.
  */
 export async function signalCommand(
   child: ChildProcess,
   signal: NodeJS.Signals,
-  read: ProcessTableReader,
+  lookup: Lookup,
 ): Promise<void> {
   if (hasExited(child)) return;
   const pid = child.pid;
-  const table =
-    pid === undefined
-      ? ''
-      : await new Promise<string>((resolve) => {
-          try {
-            read(resolve);
-          } catch {
-            resolve('');
-          }
-        });
+  const table = pid === undefined ? '' : await lookup.table();
   if (hasExited(child)) return;
   sendTo(child, pid && table ? descendants(pid, table) : [], signal);
 }
@@ -279,7 +313,7 @@ export function spawnLineChild(
       pid: undefined,
       write() {},
       endInput() {},
-      kill() {},
+      kill: () => Promise.resolve(),
       killNow() {},
       alive: () => false,
       running: () => false,
@@ -326,18 +360,20 @@ export function spawnLineChild(
       }
     }
   };
-  const killTreeOf = (signal: NodeJS.Signals, sync: boolean) => {
+  const lookup = new Lookup(read);
+  // Whether to read the table: not without `ps` (the child is signalled
+  // alone here), nor once the child has exited and nothing it started is
+  // left to check.
+  const needsTable = (signal: NodeJS.Signals): boolean => {
     if (proc.pid === undefined || process.platform === 'win32') {
       try {
         if (!done) proc.kill(signal);
       } catch {
         // gone
       }
-      return;
+      return false;
     }
-    if (!running() && started.size === 0) return;
-    if (sync) signalTree(signal, processTableNow());
-    else read((table) => signalTree(signal, table));
+    return running() || started.size > 0;
   };
   proc.on('error', (err) => {
     // Spawn failure (ENOENT). 'close' may or may not follow.
@@ -395,11 +431,22 @@ export function spawnLineChild(
         // ignore
       }
     },
-    kill(signal: NodeJS.Signals = 'SIGTERM') {
-      killTreeOf(signal, false);
+    async kill(signal: NodeJS.Signals = 'SIGTERM') {
+      if (!needsTable(signal)) return;
+      const table = await lookup.table();
+      if (table !== undefined) {
+        signalTree(signal, table);
+        return;
+      }
+      // The read missed its limit: the child alone, while its PID is its own.
+      try {
+        if (running()) proc.kill(signal);
+      } catch {
+        // gone
+      }
     },
     killNow(signal: NodeJS.Signals) {
-      killTreeOf(signal, true);
+      if (needsTable(signal)) signalTree(signal, processTableNow());
     },
     alive: () => !done,
     running,
@@ -410,7 +457,10 @@ export function spawnLineChild(
 
 /**
  * SIGTERM to the child and what it started, then SIGKILL to whatever of
- * them hasn't exited after `graceMs`.
+ * them hasn't exited after `graceMs`. It waits for each signal to be sent
+ * (`LineChild.kill`), so it doesn't end before the SIGKILL it asks for has
+ * been. With each read of the process table taking at most `LOOKUP_MS`, it
+ * ends within max(`graceMs`, `LOOKUP_MS`) + 2 `LOOKUP_MS` + 2 `REAP_MS`.
  */
 export async function stopChild(
   child: LineChild | undefined,
@@ -418,23 +468,24 @@ export async function stopChild(
 ): Promise<void> {
   if (!child?.alive()) return;
   const deadline = Date.now() + graceMs;
-  child.kill('SIGTERM');
-  const exited = await raceTimeout(
+  const termed = raceTimeout(
     child.exited.then(() => true),
     graceMs,
     false,
   );
+  await child.kill('SIGTERM');
+  const exited = await termed;
   if (!exited && child.alive()) {
-    child.kill('SIGKILL');
-    await raceTimeout(child.exited, 500, undefined);
+    await child.kill('SIGKILL');
+    await raceTimeout(child.exited, REAP_MS, undefined);
   }
   // A wrapper script may exit at once and leave its `delta` stopping.
   while (child.startedAlive() && Date.now() < deadline) {
     await sleep(25);
   }
   if (child.startedAlive()) {
-    child.kill('SIGKILL');
-    const until = Date.now() + 500;
+    await child.kill('SIGKILL');
+    const until = Date.now() + REAP_MS;
     while (child.startedAlive() && Date.now() < until) await sleep(25);
   }
 }

@@ -24,13 +24,14 @@
 // leaves a conversation-only thread and a reason for status.
 //
 // Stopping starts no further one-shot `worktree` command, gives one already
-// under way a short time to end by itself, then asks the CLI to stop it and
-// waits for its result with a timeout (`stop`).
+// under way a short time to end by itself, then asks the CLI to stop it,
+// waits for the CLI to have sent the signals that asks for, and then for its
+// result with a timeout (`stop`).
 
 import type {CliResult, DeltaCli, DeltaError, OneShotStop} from './cli.ts';
 import {attachConflictReference, isBoundElsewhere} from './delta-output.ts';
 import type {CheckoutInfo} from './git.ts';
-import {type LineChild, raceTimeout, stopChild} from './processes.ts';
+import {type LineChild, REAP_MS, raceTimeout, stopChild} from './processes.ts';
 
 export type MountState =
   | 'off'
@@ -103,6 +104,8 @@ export class MountManager {
   private readonly running = new Set<Promise<unknown>>();
   /** Aborted by `stop` to stop the commands under way (`OneShotStop`). */
   private readonly abort = new AbortController();
+  /** For each command told to stop: its last signal sent (`onStopping`). */
+  private readonly signalling = new Set<Promise<void>>();
   /** All of `stop`'s work, once begun: every call waits for the same. */
   private stopping: Promise<void> | undefined;
   /** `stop`'s wait for commands to end by themselves, while it lasts. */
@@ -420,6 +423,7 @@ export class MountManager {
     const command = run({
       signal: this.abort.signal,
       graceMs: this.options.timing.killGraceMs,
+      onStopping: (sent) => this.signalling.add(sent),
     });
     this.running.add(command);
     const done = () => this.running.delete(command);
@@ -434,9 +438,10 @@ export class MountManager {
    * It waits for the one-shot commands under way to settle or for `waitMs`
    * (by default the kill grace), whichever is first; a later call can
    * shorten that wait. Then it aborts them (`OneShotStop`, which has the
-   * CLI try SIGTERM and, after the kill grace, SIGKILL) and waits for
-   * their results with a timeout of the kill grace + `LOOKUP_MS` +
-   * `REAP_MS`, and for `stopChild`.
+   * CLI try SIGTERM and, after the kill grace, SIGKILL), waits until the
+   * CLI has sent each command's last signal, within max(kill grace,
+   * `LOOKUP_MS`) + `LOOKUP_MS`, and then for their results with a timeout
+   * of `REAP_MS`, and for `stopChild`.
    *
    * Resolving means that this was done, not that anything has exited: the
    * waits are timers, the signals are attempts, and a process can outlive
@@ -469,9 +474,10 @@ export class MountManager {
       commands.then(end);
     });
     this.abort.abort();
-    const {killGraceMs} = this.options.timing;
-    const killed = killGraceMs + LOOKUP_MS + REAP_MS;
-    await Promise.all([child, raceTimeout(commands, killed, undefined)]);
+    const ended = Promise.all(this.signalling).then(() =>
+      raceTimeout(commands, REAP_MS, undefined),
+    );
+    await Promise.all([child, ended]);
   }
 
   /** Ends `stop`'s wait for the commands `ms` from now, if that is sooner. */
@@ -485,11 +491,6 @@ export class MountManager {
     waiting.timer = setTimeout(waiting.end, until - Date.now());
   }
 }
-
-/** How long `killTree` may take to read the process table before a kill. */
-const LOOKUP_MS = 2000;
-/** How long a command gets to be reaped once killed, as `stopChild` gives. */
-const REAP_MS = 500;
 
 const STOPPED: DeltaError = {
   code: 'stopped',

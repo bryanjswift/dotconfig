@@ -18,10 +18,12 @@ import {
   cwdMissing,
   type LineChild,
   type LineHandlers,
+  Lookup,
   type ProcessTableReader,
   readProcessTable,
   signalCommand,
   signalCommandNow,
+  sleep,
   spawnLineChild,
 } from './processes.ts';
 
@@ -83,6 +85,14 @@ export interface CaptureCall {
 export interface OneShotStop {
   signal: AbortSignal;
   graceMs: number;
+  /**
+   * Called as a command still running is told to stop, with what resolves
+   * once the last signal the stop asks for has been sent, or is no longer
+   * needed because the command has exited. Each signal waits at most
+   * `LOOKUP_MS` for the read of the process table, so that is within
+   * max(`graceMs`, `LOOKUP_MS`) + `LOOKUP_MS`.
+   */
+  onStopping?(sent: Promise<void>): void;
 }
 
 export interface DeltaCli {
@@ -224,23 +234,28 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
         return;
       }
       let child: ChildProcess | undefined;
-      // Killed at the time limit with whatever it started
-      // (`signalCommand`, which signals none once it has exited).
+      // Signalled with whatever it started, found by reading the process
+      // table (`signalCommand`).
+      const lookup = new Lookup(read);
+      // Killed at the time limit; cleared once it ends.
       let timedOut = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      // Stopped by its caller (`OneShotStop`); both cleared once it exits.
+      // Stopped by its caller (`OneShotStop`). `ended` ends the grace
+      // before SIGKILL once it has exited, clearing its timer.
       let aborted = false;
-      let killTimer: ReturnType<typeof setTimeout> | undefined;
+      const ended = new AbortController();
       const onAbort = () => {
         if (!child || child.exitCode !== null || child.signalCode !== null) {
           return;
         }
         const started = child;
         aborted = true;
-        void signalCommand(started, 'SIGTERM', read);
-        killTimer = setTimeout(() => {
-          void signalCommand(started, 'SIGKILL', read);
-        }, stop?.graceMs ?? 0);
+        const grace = sleep(stop?.graceMs ?? 0, ended.signal);
+        const sent = signalCommand(started, 'SIGTERM', lookup)
+          .then(() => grace)
+          .then(() => signalCommand(started, 'SIGKILL', lookup))
+          .catch(() => {});
+        stop?.onStopping?.(sent);
       };
       try {
         child = execFile(
@@ -252,7 +267,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
           },
           (err, stdout, stderr) => {
             clearTimeout(timer);
-            clearTimeout(killTimer);
+            ended.abort();
             stop?.signal.removeEventListener('abort', onAbort);
             if (child) inflight.delete(child);
             const out = String(stdout ?? '');
@@ -334,7 +349,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       const started = child;
       timer = setTimeout(() => {
         timedOut = true;
-        void signalCommand(started, limit.killSignal, read);
+        void signalCommand(started, limit.killSignal, lookup).catch(() => {});
       }, limit.timeoutMs);
       timer.unref?.();
     });

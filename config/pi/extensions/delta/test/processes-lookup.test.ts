@@ -14,11 +14,17 @@ import {
   type MountTiming,
   type WorktreeBinding,
 } from '../mount.ts';
-import type {ProcessTableReader} from '../processes.ts';
 // `readProcessTable` and `LOOKUP_MS` are read through the module object, so
 // that this file still loads where `processes.ts` lacks them, and each test
 // that needs them fails on its own.
 import * as processes from '../processes.ts';
+import {
+  type LineChild,
+  type ProcessTableReader,
+  raceTimeout,
+  spawnLineChild,
+  stopChild,
+} from '../processes.ts';
 import {
   alive,
   FAST_TIMING,
@@ -123,6 +129,15 @@ function bystander(): ChildProcess {
   });
 }
 
+/**
+ * Holds up this process's event loop for `ms`, as a busy pi can be: timers
+ * that come due meanwhile all run once it is free.
+ */
+function holdUp(ms: number): void {
+  assert.ok(Number.isFinite(ms), `no time to hold up for: ${ms}`);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 /** Until every callback already due, and what they lead to, has run. */
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -155,6 +170,27 @@ function manager(fake: FakeDelta, cli: DeltaCli, timing: MountTiming) {
     onChange: () => {},
     onPid: () => {},
   });
+}
+
+/** A child that ignores SIGTERM, once its handler is in place. */
+async function ignoringTerm(reader: ProcessTableReader): Promise<LineChild> {
+  let ready = () => {};
+  const listening = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const child = spawnLineChild(
+    process.execPath,
+    [
+      '-e',
+      "process.on('SIGTERM', () => {}); console.log('{}'); setInterval(() => {}, 1000);",
+    ],
+    undefined,
+    false,
+    {onJson: () => ready(), onExit: () => {}},
+    reader,
+  );
+  await listening;
+  return child;
 }
 
 describe('a one-shot command that exits while the process table is read', () => {
@@ -213,6 +249,69 @@ describe('a one-shot command that exits while the process table is read', () => 
         signals.restore();
         tables.release();
         other.kill('SIGKILL');
+        fake.script({});
+        await m.stop(0);
+        cli.close();
+      }
+    }));
+});
+
+describe('a stop whose read of the process table is held', () => {
+  it('sends a long-lived child its SIGKILL before it ends (S13.3)', async () => {
+    const tables = heldTables();
+    tables.hold = true;
+    const child = await ignoringTerm(tables.reader);
+    const signals = recordSignals();
+    try {
+      // Each signal waits for a read held until the end, and is sent to
+      // the child alone once that read misses its limit.
+      const sent = await raceTimeout(
+        stopChild(child, 100).then(() => signals.to(child.pid)),
+        30_000,
+        undefined,
+      );
+      assert.deepEqual(sent, ['SIGTERM', 'SIGKILL']);
+      assert.deepEqual(await raceTimeout(child.exited, 10_000, 'running'), {
+        code: null,
+        signal: 'SIGKILL',
+      });
+    } finally {
+      signals.restore();
+      tables.release();
+      if (child.running()) process.kill(child.pid as number, 'SIGKILL');
+    }
+  });
+
+  it('sends a worktree command file sync is stopping its SIGKILL before the stop ends, also after pi was held up (S13.3)', () =>
+    withFake(async (fake) => {
+      const tables = heldTables();
+      const cli = cliWith(fake, tables.reader);
+      const m = manager(fake, cli, FAST_TIMING);
+      let signals: ReturnType<typeof recordSignals> | undefined;
+      try {
+        fake.script({held: {'worktree create': true}, heldIgnoreTerm: true});
+        const starting = m.start('thread-1');
+        const pid = await heldPid(fake, 'worktree create');
+        tables.hold = true;
+        signals = recordSignals();
+        const recorded = signals;
+        const stopped = m.stop(0).then(() => recorded.to(pid));
+        await waitFor(() => tables.reads === 1, 'the read for SIGTERM');
+        // SIGTERM goes once this read ends, and is ignored. pi is then held
+        // up past every limit of the stop, so all are due together when it
+        // runs again; the read for SIGKILL is held throughout.
+        tables.release('', true);
+        holdUp(2 * processes.LOOKUP_MS);
+        const sent = await raceTimeout(stopped, 30_000, undefined);
+        assert.deepEqual(sent, ['SIGTERM', 'SIGKILL']);
+        assert.equal(tables.reads, 2);
+        // Killed: its result comes back with nothing more done.
+        const result = await raceTimeout(starting, 10_000, 'running');
+        assert.equal(result, undefined);
+        assert.equal(alive(pid), false);
+      } finally {
+        signals?.restore();
+        tables.release();
         fake.script({});
         await m.stop(0);
         cli.close();
