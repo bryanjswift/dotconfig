@@ -2798,7 +2798,7 @@ export class DeltaSession {
       retryMaxMs: this.timing.reconnectMaxMs,
     });
     clearTimeout(this.mountRestartTimer);
-    // Cleared by `teardownNow` and at shutdown.
+    // Cleared by `teardownNow`, `stopFileSync` and at shutdown.
     this.mountRestartTimer = setTimeout(() => {
       this.mountRestartTimer = undefined;
       void this.serial(

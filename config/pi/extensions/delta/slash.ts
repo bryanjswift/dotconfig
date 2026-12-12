@@ -219,7 +219,7 @@ function describeAttribution({
     case 'off_by_setting':
       return 'off (attributeEdits is false in delta.json)';
     case 'not_mounted':
-      // Nothing syncs while paused, mounted or not.
+      // Nothing is captured while paused, mounted or not.
       if (paused && !pausePending) return 'off (paused)';
       return "off (the checkout isn't mounted)";
     case 'unsupported':

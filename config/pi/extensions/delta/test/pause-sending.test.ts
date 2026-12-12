@@ -122,6 +122,8 @@ describe('/delta pause run again in the same moment as /delta resume', () => {
       }
     }));
 
+  // This test and the next rely on `startMount()` setting `this.mount` before
+  // its first await.
   it('mounts nothing on the connection the first pause made to send (S9.1)', () =>
     withFake(async (fake, sessions) => {
       let release = () => {};
