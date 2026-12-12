@@ -516,6 +516,62 @@ describe('a one-shot command that exits while the process table is read', () => 
         cli.close();
       }
     }));
+
+  it('reads nothing at its time limit once it has exited, while what it started holds its output open (S13.3)', () =>
+    withFake(async (fake) => {
+      const tables = heldTables();
+      // A limit no test reaches, told apart by its length: the test runs
+      // the limit's own callback itself, once the script has been reaped.
+      const limitMs = HELD_MS + 1;
+      const cli = cliWith(fake, tables.reader, {
+        binary: fake.wrapper(),
+        timeoutMs: limitMs,
+      });
+      const realSetTimeout = globalThis.setTimeout;
+      let atLimit: (() => void) | undefined;
+      let signals: ReturnType<typeof recordSignals> | undefined;
+      try {
+        fake.script({held: {'thread status': true}});
+        // The command's timer for its limit is set as it starts.
+        globalThis.setTimeout = ((callback: () => void, ms?: number) => {
+          if (ms === limitMs) atLimit = callback;
+          return realSetTimeout(callback, ms);
+        }) as unknown as typeof setTimeout;
+        let result: ReturnType<DeltaCli['threadStatus']>;
+        try {
+          result = cli.threadStatus('thread', 'session');
+        } finally {
+          globalThis.setTimeout = realSetTimeout;
+        }
+        assert.ok(atLimit, 'the time limit set as the command started');
+        const pid = await heldPid(fake, 'thread status');
+        const script = Number(
+          execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], {
+            encoding: 'utf8',
+          }).trim(),
+        );
+        process.kill(script, 'SIGKILL');
+        await waitFor(() => !alive(script), 'the script reaped');
+        signals = recordSignals();
+        // A read would have begun by the time the limit's callback returns.
+        atLimit();
+        assert.equal(tables.reads, 0, 'the process table read');
+        await settled();
+        assert.deepEqual(signals.to(script), [], 'signalled after exit');
+        assert.deepEqual(signals.to(pid), []);
+        fake.script({});
+        assert.notEqual(
+          await raceTimeout(result, 30_000, 'running'),
+          'running',
+        );
+      } finally {
+        globalThis.setTimeout = realSetTimeout;
+        signals?.restore();
+        tables.release();
+        fake.script({});
+        cli.close();
+      }
+    }));
 });
 
 describe('a one-shot command run by a wrapper script', () => {
