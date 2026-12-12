@@ -331,12 +331,18 @@ async function main() {
   const name = `${group} ${command}`;
   const delay = script().delays?.[name];
   const held = script().held?.[name];
-  if (delay || held) logPid(name);
-  if (delay) await sleep(delay);
-  if (held && script().heldIgnoreTerm) {
-    process.on('SIGTERM', () => logPid(`${name} SIGTERM`));
+  if (delay) {
+    logPid(name);
+    await sleep(delay);
   }
-  if (held) await whileHeld(['held', name]);
+  if (held) {
+    if (script().heldIgnoreTerm) {
+      process.on('SIGTERM', () => logPid(`${name} SIGTERM`));
+    }
+    // Only now: a test that sees it may signal it.
+    logPid(name);
+    await whileHeld(['held', name]);
+  }
   if (group === 'thread' && command === 'contract') {
     out({operation: 'contract', ...(script().contract ?? {min: 8, max: 13})});
     return;

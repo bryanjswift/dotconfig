@@ -81,9 +81,10 @@ export interface Switches {
   delays?: Partial<Record<Command, number>>;
 
   /**
-   * The named commands add their PID to `oneshot-pids.jsonl`, then wait
-   * before doing anything until a script without the command here replaces
-   * this one.
+   * The named commands wait, before doing anything, until a script without
+   * the command here replaces this one. Each adds its PID to
+   * `oneshot-pids.jsonl` once it is waiting, with the `heldIgnoreTerm`
+   * handler in place.
    *
    * Observed: not recorded. It lets a test choose when Delta answers.
    */
