@@ -1439,13 +1439,11 @@ export class DeltaSession {
 
   /**
    * The session has no thread, and a recorded subagent's records wait for
-   * it (S11.13). Not while paused, nor pausing: for this the session counts
-   * as paused from the moment `/delta pause` is run, as it does for whether
-   * a subagent is recorded (S11.2).
+   * it (S11.13). Whether it may connect for them is decided as for its
+   * own records (`sendingAllowed`, `shutdownGivesUp`).
    */
   private threadOwed(): boolean {
-    const state = this.store.state;
-    return !state.threadId && !state.paused && this.link.threadWanted();
+    return !this.store.state.threadId && this.link.threadWanted();
   }
 
   /** Creates the thread if needed and starts the watch, sender and mount. */
