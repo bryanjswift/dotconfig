@@ -576,6 +576,12 @@ Kept current until empty. As of 2026-12-12:
   between them doesn't count for that subagent, so one whose run starts
   after the pause can be recorded, and one whose run starts after the resume
   not.
+- **S12.1** When `thread watch` keeps exiting right after it becomes ready,
+  the footer shows the session as syncing from the moment each watch is
+  ready until it exits, between stretches of showing it not connected: at
+  each of the session's restarts of the watch, and at each try to reconnect
+  once those are used up. Seen only with a stand-in whose watch exits that
+  way.
 
 ## 17. What has been checked against Delta itself
 
