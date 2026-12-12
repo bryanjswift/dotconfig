@@ -632,14 +632,10 @@ const POLL_MS = 25;
  * `REAP_MS` for the child to be reaped; a second SIGKILL, asked for while
  * something a read found under the child still runs, with its read and
  * `REAP_MS`; and one polling interval. Each read is a step of `LOOKUP_MS`
- * at most. Coming near this takes reads that each take nearly their whole
- * step, and something found under the child, by a read that gave a table in
- * this stop or an earlier one, still running at the end: the last read can
- * take its whole step and give none while that keeps the final poll going.
- * SIGKILL's read is one of its own only when SIGTERM's has ended by then,
- * which for one that missed its limit can be as late as `REAP_MS` after it,
- * when `readProcessTable` gives up on it. The second SIGKILL goes to the
- * child itself only while the child still runs.
+ * at most. SIGKILL's read is one of its own only when SIGTERM's has ended
+ * by then, which for one that missed its limit can be as late as `REAP_MS`
+ * after it, when `readProcessTable` gives up on it. The second SIGKILL goes
+ * to the child itself only while the child still runs.
  */
 export function stopChildMs(graceMs: number): number {
   return Math.max(graceMs, LOOKUP_MS) + 2 * LOOKUP_MS + 2 * REAP_MS + POLL_MS;
