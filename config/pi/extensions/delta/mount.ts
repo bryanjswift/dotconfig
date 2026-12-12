@@ -23,11 +23,9 @@
 // (SIGKILL if SIGTERM doesn't do it) and counted as a failure. Any failure
 // leaves a conversation-only thread and a reason for status.
 //
-// Stopping starts no further `worktree` command. One already under way gets
-// a short time to end by itself and is then told to stop as a long-lived
-// child is (SIGTERM, then SIGKILL after the grace). Stopping waits for it to
-// exit only within a limit, so a start that follows overlaps it only when
-// it could not be stopped in that time.
+// Stopping starts no further one-shot `worktree` command, gives one already
+// under way a short time to end by itself, then asks the CLI to stop it and
+// waits for its result with a timeout (`stop`).
 
 import type {CliResult, DeltaCli, DeltaError, OneShotStop} from './cli.ts';
 import {attachConflictReference, isBoundElsewhere} from './delta-output.ts';
@@ -430,25 +428,19 @@ export class MountManager {
   }
 
   /**
-   * Starts no further `worktree` command and stops the mount child
-   * (`stopChild`), which stays listed (`childInfo`, `killNow`) for as long
-   * as it is alive. A one-shot `worktree` command under way gets `waitMs`
-   * (by default the kill grace) to end by itself; then the CLI is asked to
-   * stop it with whatever it started (`OneShotStop`: SIGTERM, then SIGKILL
-   * after the kill grace). A later call waits for the same, ending the wait
-   * for the command sooner if its `waitMs` says so.
+   * Stops the manager. From here on it starts no further one-shot
+   * `worktree` command. It calls `stopChild` on the mount child it has,
+   * which stays listed (`childInfo`, `killNow`) for as long as it is alive.
+   * It waits for the one-shot commands under way to settle or for `waitMs`
+   * (by default the kill grace), whichever is first; a later call can
+   * shorten that wait. Then it aborts them (`OneShotStop`, which has the
+   * CLI try SIGTERM and, after the kill grace, SIGKILL) and waits for
+   * their results with a timeout of the kill grace + `LOOKUP_MS` +
+   * `REAP_MS`, and for `stopChild`.
    *
-   * Once it has asked, it waits for the command's result for at most the
-   * kill grace + `LOOKUP_MS` + `REAP_MS`: the grace, the CLI's read of the
-   * process table before a signal, and the exit being reported. So it
-   * resolves about `waitMs` + that after it was called, or after
-   * `stopChild`'s own limit if that is longer, whether or not anything has
-   * exited. A caller may then assume only that the manager starts no
-   * further `worktree` command, and that it has asked for the command and
-   * the mount child to be stopped. Usually both have exited. They may not
-   * have: the limits are timers, and stopping is an attempt (a signal can
-   * be sent late or fail, a process can outlive it, and what a wrapper
-   * script started can be missed).
+   * Resolving means that this was done, not that anything has exited: the
+   * waits are timers, the signals are attempts, and a process can outlive
+   * them. A start that follows can then overlap what is left.
    */
   async stop(waitMs = this.options.timing.killGraceMs): Promise<void> {
     this.stopped = true;
