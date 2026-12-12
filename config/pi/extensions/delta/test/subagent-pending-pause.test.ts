@@ -130,15 +130,14 @@ describe('a subagent that starts while a pause waits for the session’s run to 
         );
         assert.equal(parent.session.status().pausePending, true);
 
-        const child = new Subagent('child-1', parent.root).load(
-          parent.registry,
-        );
-        child.start('Started while the pause was pending');
-
         // The session's own run is still being sent: the pause has not taken
         // effect (S9.3). Reading that from Delta, not from the session's
         // state, shows both things side by side.
         replyAndDispatch(parent, 'said while the pause was pending');
+        const child = new Subagent('child-1', parent.root).load(
+          parent.registry,
+        );
+        child.start('Started while the pause was pending');
         await waitFor(
           () =>
             recordedTexts(fake, 'session-1').includes(
@@ -166,20 +165,21 @@ describe('a subagent that starts while a pause waits for the session’s run to 
         );
 
         // Resumed later, the session sends again; the subagent is still
-        // nobody's business, and a further run of it isn't recorded either.
+        // nobody's business, and a further run of it, made once the session
+        // is connected and not paused, isn't recorded either.
         assert.equal(parent.session.resume().ok, true);
-        child.run(
-          'Asked after the session was resumed',
-          'Said after the session was resumed',
-        );
         await waitFor(
           () =>
             parent.session.status().connection === 'connected' &&
             parent.session.status().queued === 0,
           'the session connected again with nothing left to send',
         );
-        // A wrong send would have started when the subagent did; give the
-        // extension's own time to show one before looking.
+        child.run(
+          'Asked after the session was resumed',
+          'Said after the session was resumed',
+        );
+        // A wrong recording writes its files as the run starts; the wait
+        // gives a wrong send the time to reach Delta as well.
         await sleep(300);
         await shutdown(parent);
 
@@ -204,13 +204,12 @@ describe('a subagent that starts while a pause waits for the session’s run to 
           parent.session.pause().message,
           'Delta will pause when the current turn finishes.',
         );
+        // The session's own run is still sent while the pause is waiting.
+        replyAndDispatch(parent, 'said while the pause was pending');
         const first = new Subagent('child-1', parent.root).load(
           parent.registry,
         );
         first.start('Started while the pause was pending');
-
-        // The session's own run is still sent while the pause is waiting.
-        replyAndDispatch(parent, 'said while the pause was pending');
         await waitFor(
           () =>
             recordedTexts(fake, 'session-1').includes(
@@ -224,9 +223,11 @@ describe('a subagent that starts while a pause waits for the session’s run to 
         assert.equal(parent.session.status().paused, false);
         assert.equal(parent.session.status().pausePending, false);
 
-        // The first subagent keeps saying things; it is not recorded now.
+        // The first subagent goes on, and is run again; neither is recorded
+        // now that the session isn't paused.
         subagentWorks(first, 'Said after the pause was cancelled');
         first.settle();
+        first.run('Asked again after the cancel', 'Said again after it');
 
         // One that starts after the cancel is recorded, as any is.
         const second = new Subagent('child-2', parent.root).load(
