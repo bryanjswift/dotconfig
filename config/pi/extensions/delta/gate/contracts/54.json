@@ -1,0 +1,10 @@
+{
+  "issue": 54,
+  "title": "Section 16 of the specification doesn't list every known shortfall",
+  "require": {},
+  "waive": {
+    "spec": {
+      "16:added": "Section 16 is kept current until empty, and it doesn't list shortfalls that are known: the items of issue 50 that fall short of a numbered requirement, and what the footer shows while `thread watch` keeps exiting right after it becomes ready. This work adds an entry for each and changes no code, so nothing the extension does gets worse: the entries say what was already so. The review reads each entry against the code. The entries already there stay word for word."
+    }
+  }
+}
