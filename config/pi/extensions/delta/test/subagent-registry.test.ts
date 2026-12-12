@@ -437,6 +437,8 @@ describe('a session where what stands in the registry’s place is not a map', (
             stderr: (l) => stderr.push(l),
             commands: packageCommands,
           });
+          // A recorder that started all the same would leave its listener.
+          await recorder?.shutdown();
           assert.equal(recorder, undefined);
           assert.equal(shared[SYMBOL], foreign, 'the same value is there');
           assert.deepEqual(calls, [], 'nothing was written to it');
