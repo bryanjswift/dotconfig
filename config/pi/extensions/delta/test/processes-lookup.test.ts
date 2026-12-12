@@ -291,6 +291,48 @@ describe('reading the process table', () => {
     ));
 });
 
+describe('the wait for reads of the process table', () => {
+  it('ends after a read it is due with has been given up on, when pi was held up past both', () =>
+    withFake(async (fake) => {
+      let ended = 0;
+      const cli = cliWith(fake, (done, commands) =>
+        processes.readProcessTable((table) => {
+          ended++;
+          done(table);
+        }, commands),
+      );
+      const abort = new AbortController();
+      let result: Promise<unknown> | undefined;
+      try {
+        fake.script({held: {'worktree create': true}});
+        result = cli.worktreeCreate(fake.root, undefined, {
+          signal: abort.signal,
+          graceMs: 30_000,
+        });
+        await heldPid(fake, 'worktree create');
+        let endedAtReturn: number | undefined;
+        // A `ps` that never answers, so the reader gives up on it.
+        await withPs('exec /bin/sleep 30', async () => {
+          // The stop's read begins at once; the wait for reads, which
+          // begins after it with the same limit, is due with its give-up.
+          abort.abort();
+          const waited = cli
+            .readsEnded(processes.LOOKUP_MS + processes.REAP_MS)
+            .then(() => {
+              endedAtReturn = ended;
+            });
+          holdUp(processes.LOOKUP_MS + processes.REAP_MS + 500);
+          await waited;
+        });
+        assert.equal(endedAtReturn, 1, 'a read under way when the wait ended');
+      } finally {
+        fake.script({});
+        await raceTimeout(result ?? Promise.resolve(), 30_000, undefined);
+        cli.close();
+      }
+    }));
+});
+
 describe('a one-shot command that exits while the process table is read', () => {
   it('has nothing found under its PID signalled, at its time limit (S13.3)', () =>
     withFake(async (fake) => {

@@ -15,12 +15,12 @@ import {
   toDeltaError,
 } from './delta-output.ts';
 import {
+  afterDue,
   cwdMissing,
   type LineChild,
   type LineHandlers,
   Lookup,
   type ProcessTableReader,
-  raceTimeout,
   readProcessTable,
   signalCommand,
   signalCommandNow,
@@ -178,11 +178,13 @@ export interface DeltaCli {
   close(): void;
   /**
    * Resolves once no read of the process table that a signal from here
-   * began is under way, or `withinMs` from now, whichever is first. Each
-   * read ends within `LOOKUP_MS` + `REAP_MS` (`readProcessTable`), so with
-   * that as `withinMs` it waits for every read begun before it; one begun
-   * later may still be under way when it resolves. For shutdown, once it
-   * has stopped everything.
+   * began is under way, or `withinMs` from now and then `afterDue`,
+   * whichever is first. `readProcessTable` gives up on a read `LOOKUP_MS`
+   * + `REAP_MS` after it began, also after `afterDue`, and the deadline's
+   * own wait is queued after any such give-up that is due with it; so with
+   * that as `withinMs` it waits for every such read begun before it. One
+   * begun later may still be under way when it resolves. For shutdown,
+   * once it has stopped everything.
    */
   readsEnded(withinMs: number): Promise<void>;
 }
@@ -678,8 +680,15 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       const drained = (async () => {
         while (reads.size > 0 && !over) await Promise.all(reads);
       })();
-      return raceTimeout(drained, withinMs, undefined).finally(() => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      // After `afterDue`, as a reader's own give-up is, so that one due at
+      // the same moment has run first.
+      const deadline = new Promise<void>((resolve) => {
+        timer = setTimeout(() => afterDue(resolve), withinMs);
+      });
+      return Promise.race([drained, deadline]).finally(() => {
         over = true;
+        clearTimeout(timer);
       });
     },
 
