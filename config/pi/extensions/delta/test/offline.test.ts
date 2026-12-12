@@ -194,10 +194,13 @@ describe('a failure that can pass by itself never needs the user', () => {
     withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       await connected(session);
+      const auths = () => fake.calls().filter((c) => c.includes('auth')).length;
+      const connects = auths();
       fake.script({offline: true});
       simpleRun(session, host, 'a question', 'offline answer');
-      // Longer than every retry within the connection takes.
-      await sleep(1500);
+      // Its retries within the connection used up, it tries to connect anew.
+      // A few `delta` starts, one after another.
+      await waitFor(() => auths() > connects, 'a try to reconnect', 30_000);
       assert.equal(session.status().connection, 'offline');
       assert.match(footer(host) ?? '', /^Δ○\d+$/);
       const status = formatStatus(session.status());
