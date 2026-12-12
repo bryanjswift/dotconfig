@@ -5,7 +5,11 @@
   "waive": {
     "spec": {
       "S13.3": "The owner decided on issue 62 that reuse of a process ID between reading it from the process table and signalling it is how the operating system behaves and belongs in section 15 as a limit. S13.3 gains a pointer to that limit, as S6.6 points to L15.3, and nothing else in it changes. The review reads the pointer and the limit against the code.",
-      "16:added": "Two changes to section 16, and no code. The entry that starts S13.3 loses the one sentence the owner's decision moves to section 15, which the gate reads as the entry removed and added; everything else in it stays word for word. And section 16 gains an entry for a shortfall that is known and not listed: when `ps` gives no whole process table in time, what a `deltaBinary` wrapper script started isn't found and only the wrapper is signalled. That was so before and nothing the extension does changes. The review reads the new entry against the code."
+      "16:added": "Two changes to section 16, and no code. The entry that starts S13.3 loses the one sentence the owner's decision moves to section 15, which the gate reads as the entry removed and added; everything else in it stays word for word. And section 16 gains an entry for a shortfall that is known and not listed: when `ps` gives no whole process table in time, what a `deltaBinary` wrapper script started isn't found and only the wrapper is signalled. That was so before and nothing the extension does changes. The review reads the new entry against the code.",
+      "L15.20": "The owner decided on issue 62 that a process ID being reused between the read of the process table and the signal is how the operating system behaves, and is to be an acknowledged limit. L15.20 is that limit. It says what was already so and was listed in section 16; nothing the extension does changes. The review reads each clause of it against the code."
     }
+  },
+  "evidence": {
+    "failsOnBase": "Nothing is fixed, so no test can fail on the branch's code. The gate reads the section 16 entry that starts S13.3 as dropped because one sentence leaves it: that sentence moves to section 15 as limit L15.20 by the owner's decision on issue 62, and the rest of the entry stays word for word. The work changes the specification only."
   }
 }
