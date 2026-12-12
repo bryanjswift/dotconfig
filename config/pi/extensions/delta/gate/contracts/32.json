@@ -2,11 +2,13 @@
   "issue": 32,
   "title": "A subagent resumed as pi opens a session may start before Delta can record it",
   "require": {
-    "covers": ["L15.18"]
+    "failsOnBase": true,
+    "covers": ["L15.18", "S11.2"]
   },
   "waive": {
     "spec": {
-      "L15.18": "It says a subagent starts only from a reply of the session's model, which is false: one is also resumed while pi opens the session, and one is started with `&`. The limit has to be reworded to name every way a subagent starts and to say what holds for each. The review reads the new wording against what the code does."
+      "L15.18": "It says a subagent starts only from a reply of the session's model, which is false: one is also resumed while pi opens the session, and one is started with `&`. The limit has to be reworded to name every way a subagent starts and to say what holds for each. The review reads the new wording against what the code does.",
+      "S11.2": "It says whether a subagent is recorded is decided when it starts. For a subagent that starts before the session knows whether it syncs, that part can't be known at the start and is settled when the session does know. The requirement gains a sentence that says so, and that whether the session was paused is still taken from when the subagent started, which the code is changed to do. Nothing else in it changes. The review reads the new wording against what the code does."
     }
   }
 }
