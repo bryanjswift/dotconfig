@@ -435,9 +435,10 @@ export class SubagentRecorder {
           this.problem(`the subagent extension failed: ${String(err)}`);
         }
       };
-      // A prompt names the subagent's thread and, when it is the first the
-      // recorder hears of a subagent session with history, finds the
-      // decision that history gives (`entryFor`): recorded when it has
+      // A prompt gives a subagent that has no name one for its thread, when
+      // one can be taken from the prompt's text. When it is the first the
+      // recorder hears of a subagent session with history, it also finds
+      // the decision that history gives (`entryFor`): recorded when it has
       // state here, not recorded when it has a message saved and no state.
       // One with neither isn't decided until its run starts, and a prompt
       // makes no controller, since pi may still refuse the prompt (no
