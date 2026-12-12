@@ -1,0 +1,12 @@
+{
+  "issue": 47,
+  "title": "S11.2 doesn't say whether a subagent started while a pause waits for a run is recorded",
+  "require": {
+    "covers": ["S11.2"]
+  },
+  "waive": {
+    "spec": {
+      "S11.2": "It doesn't say whether a subagent that starts after `/delta pause` is asked for, and before the pause takes effect, is recorded. The owner decided on the issue that it isn't. The requirement gains words that say so, which is what the code already does. Nothing else in it changes. The review reads the new wording against the owner's comment and against the code."
+    }
+  }
+}
