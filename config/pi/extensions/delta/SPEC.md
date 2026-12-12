@@ -321,7 +321,11 @@ When requirements conflict, the earlier one wins.
   records until it finishes, whatever the parent does afterwards, including
   `/delta pause`: a subagent's thread is a separate conversation. Started
   while the parent is paused or not syncing, it records nothing, keeps no
-  journal, and gets no thread later.
+  journal, and gets no thread later. A pause counts from the moment
+  `/delta pause` is run, not from when it takes effect at the end of the
+  run (S9.3): a subagent started in between records nothing, the same as one
+  started while the parent is paused, and still records nothing when
+  `/delta resume` cancels the pause before the run ends.
 - **S11.3** A child thread is visible to whoever can see its parent. The
   extension never shares or unshares a child on its own.
 - **S11.4** Edits a subagent makes in the parent's checkout sync through the
