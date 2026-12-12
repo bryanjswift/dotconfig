@@ -582,6 +582,38 @@ Kept current until empty. As of 2026-12-12:
   each of the session's restarts of the watch, and at each try to reconnect
   once those are used up. Seen only with a stand-in whose watch exits that
   way.
+- **S13.2** When a `delta` process doesn't end as soon as it is asked to,
+  pi's exit from a syncing session takes longer than the wait of S6.4, by
+  up to several seconds: after that wait pi gives the step under way up to
+  a second to end, then stops `thread append`, and then the watch and the
+  file-sync mount, giving each process a second after SIGTERM before
+  SIGKILL. Shutdown also stops again a `thread append` that an earlier stop
+  hasn't finished with, and in print and JSON mode pi can then wait besides
+  for a read of the process table that this second stop began, normally
+  for milliseconds and at most two seconds.
+- **S13.3, S13.4** A `delta` process that is still running when pi has
+  given up stopping it, half a second after SIGKILL, is left running and
+  unrecorded: shutdown doesn't signal a watch or a file-sync mount again
+  once an earlier stop of it has begun, and it empties the record of the
+  session's processes, from which the next pi stops what a pi left,
+  whatever is still running. After `/reload` the session's new processes
+  then run beside it. This needs a process that doesn't end when it is
+  killed. Also, at an interactive quit, a `worktree` command that ignores
+  SIGTERM can be left running when pi's event loop is held up from just
+  before its stop is due to send SIGKILL until two and a half seconds
+  after: the stop then ends first, and pi can exit before the SIGKILL,
+  which is sent only once a read of the process table returns.
+- **S13.3** pi can signal processes this extension didn't start, when a
+  process ID it holds has passed to another process. To stop a one-shot
+  `delta` command (at its time limit, when file sync stops, or at
+  shutdown), pi reads the process table and then signals each process
+  listed under the command's ID; if the command has exited and its ID has
+  been reused by then, those belong to the new process. And the record of
+  processes that a killed pi leaves can name a `deltaBinary` wrapper script
+  (L15.19) that had already exited while the `delta` it started kept its
+  output open; the next pi stops whatever then has that ID if its command
+  line runs the configured `deltaBinary` with the same command and the same
+  thread or worktree, as one run by hand can. Both need an ID to be reused.
 
 ## 17. What has been checked against Delta itself
 
