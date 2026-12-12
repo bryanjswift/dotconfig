@@ -193,6 +193,15 @@ function packageFound(
   }
 }
 
+/** What was thrown, as text. Some values have none and throw when asked. */
+function shown(err: unknown): string {
+  try {
+    return String(err);
+  } catch {
+    return 'an error that has no text';
+  }
+}
+
 /**
  * Registers the child extension and owns the subagents' controllers.
  * Returns undefined, having done nothing, when the parent is dormant. It
@@ -220,7 +229,7 @@ export function startSubagentRecorder(
             fix: 'Update or remove the extension that stored it, then start pi again',
           }
         : {
-            message: `recording subagents failed to start (${err})`,
+            message: `recording subagents failed to start (${shown(err)})`,
             fix: 'Start pi again, and if it keeps failing set recordSubagents to false in delta.json',
           };
     options.parent.setSubagentStatus(() => ({state: 'unavailable', problem}));

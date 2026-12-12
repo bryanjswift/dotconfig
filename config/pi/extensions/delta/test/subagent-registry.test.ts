@@ -365,6 +365,41 @@ describe('a session whose recorder of subagents throws as it starts', () => {
       assert.ok(session.status().threadId, 'the session has a thread');
       assert.equal(session.status().error, undefined);
     }));
+
+  it('says so even when what was thrown has no text (S11.11)', () =>
+    withFake(async (fake, sessions) => {
+      /** A registry whose `set` throws a value that can't be made a string. */
+      class Throwing extends Map<string, ExtensionFactory> {
+        override set(): this {
+          throw Object.create(null);
+        }
+      }
+      const {session} = newSession(fake, {sessionFile: PARENT_FILE});
+      sessions.push(session);
+      const stderr: string[] = [];
+      let recorder: ReturnType<typeof startSubagentRecorder>;
+      assert.doesNotThrow(() => {
+        recorder = startSubagentRecorder({
+          parent: session,
+          config: testConfig(fake),
+          sessionId: 'session-1',
+          sessionFile: PARENT_FILE,
+          cwd: fake.root,
+          notify: () => {},
+          stderr: (l) => stderr.push(l),
+          registry: new Throwing(),
+          commands: packageCommands,
+        });
+      }, 'starting the recorder');
+      assert.equal(recorder, undefined);
+      assert.equal(
+        subagentsLine(formatStatus(session.status())),
+        'Subagents: not recorded in this session: recording subagents failed to start (an error that has no text). Start pi again, and if it keeps failing set recordSubagents to false in delta.json',
+      );
+      assert.deepEqual(stderr, [
+        'Delta: recording subagents failed to start (an error that has no text)',
+      ]);
+    }));
 });
 
 describe('a session where what stands in the registry’s place is not a map', () => {
