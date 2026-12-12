@@ -86,6 +86,10 @@ describe('a mount that never became ready', () => {
   const readyTimer = (m: MountManager) =>
     (m as unknown as {readyTimer: unknown}).readyTimer;
 
+  /** The stops the manager's time limits began that haven't ended. */
+  const readyStops = (m: MountManager) =>
+    (m as unknown as {readyStops: Set<Promise<void>>}).readyStops;
+
   it('has its timer for becoming ready cleared by its stop, also when it outlives the stop', () =>
     withFake(async (fake) => {
       // A mount that never becomes ready, and that no signal reaches: it is
@@ -231,7 +235,21 @@ describe('a mount that never became ready', () => {
         });
         // The second's stops end with it; the first's is still held.
         mounts.release(second);
-        await raceTimeout(second.exited, 30_000, undefined);
+        assert.equal(
+          await raceTimeout(
+            second.exited.then(() => true),
+            30_000,
+            false,
+          ),
+          true,
+          'the second never exited',
+        );
+        await waitFor(
+          () => readyStops(m).size === 1,
+          'the stop the second’s time limit began to end',
+        );
+        // A stop of the manager that waited for no more than that has
+        // nothing left that isn't already settled.
         await settled();
         await settled();
         assert.equal(ended, false, 'the stop ended before the first’s');
@@ -365,7 +383,8 @@ describe('shutdown', () => {
       // A `thread append` run by a wrapper script that has also started a
       // process of its own, which ignores SIGTERM and doesn't hold the
       // wrapper's output open: a SIGTERM ends the wrapper and the append,
-      // and that process runs on until SIGKILL.
+      // and that process runs on until SIGKILL. It writes its PID once it
+      // ignores SIGTERM, whole, under the name the test looks for.
       const started = path.join(fake.root, 'started.pid');
       const wrapper = path.join(fake.root, 'bin', 'delta-append-wrapper');
       writeFileSync(
@@ -373,8 +392,7 @@ describe('shutdown', () => {
         [
           '#!/bin/sh',
           'if [ "$2 $3" = "thread append" ]; then',
-          `  '${process.execPath}' -e "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)" </dev/null >/dev/null 2>&1 &`,
-          `  echo $! > '${started}'`,
+          `  '${process.execPath}' -e "process.on('SIGTERM', () => {}); const fs = require('node:fs'); fs.writeFileSync('${started}.tmp', String(process.pid)); fs.renameSync('${started}.tmp', '${started}'); setInterval(() => {}, 1000)" </dev/null >/dev/null 2>&1 &`,
           `  '${fake.binary}' "$@"`,
           '  exit $?',
           'fi',
@@ -475,6 +493,13 @@ describe('shutdown', () => {
         const second = mounts.children[1] as LineChild;
         process.kill(second.pid as number, 'SIGKILL');
         await waitFor(() => calls.length === 1, 'the restart stopping it');
+        // Shutdown's last wait, for reads of the process table.
+        let readsAsked = false;
+        const readsEnded = mounts.cli.readsEnded;
+        mounts.cli.readsEnded = (withinMs) => {
+          readsAsked = true;
+          return readsEnded(withinMs);
+        };
         let returned = false;
         shutdown = session.shutdown().then(() => {
           returned = true;
@@ -484,6 +509,17 @@ describe('shutdown', () => {
           shutdown,
           waitFor(() => calls.length === 2, 'shutdown stopping the mount'),
         ]);
+        // Teardown stops the watch alongside the mount, after the append;
+        // once those stops have ended, a shutdown that didn't wait for the
+        // mount's has nothing left that isn't already settled.
+        const s = inside(session);
+        await Promise.all([
+          s.stoppingSenders.ended(),
+          s.stoppingWatches.ended(),
+        ]);
+        await settled();
+        await settled();
+        assert.equal(readsAsked, false, 'shutdown went on with the stop held');
         assert.equal(returned, false, 'shutdown returned with the stop held');
         mounts.release(second);
         await shutdown;
@@ -501,6 +537,11 @@ describe('shutdown', () => {
       const cli = cliWith(fake, processes.readProcessTable, {
         binary: fake.wrapper(),
       });
+      // A limit no other timer has, by which its timer is told apart.
+      const readyMs = HELD_MS + 1;
+      const realSetTimeout = globalThis.setTimeout;
+      const realClearTimeout = globalThis.clearTimeout;
+      const timers: ReturnType<typeof setTimeout>[] = [];
       let watchPid: number | undefined;
       let signals: ReturnType<typeof recordSignals> | undefined;
       let connecting: Promise<unknown> | undefined;
@@ -510,23 +551,53 @@ describe('shutdown', () => {
         const {session} = privateSession(fake, sessions, {
           timing: {
             ...CAPTURE_TIMING,
-            watchReadyTimeoutMs: 600_000,
+            watchReadyTimeoutMs: readyMs,
             shutdownFlushMs: 0,
           },
           cli,
         });
-        connecting = session.connect();
-        await waitFor(
-          () => fake.state().pids.watch.some(alive),
-          'the watch started',
-        );
+        // The watch's timer for becoming ready is set as it starts.
+        globalThis.setTimeout = ((
+          callback: () => void,
+          ms?: number,
+          ...rest: unknown[]
+        ) => {
+          const timer: ReturnType<typeof setTimeout> = Reflect.apply(
+            realSetTimeout,
+            globalThis,
+            [callback, ms, ...rest],
+          );
+          if (ms === readyMs) timers.push(timer);
+          return timer;
+        }) as unknown as typeof setTimeout;
+        try {
+          connecting = session.connect();
+          await waitFor(
+            () => fake.state().pids.watch.some(alive),
+            'the watch started',
+          );
+        } finally {
+          globalThis.setTimeout = realSetTimeout;
+        }
+        assert.equal(timers.length, 1, 'the watch’s timer to become ready');
         watchPid = fake.state().pids.watch.find(alive) as number;
         const held = watchPid;
         signals = recordSignals((sent) => sent.pid === held);
-        shutdown = session.shutdown();
-        await shutdown;
+        // Each timer shutdown clears; one cleared can't run.
+        const cleared = new Set<unknown>();
+        globalThis.clearTimeout = ((t?: Parameters<typeof clearTimeout>[0]) => {
+          cleared.add(t);
+          realClearTimeout(t);
+        }) as typeof clearTimeout;
+        try {
+          shutdown = session.shutdown();
+          await shutdown;
+        } finally {
+          globalThis.clearTimeout = realClearTimeout;
+        }
         assert.ok(alive(held), 'the watch was stopped');
-        // Its start has given up waiting, so its timer is cleared.
+        assert.ok(cleared.has(timers[0]), 'the timer left pending');
+        // Its start has given up waiting.
         assert.equal(
           await raceTimeout(
             connecting.then(() => 'ended'),
@@ -537,6 +608,9 @@ describe('shutdown', () => {
           'the watch still waiting to become ready',
         );
       } finally {
+        globalThis.setTimeout = realSetTimeout;
+        globalThis.clearTimeout = realClearTimeout;
+        for (const timer of timers) realClearTimeout(timer);
         signals?.restore();
         fake.script({});
         if (watchPid && alive(watchPid)) process.kill(watchPid, 'SIGKILL');

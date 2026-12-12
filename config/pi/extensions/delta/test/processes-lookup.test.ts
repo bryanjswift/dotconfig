@@ -142,11 +142,16 @@ describe('reading the process table', () => {
         try {
           const table = await new Promise<string>((resolve) =>
             processes.readProcessTable((t) => {
-              ps = Number(readFileSync(pidFile, 'utf8'));
-              sent = signals.to(ps);
+              try {
+                ps = Number(readFileSync(pidFile, 'utf8'));
+                sent = signals.to(ps);
+              } catch {
+                // not written: `ps` was given up on before it said its PID
+              }
               resolve(t);
             }, false),
           );
+          assert.ok(ps, 'ps given up on before it began');
           assert.equal(table, '');
           // Given up on: killed before the read was said to have ended.
           assert.deepEqual(sent, ['SIGKILL'], 'ended with ps still running');
@@ -441,13 +446,21 @@ describe('a one-shot command that exits while the process table is read', () => 
 });
 
 describe('a one-shot command run by a wrapper script', () => {
-  it('has what the script started signalled when its caller stops it, when the table was read while pi was held up (S13.3, L15.19)', () =>
+  it('has what the script started signalled when its caller stops it, when its table came in while pi was held up (S13.3, L15.19)', () =>
     withFake(async (fake) => {
-      // The extension's reader, with pi held up from the moment the read
-      // begins until past every limit of the read: `ps` ends meanwhile,
-      // and its output is there to read once pi runs again.
+      // A read whose table has come in by the time pi, held up from the
+      // moment the read begins until past its limit, runs again. The table
+      // is read at once; a timer set before the limit's, and so run before
+      // it once both are due, queues its handing over for after the timers,
+      // as output that has arrived is read, and so before anything the
+      // limit queues then.
       const reader: ProcessTableReader = (done, commands) => {
-        processes.readProcessTable(done, commands);
+        const table = execFileSync(
+          'ps',
+          ['-A', '-o', commands ? 'pid=,ppid=,command=' : 'pid=,ppid='],
+          {encoding: 'utf8', maxBuffer: 16 * 1024 * 1024},
+        );
+        setTimeout(() => setImmediate(() => done(table)), 0);
         queueMicrotask(() =>
           holdUp(processes.LOOKUP_MS + processes.REAP_MS + 500),
         );
