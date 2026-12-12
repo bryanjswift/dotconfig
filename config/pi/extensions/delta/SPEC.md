@@ -568,10 +568,11 @@ Kept current until empty. As of 2026-12-12:
   about every half minute: the tries don't spread out to one a minute, and
   the footer shows the session as syncing for an instant each time. Seen
   only with a stand-in that fails that one command.
-- **S11.2** Before the session knows whether it syncs (L15.18), whether it
-  was paused is read when a subagent's prompt is submitted, not when its run
-  starts. The two differ when pi refuses the prompt and it is submitted
-  again in the same subagent session: a `/delta pause` or `/delta resume`
+- **S11.2** When a subagent's prompt is first submitted before the session
+  knows whether it syncs (L15.18), whether the session was paused is read
+  then, not when the subagent's run starts. The two differ when pi refuses
+  the prompt and it is submitted again in the same subagent session, whether
+  the session knows by then or not: a `/delta pause` or `/delta resume`
   between them doesn't count for that subagent, so one whose run starts
   after the pause can be recorded, and one whose run starts after the resume
   not.
