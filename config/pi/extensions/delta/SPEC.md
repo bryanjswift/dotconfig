@@ -321,7 +321,12 @@ When requirements conflict, the earlier one wins.
   records until it finishes, whatever the parent does afterwards, including
   `/delta pause`: a subagent's thread is a separate conversation. Started
   while the parent is paused or not syncing, it records nothing, keeps no
-  journal, and gets no thread later.
+  journal, and gets no thread later. For this the parent counts as paused
+  from the moment `/delta pause` is run, although a pause asked for during a
+  run takes effect only when the run ends (S9.3) and the session's own
+  records are sent until then: a subagent started in between records
+  nothing, and still records nothing when `/delta resume` cancels the pause
+  before the run ends.
 - **S11.3** A child thread is visible to whoever can see its parent. The
   extension never shares or unshares a child on its own.
 - **S11.4** Edits a subagent makes in the parent's checkout sync through the
@@ -556,13 +561,21 @@ say that they exist.
 
 ## 16. Where the code doesn't yet meet this document
 
-Kept current until empty. As of 2026-12-11:
+Kept current until empty. As of 2026-12-12:
 
 - **S6.2, S12.1** When only `thread append` keeps failing while everything
   else about Delta works, the session reconnects, fails and starts over
   about every half minute: the tries don't spread out to one a minute, and
   the footer shows the session as syncing for an instant each time. Seen
   only with a stand-in that fails that one command.
+- **S11.2** When a subagent's prompt is first submitted before the session
+  knows whether it syncs (L15.18), whether the session was paused is read
+  then, not when the subagent's run starts. The two differ when pi refuses
+  the prompt and it is submitted again in the same subagent session, whether
+  the session knows by then or not: a `/delta pause` or `/delta resume`
+  between them doesn't count for that subagent, so one whose run starts
+  after the pause can be recorded, and one whose run starts after the resume
+  not.
 
 ## 17. What has been checked against Delta itself
 
