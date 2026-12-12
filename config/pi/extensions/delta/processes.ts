@@ -18,7 +18,12 @@
 // limit and when the session shuts down, and `housekeeping.ts` stops what a
 // pi that was killed left behind.
 
-import {type ChildProcess, execFileSync, spawn} from 'node:child_process';
+import {
+  type ChildProcess,
+  execFile,
+  execFileSync,
+  spawn,
+} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import type {DeltaError} from './cli.ts';
@@ -47,7 +52,8 @@ export interface LineChild {
    * found when it is first killed: each such process is signalled again
    * only while its command line is the one it had then. Resolves once the
    * signal has been sent, to the child alone when the read of the process
-   * table misses `LOOKUP_MS`, or isn't to be sent because they have exited.
+   * table gives no whole table within `LOOKUP_MS`, or isn't to be sent
+   * because they have exited.
    */
   kill(signal?: NodeJS.Signals): Promise<void>;
   /** `kill`, listing what it started synchronously; for `process` exit. */
@@ -128,8 +134,10 @@ export function processCommands(table: string): Map<number, string> {
 /**
  * Reads the process table, as `ps -A -o pid=,ppid=` prints it, or with
  * `commands` as `ps -A -o pid=,ppid=,command=` does, and calls `done` once
- * with it, or with '' where it can't be read. The one the extension uses
- * is `readProcessTable`; a test can give the CLI another.
+ * with it, or with '' where there is no whole table: rows from a `ps` that
+ * didn't finish aren't used, since a cut last row can read as another
+ * process's ID. The one the extension uses is `readProcessTable`; a test
+ * can give the CLI another.
  */
 export type ProcessTableReader = (
   done: (table: string) => void,
@@ -137,23 +145,25 @@ export type ProcessTableReader = (
 ) => void;
 
 /**
- * Runs `fn` once the callbacks already due have run. A timer that comes due
- * while pi is held up runs in the timers phase of Node's event loop, before
- * the poll phase that reads the output that arrived meanwhile; the end of
- * that output is read at the latest in the next iteration's poll phase. A
- * `setImmediate` callback runs after the poll phase of its iteration, so the
- * second of two runs after both.
+ * Runs `fn` after three turns of Node's event loop. A timer that comes due
+ * while pi is held up runs in the timers phase, before the poll phase that
+ * reads the output that arrived meanwhile; Node reports a child's end once
+ * the child has exited and its output pipes have closed, which takes
+ * further turns. Each `setImmediate` runs after a poll phase, so this gives
+ * output that has already arrived, and the end of a child that has already
+ * exited, a chance to be handled first. It doesn't make that certain.
  */
-function afterDue(fn: () => void): void {
-  setImmediate(() => setImmediate(fn));
+export function afterDue(fn: () => void): void {
+  setImmediate(() => setImmediate(() => setImmediate(fn)));
 }
 
 /**
- * Runs `ps`, and calls `done` with what it printed once its output has
- * ended. At `LOOKUP_MS` + `REAP_MS`, once the callbacks already due have
- * run, it gives up on a `ps` whose output hasn't ended: it kills it and
- * calls `done` with ''. So a wait for the read to end is bounded; a `ps`
- * given up on may not have exited yet, but no longer keeps pi running.
+ * Runs `ps`, and calls `done` with what it printed once it has exited
+ * successfully and its output has closed, or with '' once it has ended any
+ * other way. At `LOOKUP_MS` + `REAP_MS`, after `afterDue`, it gives up on a
+ * `ps` that hasn't ended: it kills it, stops reading from it and lets go of
+ * it, so that it no longer keeps pi running, and calls `done` with ''. A
+ * `ps` given up on may not have exited yet.
  */
 export const readProcessTable: ProcessTableReader = (done, commands) => {
   let ended = false;
@@ -172,40 +182,37 @@ export const readProcessTable: ProcessTableReader = (done, commands) => {
     end('');
     return;
   }
-  let ps: ChildProcess;
   try {
-    ps = spawn('ps', psArgs(commands), {stdio: ['ignore', 'pipe', 'ignore']});
+    const ps = execFile(
+      'ps',
+      psArgs(commands),
+      {maxBuffer: MAX_TABLE},
+      (err, stdout) => end(err ? '' : String(stdout)),
+    );
+    guard = setTimeout(
+      () =>
+        afterDue(() => {
+          if (ended) return;
+          try {
+            ps.kill('SIGKILL');
+            ps.unref();
+            ps.stdout?.destroy();
+            ps.stderr?.destroy();
+          } catch {
+            // given up on anyway
+          }
+          end('');
+        }),
+      LOOKUP_MS + REAP_MS,
+    );
   } catch {
     end('');
-    return;
   }
-  const giveUp = () => {
-    if (ended) return;
-    try {
-      ps.kill('SIGKILL');
-      ps.unref();
-      ps.stdout?.destroy();
-    } catch {
-      // given up on anyway
-    }
-    end('');
-  };
-  const chunks: Buffer[] = [];
-  let size = 0;
-  ps.on('error', giveUp);
-  ps.stdout?.on('error', giveUp);
-  ps.stdout?.on('data', (chunk: Buffer) => {
-    size += chunk.length;
-    if (size > MAX_TABLE) giveUp();
-    else chunks.push(chunk);
-  });
-  ps.stdout?.on('end', () => end(Buffer.concat(chunks).toString('utf8')));
-  guard = setTimeout(() => afterDue(giveUp), LOOKUP_MS + REAP_MS);
 };
 
 /**
  * The process table read synchronously, as `readProcessTable` reads it, or
- * '' where it can't be; for exit.
+ * '' where there is no whole table; for exit.
  */
 function processTableNow(commands: boolean): string {
   if (process.platform === 'win32') return '';
@@ -225,10 +232,11 @@ function processTableNow(commands: boolean): string {
  * The reads of the process table that one process's signals wait for
  * (`signalCommand`, `LineChild.kill`), whichever stop asks for them. At
  * most one is under way: a signal asked for while it is waits for the same
- * read. A signal waits for a read `LOOKUP_MS` at most, and once the
- * callbacks already due then have run, gets no table (`undefined`) if the
- * read hasn't ended; until that read has ended, a signal asked for gets no
- * table at once rather than a read of its own. A read has ended once the
+ * read. A signal waits for a read `LOOKUP_MS` at most, and after
+ * `afterDue` gets no table (`undefined`) if the read hasn't ended; it gets
+ * none either from a read that gave no whole table. Until a read that
+ * missed its limit has ended, a signal asked for gets no table at once
+ * rather than a read of its own. A read has ended once the
  * reader has called back, which `readProcessTable` does also when it gives
  * up on a `ps` that may still be running: the next read can then run
  * beside that `ps`. With `commands` each read lists command lines too.
@@ -262,7 +270,7 @@ export class Lookup {
       );
       void read.then((table) => {
         clearTimeout(limit);
-        resolve(table);
+        resolve(table || undefined);
       });
     });
     this.current = step;
@@ -529,7 +537,8 @@ export function spawnLineChild(
         signalTree(signal, table);
         return;
       }
-      // The read missed its limit: the child alone, while its PID is its own.
+      // No whole table in time: the child alone, while its PID is its own;
+      // what it was found to have started stays remembered.
       try {
         if (running()) proc.kill(signal);
       } catch {
@@ -537,7 +546,18 @@ export function spawnLineChild(
       }
     },
     killNow(signal: NodeJS.Signals) {
-      if (needsTable(signal)) signalTree(signal, processTableNow(true));
+      if (!needsTable(signal)) return;
+      const table = processTableNow(true);
+      if (table) {
+        signalTree(signal, table);
+        return;
+      }
+      // No whole table: the child alone, while its PID is its own.
+      try {
+        if (running()) proc.kill(signal);
+      } catch {
+        // gone
+      }
     },
     alive: () => !done,
     running,

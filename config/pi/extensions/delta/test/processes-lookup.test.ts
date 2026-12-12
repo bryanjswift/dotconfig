@@ -7,7 +7,15 @@
 
 import assert from 'node:assert/strict';
 import {ChildProcess, execFileSync, spawn} from 'node:child_process';
-import {chmodSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {describe, it} from 'node:test';
 import {createDeltaCli, type DeltaCli} from '../cli.ts';
@@ -215,6 +223,73 @@ async function ignoringTerm(reader: ProcessTableReader): Promise<LineChild> {
   await listening;
   return child;
 }
+
+/**
+ * Runs `test` with a `ps` of the test's own first on `PATH`: a shell script
+ * with `body`, in which `$PIDFILE` names a file it can write its PID to.
+ */
+async function withPs(
+  body: string,
+  test: (pidFile: string) => Promise<void>,
+): Promise<void> {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'pi-delta-ps-'));
+  const pidFile = path.join(dir, 'ps.pid');
+  writeFileSync(
+    path.join(dir, 'ps'),
+    `#!/bin/sh\nPIDFILE='${pidFile}'\n${body}\n`,
+  );
+  chmodSync(path.join(dir, 'ps'), 0o755);
+  const before = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${before ?? ''}`;
+  try {
+    await test(pidFile);
+  } finally {
+    process.env.PATH = before;
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+/** What the extension's reader of the process table calls back with. */
+const readTable = (commands: boolean) =>
+  new Promise<string>((resolve) =>
+    processes.readProcessTable(resolve, commands),
+  );
+
+describe('reading the process table', () => {
+  it('gives no table from a ps that ends part-way through its output (S13.3)', () =>
+    withPs(
+      // The last row is cut short: it reads as process 4, child of 1.
+      `printf '  10 1\\n  4'\nkill -9 $$`,
+      async () => {
+        assert.equal(await readTable(false), '');
+      },
+    ));
+
+  it('ends a read only once ps has ended or been given up on, also when ps closes its output and keeps running', () =>
+    withPs(
+      `echo $$ > "$PIDFILE"\nprintf '  10 1\\n'\nexec >&- 2>&-\nexec /bin/sleep 30`,
+      async (pidFile) => {
+        const signals = recordSignals();
+        let ps: number | undefined;
+        let sent: string[] | undefined;
+        try {
+          const table = await new Promise<string>((resolve) =>
+            processes.readProcessTable((t) => {
+              ps = Number(readFileSync(pidFile, 'utf8'));
+              sent = signals.to(ps);
+              resolve(t);
+            }, false),
+          );
+          assert.equal(table, '');
+          // Given up on: killed before the read was said to have ended.
+          assert.deepEqual(sent, ['SIGKILL'], 'ended with ps still running');
+        } finally {
+          signals.restore();
+          if (ps && alive(ps)) process.kill(ps, 'SIGKILL');
+        }
+      },
+    ));
+});
 
 describe('a one-shot command that exits while the process table is read', () => {
   it('has nothing found under its PID signalled, at its time limit (S13.3)', () =>
