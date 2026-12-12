@@ -150,12 +150,18 @@ describe('stopping a mount', () => {
         const second = make();
         return {...seen, second, started: second.start(THREAD)};
       });
-      // A `stop` that didn't wait, starting from a timer of no delay or
-      // none, has told the command to stop by now.
-      await new Promise((r) => setTimeout(r, 0));
-      assert.equal(asked.creates[0]?.signal.aborted, false, 'no wait');
-      released = true;
-      fake.script({});
+      try {
+        // A `stop` that didn't wait, starting from a timer of no delay or
+        // none, has told the command to stop by now.
+        await new Promise((r) => setTimeout(r, 0));
+        assert.equal(asked.creates[0]?.signal.aborted, false, 'no wait');
+      } finally {
+        released = true;
+        fake.script({});
+        // Also when that failed: the next manager is made here, before the
+        // cleanup that stops every manager made.
+        await next;
+      }
       const result = await next;
       assert.equal(result.released, true, 'stop resolved before the release');
       assert.equal(result.ranPastStop, false, 'stop resolved while it ran');

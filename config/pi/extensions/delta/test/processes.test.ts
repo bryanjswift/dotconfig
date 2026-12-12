@@ -714,6 +714,7 @@ describe('a mount being stopped', () => {
         await held;
         return stopSender(graceMs);
       };
+      let finished = false;
       try {
         // Every append fails as Delta going away does, until the session
         // goes offline and tears down.
@@ -728,7 +729,9 @@ describe('a mount being stopped', () => {
         fake.script({});
         // What the teardown has left to do runs out here, not in the next
         // test.
-        await raceTimeout(s.opChain, 10_000, undefined);
+        const rest = (s.opChain as Promise<void>).then(() => true);
+        finished = await raceTimeout(rest, 10_000, false);
       }
+      assert.ok(finished, 'the held teardown was still running');
     }));
 });
