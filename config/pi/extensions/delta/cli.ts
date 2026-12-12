@@ -219,7 +219,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
   // Reads of the process table under way, so shutdown can wait for them.
   const reads = new Set<Promise<void>>();
   const readTable = options.processTable ?? readProcessTable;
-  const read: ProcessTableReader = (done) => {
+  const read: ProcessTableReader = (done, commands) => {
     let end = () => {};
     const reading = new Promise<void>((resolve) => {
       end = resolve;
@@ -234,7 +234,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       done(table);
     };
     try {
-      readTable(finish);
+      readTable(finish, commands);
     } catch {
       finish('');
     }
@@ -268,7 +268,7 @@ export function createDeltaCli(options: CliOptions): DeltaCli {
       let child: ChildProcess | undefined;
       // Signalled with whatever it started, found by reading the process
       // table (`signalCommand`) one read at a time.
-      const lookup = new Lookup(read);
+      const lookup = new Lookup(read, false);
       // Killed at the time limit; cleared once it ends.
       let timedOut = false;
       let timer: ReturnType<typeof setTimeout> | undefined;

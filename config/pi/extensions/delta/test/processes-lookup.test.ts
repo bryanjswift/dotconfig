@@ -58,14 +58,14 @@ function heldTables() {
       return reads;
     },
     underway: () => reads - ended,
-    reader: ((done) => {
+    reader: ((done, commands) => {
       reads++;
       const end = (table: string) => {
         ended++;
         done(table);
       };
       if (tables.hold) held.push(end);
-      else processes.readProcessTable(end);
+      else processes.readProcessTable(end, commands);
     }) as ProcessTableReader,
     /** Ends every read held so far with `table`; holds no more unless `hold`. */
     release(table = '', hold = false) {
@@ -266,6 +266,80 @@ describe('a one-shot command that exits while the process table is read', () => 
         other.kill('SIGKILL');
         fake.script({});
         await m.stop(0);
+        cli.close();
+      }
+    }));
+});
+
+describe('a one-shot command run by a wrapper script', () => {
+  it('has what the script started signalled at its time limit, when the table was read while pi was held up (S13.3, L15.19)', () =>
+    withFake(async (fake) => {
+      // The extension's reader, with pi held up from the moment the read
+      // begins until past every limit of the read: `ps` ends meanwhile,
+      // and its output is there to read once pi runs again.
+      const reader: ProcessTableReader = (done, commands) => {
+        processes.readProcessTable(done, commands);
+        queueMicrotask(() =>
+          holdUp(processes.LOOKUP_MS + processes.REAP_MS + 500),
+        );
+      };
+      const cli = cliWith(fake, reader, 200, fake.wrapper());
+      // Only signals to the stand-in's PID, which the test knows, count.
+      const signals = recordSignals();
+      try {
+        fake.script({held: {'thread status': true}});
+        const result = cli.threadStatus('thread', 'session');
+        // The stand-in, which the script runs as its child.
+        const pid = await heldPid(fake, 'thread status');
+        // Its result comes once the stand-in, which holds its output open,
+        // has exited.
+        const ended = await raceTimeout(
+          result.then(() => true),
+          10_000,
+          false,
+        );
+        assert.deepEqual(signals.to(pid), ['SIGTERM'], 'the script alone');
+        assert.ok(ended, 'its result never came');
+      } finally {
+        signals.restore();
+        fake.script({});
+        cli.close();
+      }
+    }));
+
+  it('has what the script started signalled when the CLI closes, with command lines that fill more than a megabyte (S13.3, L15.19)', () =>
+    withFake(async (fake) => {
+      const cli = cliWith(
+        fake,
+        processes.readProcessTable,
+        undefined,
+        fake.wrapper(),
+      );
+      // Processes of the test's own whose command lines together fill
+      // more than a megabyte of the process table.
+      const long = 'x'.repeat(600_000);
+      const fillers = [0, 1].map(() =>
+        spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', long], {
+          stdio: 'ignore',
+        }),
+      );
+      // Only signals to the stand-in's PID, which the test knows, count.
+      const signals = recordSignals();
+      try {
+        fake.script({held: {'thread status': true}});
+        const result = cli.threadStatus('thread', 'session');
+        const pid = await heldPid(fake, 'thread status');
+        await waitFor(
+          () => fillers.every((f) => f.pid !== undefined && alive(f.pid)),
+          'the long command lines',
+        );
+        cli.close();
+        assert.deepEqual(signals.to(pid), ['SIGTERM']);
+        assert.equal((await raceTimeout(result, 30_000, undefined))?.ok, false);
+      } finally {
+        signals.restore();
+        fake.script({});
+        for (const f of fillers) f.kill('SIGKILL');
         cli.close();
       }
     }));
