@@ -494,14 +494,22 @@ describe('a wrapper script that has exited while its delta runs on', () => {
         sig.signal === 'SIGKILL',
       {binary: fake.wrapper()},
     );
+    // The watch gets long to become ready: one given up on would be left
+    // running by this CLI beside the next, and the test counts on one.
     const {session, host} = await mounted(fake, sessions, {
-      timing: {...CAPTURE_TIMING, pauseDrainMs: 50},
+      timing: {
+        ...CAPTURE_TIMING,
+        pauseDrainMs: 50,
+        watchReadyTimeoutMs: 60_000,
+      },
       cli,
     });
     const s = inside(session);
     const wrapperPid = (kind === 'watch' ? s.watch : s.sender).pid as number;
-    // The stand-in registers its PID after it has set itself to ignore
-    // SIGTERM: a pause before that would end it with its wrapper.
+    // The stand-in's append registers its PID after it has set itself to
+    // ignore SIGTERM: a pause before that would end it with its wrapper.
+    // Its watch has done so before it says it is ready, which a mounted
+    // session has waited for.
     await waitFor(
       () => fake.state().pids[kind].filter(alive).length === 1,
       `the wrapper’s ${kind} registered`,

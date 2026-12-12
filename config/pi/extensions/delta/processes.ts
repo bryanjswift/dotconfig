@@ -47,7 +47,8 @@ export interface LineChild {
   alive(): boolean;
   /**
    * Not known to have exited: while it has a PID, the PID is still its
-   * own. Also true of a child that failed to start and has no PID.
+   * own. A child that failed to start has no PID, and counts as exited
+   * once Node has reported the failure.
    */
   running(): boolean;
   /** Whether something it started, found by `kill`, is still running. */
