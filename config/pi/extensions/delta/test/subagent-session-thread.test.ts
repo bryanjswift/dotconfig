@@ -124,6 +124,18 @@ async function leftUnsent(
   assertNoThread(fake);
 }
 
+/**
+ * Makes subagent `sessionId`'s controller fail as it is made: its state
+ * names an earlier pi as its owner but lists no processes of it, which the
+ * state's loading accepts and the controller then can't read.
+ */
+function unreadableOwner(fake: FakeDelta, sessionId: string): void {
+  const file = path.join(fake.stateDir, `${sessionId}.json`);
+  const state = JSON.parse(readFileSync(file, 'utf8'));
+  state.owner = {pid: 3_999_970};
+  writeFileSync(file, JSON.stringify(state));
+}
+
 /** A promise the test lets go of when it chooses. */
 function gate(): {wait: Promise<void>; release: () => void} {
   let release = () => {};
@@ -593,6 +605,50 @@ describe('connecting for a subagent', () => {
 });
 
 describe('a subagent that can no longer send', () => {
+  it('gets no thread made for it when its controller failed to start (S11.13)', async () => {
+    await withFake(async (fake, sessions) => {
+      await leftUnsent(fake, sessions);
+      unreadableOwner(fake, 'child-1');
+      const parent = startParent(fake, sessions, {pid: 3_999_976});
+      assert.equal(entryOf(parent, 'child-1')?.session, undefined);
+      await parent.session.whenModeReady();
+      await queueRun(parent.session);
+      assertNoThread(fake);
+      await shutdown(parent);
+      assertNoThread(fake);
+    });
+  });
+
+  it('isn’t waited for at exit when its controller failed to start (S6.4, S11.13)', async () => {
+    await withFake(async (fake, sessions) => {
+      await leftUnsent(fake, sessions);
+      unreadableOwner(fake, 'child-1');
+      // Any connection the session began would wait here; its exit may
+      // wait up to 30 seconds for one.
+      fake.script({held: {'thread contract': true}});
+      const earlier = tries(fake);
+      const parent = startParent(fake, sessions, {
+        pid: 3_999_977,
+        timing: {shutdownFlushMs: 30_000},
+      });
+      assert.equal(entryOf(parent, 'child-1')?.session, undefined);
+      await parent.session.whenModeReady();
+      const stopping = shutdown(parent);
+      let ended = false;
+      void stopping.then(() => {
+        ended = true;
+      });
+      try {
+        await waitFor(() => ended, 'the exit ended while Delta is held');
+      } finally {
+        fake.script({});
+        await stopping;
+      }
+      assert.equal(tries(fake), earlier, 'no connection begun');
+      assertNoThread(fake);
+    });
+  });
+
   it('gets no thread made for it, and the session stops trying for it (S6.9, S11.13)', {
     skip: process.getuid?.() === 0 ? 'root ignores file modes' : false,
   }, async () => {

@@ -130,8 +130,7 @@ export class SubagentRole implements Role, LinkedChild {
 
   /**
    * Its state says which session it belongs to and what its thread is
-   * called; it hears of that session's changes from now on, and the
-   * session can ask it whether its records wait for the session's thread.
+   * called; it hears of that session's changes from now on.
    */
   adopt(): void {
     const state = this.host.store().state;
@@ -141,7 +140,6 @@ export class SubagentRole implements Role, LinkedChild {
       ? {...known, name: known.name || this.child.name}
       : {parentSessionId, name: this.child.name, shared: this.child.shared};
     this.link.listen(this.parentChanged);
-    this.link.track(this);
   }
 
   /**
@@ -150,6 +148,10 @@ export class SubagentRole implements Role, LinkedChild {
    */
   async start(): Promise<void> {
     const host = this.host;
+    // The controller is up: the session may ask whether its records wait
+    // for the session's thread. Not before, since a controller whose
+    // construction failed never shuts down, and would be asked for ever.
+    this.link.track(this);
     host.setMode({
       mode: 'private',
       reason: 'a subagent of a session that syncs',
