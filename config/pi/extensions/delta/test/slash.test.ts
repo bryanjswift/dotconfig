@@ -232,7 +232,7 @@ describe('formatStatus', () => {
     );
   });
 
-  it('says no subagents package was found until a subagent has been seen (S12.2)', () => {
+  it('says that no subagents package was found (S12.2)', () => {
     const text = formatStatus(snapshot({subagents: {state: 'no_package'}}));
     assert.ok(
       text
