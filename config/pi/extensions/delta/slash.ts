@@ -200,8 +200,11 @@ function describeFileSync({
   if (mount.state === 'starting') {
     return mount.reason ? `starting (${mount.reason})` : 'starting';
   }
-  // A pause in effect is why, whatever stopped the mount before it.
-  if (paused && !pausePending) return 'off (paused)';
+  // A pause in effect is why, whatever stopped the mount before it; but a
+  // checkout that can't be mounted at all stays so after a resume.
+  if (paused && !pausePending && mount.state !== 'unavailable') {
+    return 'off (paused)';
+  }
   return `off (${mount.reason ?? 'not connected to a thread'})`;
 }
 

@@ -281,6 +281,19 @@ describe('formatStatus', () => {
       snapshot({paused: true, pausePending: true, mount: failed}),
     );
     assert.match(pausing, /^File sync: off \(delta worktree mount keeps/m);
+    // A checkout that can't be mounted keeps its reason: resuming won't help.
+    const unavailable = formatStatus(
+      snapshot({
+        connection: 'paused',
+        paused: true,
+        mount: {
+          state: 'unavailable',
+          reason: 'not a Git checkout',
+          reference: undefined,
+        },
+      }),
+    );
+    assert.match(unavailable, /^File sync: off \(not a Git checkout\)$/m);
   });
 
   it('gives a pause in effect as why edits are not attributed (S9.1, S12.2)', () => {
