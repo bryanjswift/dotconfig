@@ -193,7 +193,8 @@ async function shutDownWhileHeld(
     check();
   } finally {
     release();
-    const rest = Promise.all([shutdown, inside(session).opChain]);
+    // Both to their end, also when one of them fails.
+    const rest = Promise.allSettled([shutdown, inside(session).opChain]);
     finished = await raceTimeout(
       rest.then(() => true),
       10_000,
@@ -499,6 +500,12 @@ describe('a wrapper script that has exited while its delta runs on', () => {
     });
     const s = inside(session);
     const wrapperPid = (kind === 'watch' ? s.watch : s.sender).pid as number;
+    // The stand-in registers its PID after it has set itself to ignore
+    // SIGTERM: a pause before that would end it with its wrapper.
+    await waitFor(
+      () => fake.state().pids[kind].filter(alive).length === 1,
+      `the wrapper’s ${kind} registered`,
+    );
     await before(session);
     pause(session, host);
     await waitFor(
@@ -512,6 +519,12 @@ describe('a wrapper script that has exited while its delta runs on', () => {
     await waitFor(
       () => children(fake).some((c) => c.kind === kind && c.pid !== wrapperPid),
       'the children recorded with the resumed connection',
+    );
+    // Still held by the session, which is what could have listed it.
+    const held = kind === 'watch' ? s.stoppingWatches : s.stoppingSenders;
+    assert.ok(
+      held.all.some((part: {pid?: number}) => part.pid === wrapperPid),
+      `the session no longer holds the stopped ${kind}`,
     );
     return wrapperPid;
   }

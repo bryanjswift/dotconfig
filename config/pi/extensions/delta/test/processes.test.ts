@@ -746,8 +746,9 @@ describe('a mount being stopped', () => {
         release();
         fake.script({});
         // What the shutdown and the teardown have left to do runs out
-        // here, not in the next test.
-        const rest = Promise.all([shutdown, s.opChain]).then(() => true);
+        // here, not in the next test: both to their end, also when one of
+        // them fails.
+        const rest = Promise.allSettled([shutdown, s.opChain]).then(() => true);
         finished = await raceTimeout(rest, 10_000, false);
       }
       assert.ok(
