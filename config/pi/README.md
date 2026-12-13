@@ -404,7 +404,8 @@ the same entries on pi's event bus, on the channel `delta:diagnostics`.
 For example:
 
 ```sh
-log=~/.pi/agent/delta/<session id>.diagnostics.jsonl
+# The latest log; /delta status names the current session's.
+log=$(ls -t ~/.pi/agent/delta/*.diagnostics.jsonl | head -n 1)
 # What did the connection do?
 jq -c 'select(.type == "state") | [.time, .shown, .conn, .files, .errorCode]' "$log"
 # Which delta commands failed, and with what code?
