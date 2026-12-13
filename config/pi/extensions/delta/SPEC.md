@@ -453,10 +453,10 @@ When requirements conflict, the earlier one wins.
   when the mark of a refused record can't be written; and with the state it
   caused, when an error becomes the error shown. An error the extension
   handles where it happens in another way isn't noted. Nor is one noted by
-  where it was caught when that is before the log begins, which is after
-  the session's journal has been read and the extension has tried to close
-  any turn that a crashed process left open. A change in
-  the number of records alone isn't noted; the numbers are given with each
+  where it was caught when that is before the log begins, which is once the
+  session holds its lock and has read its journal and saved state, before
+  it closes a turn that a crashed process left open. A change in the number
+  of records alone isn't noted; the numbers are given with each
   change that is. A recorded subagent's entries are in the log of the
   session that started it, marked as its, until that session's controller
   shuts down. Only the pi process that holds the session (S3.4) writes its

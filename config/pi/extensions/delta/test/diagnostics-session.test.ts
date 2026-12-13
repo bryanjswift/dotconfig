@@ -4,7 +4,8 @@
 // `diagnostics.test.ts`.
 
 import assert from 'node:assert/strict';
-import {readdirSync} from 'node:fs';
+import {chmodSync, readdirSync} from 'node:fs';
+import path from 'node:path';
 import {describe, it} from 'node:test';
 import type {Entry, EventSink} from '../diagnostics.ts';
 import type {DeltaSession} from '../session.ts';
@@ -318,6 +319,46 @@ describe('trouble, as the diagnostic log tells it', () => {
         .reduce((n, e) => n + (e.receipts as {fenced: number}).fenced, 0);
       assert.equal(counted, fenced.length);
     }));
+
+  it(
+    'notes a journal found unwritable as a turn left open by a crashed pi is closed (S12.5)',
+    {
+      skip: process.getuid?.() === 0 ? 'root ignores file modes' : false,
+    },
+    () =>
+      withFake(async (fake, sessions) => {
+        // A run started, then pi gone without ending it (no checkout: manual).
+        const a = newSession(fake, {pid: 3_999_960});
+        await waitFor(() => a.session.status().mode !== undefined, 'init');
+        a.host.idle = false;
+        a.session.onAgentStart();
+        await a.session.shutdown();
+        const file = path.join(fake.stateDir, 'session-1.journal.jsonl');
+        chmodSync(file, 0o444);
+        try {
+          const bus = recordingBus();
+          privateSession(fake, sessions, {events: bus});
+          await waitFor(
+            () => bus.got.some((e) => e.type === 'caught'),
+            'the error noted',
+          );
+          const caught = bus.got.findIndex((e) => e.type === 'caught');
+          assert.deepEqual(
+            [
+              bus.got[0]?.type,
+              bus.got[0]?.recovered,
+              caught > 0,
+              bus.got[caught]?.where,
+              bus.got[caught]?.code,
+            ],
+            ['start', true, true, 'journal-write', 'EACCES'],
+            listing(bus.got),
+          );
+        } finally {
+          chmodSync(file, 0o644);
+        }
+      }),
+  );
 });
 
 describe('exit, as the diagnostic log tells it', () => {

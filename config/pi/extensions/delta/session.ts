@@ -853,6 +853,7 @@ export class DeltaSession {
     ].filter((c) => typeof c?.target === 'string');
     state.owner = {pid: this.pid, children: []};
 
+    this.log.start(this.store, !!state.openTurn);
     if (loaded.lost) {
       this.startGenerationNow('records were missing from its journal');
     }
@@ -865,7 +866,6 @@ export class DeltaSession {
       this.store.state.openTurn = undefined;
     }
     this.store.saveState();
-    this.log.start(this.store, !!open);
     // Before anything connects: a `thread append` left running could still
     // deliver records, and a watch keeps the old turn running.
     this.ownOrphansStopped = this.stopOwnOrphans();
