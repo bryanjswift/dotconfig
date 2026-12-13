@@ -448,13 +448,13 @@ describe('waiting at exit', () => {
   });
 
   it('reads the deadline after the time, so a clock that moves the deadline decides by the new one (S6.4)', () => {
-    let deadline = 1100;
+    let deadline = 900;
     const now = () => {
-      deadline = 0;
+      deadline = 1100;
       return 1000;
     };
     const x = exit({hasSender: false, now, nextConnectAt: () => deadline});
-    assert.equal(givesUpAtExit(facts({conn: 'idle'}), x), false);
+    assert.equal(givesUpAtExit(facts({conn: 'idle'}), x), true);
   });
 
   it('reads the time only when the deadline decides (S6.4)', () => {
