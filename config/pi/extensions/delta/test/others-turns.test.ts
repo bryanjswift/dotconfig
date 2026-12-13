@@ -55,6 +55,19 @@ async function handedUnacknowledged(session: DeltaSession, from: number) {
   assert.ok(store.ackedThrough < from, 'acknowledged');
 }
 
+/** How many lines the stand-in has failed under `appendFailLines`. */
+function failedLines(fake: FakeDelta): number {
+  return Number(fake.state().consumed.appendFailLines ?? 0);
+}
+
+/** How many times `thread watch` has been started. */
+function watchStarts(fake: FakeDelta): number {
+  return fake
+    .calls()
+    .map((c) => c.filter((a) => a !== '--json'))
+    .filter((c) => c[0] === 'thread' && c[1] === 'watch').length;
+}
+
 describe('a reply in flight when pi exited', () => {
   it('waits for a teammate’s running turn to end before recording again (S6.6)', async () => {
     await withFake(async (fake, sessions) => {
@@ -442,10 +455,21 @@ describe('what a failed append was handed waits for a teammate', () => {
       session.onAgentSettled({aborted: false});
       simpleRun(session, host, 'second question', 'second answer');
       await handedUnacknowledged(session, from);
+      // Handing them over is done before the append reads them: until the
+      // stand-in has failed one, clearing the switch could let it answer.
+      // Until sending has given up, an append started again within the
+      // connection could send them before the resume connects again.
+      const s = inside(session);
+      await waitFor(
+        () => failedLines(fake) > 0 && s.conn === 'offline',
+        'an append failed, and sending given up',
+      );
+      const watches = watchStarts(fake);
 
       fake.script({});
       session.resume();
       await drained(session);
+      assert.ok(watchStarts(fake) > watches, 'connected again');
       assert.deepEqual(dispositions(fake, 'first answer'), ['recorded']);
       assert.deepEqual(dispositions(fake, 'second answer'), ['recorded']);
       assert.equal(runnings(fake), 2);
