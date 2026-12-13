@@ -37,21 +37,21 @@
 // from the process's working directory, so a child in a worktree still
 // reports the parent's repo and branch.
 //
-// The copied semantics come from agento11y-pi 0.28.0 (and its SDK). An update
-// can change them without breaking anything here; the pi-subagent-telemetry
-// skill (.agents/skills/pi-subagent-telemetry) says how to match them again.
+// The metric definitions and error categories below are copied from
+// agento11y-pi 0.28.0 (and its SDK); the files in lib/ say the same of the
+// settings, tags and pipeline they hold. An update can change any of them
+// without breaking anything here; the pi-subagent-telemetry skill
+// (.agents/skills/pi-subagent-telemetry) says how to match them again.
 //
-// The exporter follows agento11y-pi's settings and exports only when
-// agento11y-pi would; lib/agento11y-settings.ts says how the settings are
-// read and where metrics go.
-//
-// The resource and scope are agento11y-pi's (`sigil-pi`), with a
-// service.instance.id of its own, so queries over pi's metrics include these.
-// The pipeline starts with the first child that records something, is shared
-// by every child, and shuts down with the parent session. Children are
-// disposed without `session_shutdown`, so each child run ends with a flush.
+// The settings, tags, resource, scope and exporter are lib/agento11y-*.ts's
+// (lib/agento11y-pipeline.ts is the entry point): metrics are exported only
+// when agento11y-pi would export them, to where it exports them, under its
+// resource and scope, so queries over pi's metrics include these. This
+// extension owns its pipeline: it starts with the first child that records
+// something, is shared by every child, and shuts down with the parent
+// session. Children are disposed without `session_shutdown`, so each child
+// run ends with a flush.
 
-import {randomUUID} from 'node:crypto';
 import {realpathSync} from 'node:fs';
 import path from 'node:path';
 import type {AssistantMessage} from '@earendil-works/pi-ai';
@@ -59,21 +59,10 @@ import {
   type ExtensionAPI,
   type ExtensionFactory,
   getAgentDir,
-  VERSION,
 } from '@earendil-works/pi-coding-agent';
 import {childExtensions} from '@nicknisi/pi-shared';
 import type {Attributes, Histogram} from '@opentelemetry/api';
-import {OTLPMetricExporter} from '@opentelemetry/exporter-metrics-otlp-http';
-import {
-  defaultResource,
-  resourceFromAttributes,
-} from '@opentelemetry/resources';
-import {
-  MeterProvider,
-  PeriodicExportingMetricReader,
-} from '@opentelemetry/sdk-metrics';
-import {loadSettings, resolveOtlp} from './lib/agento11y-settings.ts';
-import {resolveTags} from './lib/agento11y-tags.ts';
+import {createPipeline, type Pipeline} from './lib/agento11y-pipeline.ts';
 import {
   claimDispatchTask,
   currentDispatch,
@@ -81,8 +70,6 @@ import {
 } from './lib/dispatch-context.ts';
 
 const CHILD_EXTENSION = 'dotconfig-subagent-telemetry';
-const SCOPE = 'sigil-pi';
-const EXPORT_INTERVAL_MS = 15_000;
 
 // From agento11y-pi's SDK.
 const DURATION_BUCKETS = [
@@ -109,94 +96,33 @@ interface Instruments {
   run: Histogram;
 }
 
-class Telemetry {
-  private started:
-    | Promise<{provider: MeterProvider; instruments: Instruments} | undefined>
-    | undefined;
-  private closed = false;
-  private tags: Attributes = {};
-
-  /** Sets the tags; call it before the first child records anything. */
-  setTags(tags: Attributes): void {
-    this.tags = tags;
-  }
-
-  /** The instruments, or undefined when metrics are off or couldn't start. */
-  async instruments(): Promise<Instruments | undefined> {
-    if (this.closed) return undefined;
-    this.started ??= this.start().catch(() => undefined);
-    return (await this.started)?.instruments;
-  }
-
-  private async start() {
-    const settings = loadSettings();
-    const otlp = await resolveOtlp(settings);
-    if (!otlp || this.closed) return undefined;
-    const provider = new MeterProvider({
-      resource: defaultResource().merge(
-        resourceFromAttributes({
-          'service.name': SCOPE,
-          'service.instance.id': randomUUID(),
-        }),
-      ),
-      readers: [
-        new PeriodicExportingMetricReader({
-          exporter: new OTLPMetricExporter({
-            url: otlp.metricsUrl,
-            headers: otlp.headers,
-          }),
-          exportIntervalMillis: EXPORT_INTERVAL_MS,
-          exportTimeoutMillis: EXPORT_INTERVAL_MS,
-        }),
-      ],
-    });
-    const meter = provider.getMeter(SCOPE);
-    const version = settings.get('AGENT_VERSION') ?? VERSION;
-    const instruments: Instruments = {
-      identity: {
-        'gen_ai.agent.name': settings.get('AGENT_NAME') ?? 'pi',
-        ...(version ? {'gen_ai.agent.version': version} : {}),
-        ...this.tags,
-      },
-      duration: meter.createHistogram('gen_ai.client.operation.duration', {
-        description: 'GenAI operation duration.',
-        unit: 's',
-        advice: {explicitBucketBoundaries: DURATION_BUCKETS},
-      }),
-      tokens: meter.createHistogram('gen_ai.client.token.usage', {
-        description: 'Number of input and output tokens used.',
-        unit: '{token}',
-        advice: {explicitBucketBoundaries: TOKEN_BUCKETS},
-      }),
-      ttft: meter.createHistogram('gen_ai.client.time_to_first_token', {
-        unit: 's',
-        advice: {explicitBucketBoundaries: DURATION_BUCKETS},
-      }),
-      toolCalls: meter.createHistogram(
-        'gen_ai.client.tool_calls_per_operation',
-        {unit: 'count'},
-      ),
-      run: meter.createHistogram('pi.subagent.run.duration', {
-        description:
-          'Duration of one subagent run, from its start to when it settles.',
-        unit: 's',
-        advice: {explicitBucketBoundaries: RUN_BUCKETS},
-      }),
-    };
-    return {provider, instruments};
-  }
-
-  async flush(): Promise<void> {
-    const started = await this.started;
-    await started?.provider.forceFlush().catch(() => undefined);
-  }
-
-  async shutdown(): Promise<void> {
-    this.closed = true;
-    const started = await this.started;
-    await started?.provider.shutdown().catch(() => undefined);
-  }
-}
+const subagentPipeline = (): Pipeline<Instruments> =>
+  createPipeline<Instruments>((meter, {identity}) => ({
+    identity,
+    duration: meter.createHistogram('gen_ai.client.operation.duration', {
+      description: 'GenAI operation duration.',
+      unit: 's',
+      advice: {explicitBucketBoundaries: DURATION_BUCKETS},
+    }),
+    tokens: meter.createHistogram('gen_ai.client.token.usage', {
+      description: 'Number of input and output tokens used.',
+      unit: '{token}',
+      advice: {explicitBucketBoundaries: TOKEN_BUCKETS},
+    }),
+    ttft: meter.createHistogram('gen_ai.client.time_to_first_token', {
+      unit: 's',
+      advice: {explicitBucketBoundaries: DURATION_BUCKETS},
+    }),
+    toolCalls: meter.createHistogram('gen_ai.client.tool_calls_per_operation', {
+      unit: 'count',
+    }),
+    run: meter.createHistogram('pi.subagent.run.duration', {
+      description:
+        'Duration of one subagent run, from its start to when it settles.',
+      unit: 's',
+      advice: {explicitBucketBoundaries: RUN_BUCKETS},
+    }),
+  }));
 
 // ── Error categories, as agento11y-pi's SDK assigns them ────────────────────
 
@@ -311,7 +237,7 @@ function recordGeneration(
 }
 
 /** The factory every child loads. */
-function childTelemetry(telemetry: Telemetry): ExtensionFactory {
+function childTelemetry(telemetry: Pipeline<Instruments>): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     // pi-shared loads this inside the `dispatch` call that started the child.
     const dispatch = currentDispatch();
@@ -420,12 +346,12 @@ function childTelemetry(telemetry: Telemetry): ExtensionFactory {
 // ── Parent side ─────────────────────────────────────────────────────────────
 
 export default function (pi: ExtensionAPI) {
-  const telemetry = new Telemetry();
+  const telemetry = subagentPipeline();
   const factory = childTelemetry(telemetry);
   childExtensions().set(CHILD_EXTENSION, factory);
 
   pi.on('session_start', () => {
-    telemetry.setTags(resolveTags(loadSettings(), process.cwd()));
+    telemetry.captureTags(process.cwd());
   });
 
   pi.on('session_shutdown', async () => {
