@@ -574,24 +574,6 @@ describe('a run made while paused, resumed while the pause still sends', () => {
       }
     }));
 
-  it('without a run made while paused, the rest still waits once resumed (S6.6, S9.1)', () =>
-    withFake(async (fake, sessions) => {
-      try {
-        const {session, host, thread} = await drainingWhileWaiting(
-          fake,
-          sessions,
-        );
-        assert.equal(session.resume().ok, true);
-        assert.ok(session.status().waitingForTurn, 'released');
-        waitsForTeammate(fake, thread);
-        // A run started now takes the thread over, so the rest goes first.
-        simpleRun(session, host, 'next prompt', 'next answer');
-        await allSent(session);
-        restThenRunTakingOver(fake, thread);
-      } finally {
-        fake.script({});
-      }
-    }));
   it('a run made while receipts are awaited, ended before the resume, waits with the rest until the teammate’s turn ends, also when the receipts arrive before the resume (S6.6, S9.1)', () =>
     withFake(async (fake, sessions) => {
       try {
@@ -659,42 +641,6 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         assert.equal(session.resume().ok, true);
         await stillWaitingOnceReported(fake, session, thread);
         await restOnceTeammateEnds(fake, session, thread);
-      } finally {
-        fake.script({});
-      }
-    }));
-
-  it('a refusal while paused, with no run made since, leaves the rest waiting once resumed (S6.5, S6.6, S9.1)', () =>
-    withFake(async (fake, sessions) => {
-      try {
-        const {session, host, thread, answered} = await drainingFirstRun(
-          fake,
-          sessions,
-        );
-        const s = inside(session);
-        // A teammate takes over pi's first turn, which Delta still runs:
-        // the reply comes back refused, and the `idle` after it is held.
-        fake.teammateTurn(thread, 'running');
-        fake.script({receiptsHeldAfter: answered + 1});
-        await waitFor(() => s.settleFrom !== undefined, 'the reply refused');
-        assert.deepEqual(dispositions(fake, 'first answer'), ['fenced']);
-        assert.equal(session.resume().ok, true);
-        assert.notEqual(s.settleFrom, undefined, 'receipts in');
-        fake.script({});
-        await receiptsIn(session);
-        assert.ok(session.status().waitingForTurn, 'released');
-        assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
-        assert.deepEqual(dispositions(fake, 'first answer'), ['fenced']);
-        // A run started now takes the thread over, so the rest goes first.
-        simpleRun(session, host, 'later prompt', 'later answer');
-        await allSent(session);
-        assert.deepEqual(dispositions(fake, 'first answer'), [
-          'fenced',
-          'recorded',
-        ]);
-        assert.ok(
-          recordedAt(fake, 'first answer') < recordedAt(fake, 'later answer'),
-        );
       } finally {
         fake.script({});
       }
@@ -819,6 +765,63 @@ describe('a run made while paused, resumed while the pause still sends', () => {
         await appendHalts(fake, session, {receiptsHeld: true});
         endRun(session, host);
         await offlineTurnStillWaits(fake, session, host, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
+});
+
+describe('resumed while the pause still sends, with no run made while paused', () => {
+  it('without a run made while paused, the rest still waits once resumed (S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread} = await drainingWhileWaiting(
+          fake,
+          sessions,
+        );
+        assert.equal(session.resume().ok, true);
+        assert.ok(session.status().waitingForTurn, 'released');
+        waitsForTeammate(fake, thread);
+        // A run started now takes the thread over, so the rest goes first.
+        simpleRun(session, host, 'next prompt', 'next answer');
+        await allSent(session);
+        restThenRunTakingOver(fake, thread);
+      } finally {
+        fake.script({});
+      }
+    }));
+
+  it('a refusal while paused, with no run made since, leaves the rest waiting once resumed (S6.5, S6.6, S9.1)', () =>
+    withFake(async (fake, sessions) => {
+      try {
+        const {session, host, thread, answered} = await drainingFirstRun(
+          fake,
+          sessions,
+        );
+        const s = inside(session);
+        // A teammate takes over pi's first turn, which Delta still runs:
+        // the reply comes back refused, and the `idle` after it is held.
+        fake.teammateTurn(thread, 'running');
+        fake.script({receiptsHeldAfter: answered + 1});
+        await waitFor(() => s.settleFrom !== undefined, 'the reply refused');
+        assert.deepEqual(dispositions(fake, 'first answer'), ['fenced']);
+        assert.equal(session.resume().ok, true);
+        assert.notEqual(s.settleFrom, undefined, 'receipts in');
+        fake.script({});
+        await receiptsIn(session);
+        assert.ok(session.status().waitingForTurn, 'released');
+        assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
+        assert.deepEqual(dispositions(fake, 'first answer'), ['fenced']);
+        // A run started now takes the thread over, so the rest goes first.
+        simpleRun(session, host, 'later prompt', 'later answer');
+        await allSent(session);
+        assert.deepEqual(dispositions(fake, 'first answer'), [
+          'fenced',
+          'recorded',
+        ]);
+        assert.ok(
+          recordedAt(fake, 'first answer') < recordedAt(fake, 'later answer'),
+        );
       } finally {
         fake.script({});
       }
