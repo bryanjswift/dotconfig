@@ -392,16 +392,18 @@ as Delta intends, and a notice says so; the pi session still has it.
 
 ### Diagnostic log
 
-When the extension seems to have done something odd, its diagnostic log
-says what it did and when, one JSON object per line. `/delta status` gives
-the file's path. The log holds nothing said in the session, nothing of the
-checkout and no error's text: only IDs, counts, times, the names of `delta`
-commands, and error codes as Delta, `delta`, Node or pi gave them, or
-`other` when one isn't shaped like a code. A session's log takes at most
-2 MiB and is deleted with the session's other files. Other extensions get
-the same entries on pi's event bus, on the channel `delta:diagnostics`.
-`extensions/delta/SPEC.md` (S12.5 to S12.7, S13.6, S13.7) has the details.
-For example:
+When the extension seems to have done something odd, its diagnostic log says
+what it did and when, one JSON object per line. `/delta status` gives the
+file's path. The log holds nothing said in the session, nothing of the
+checkout and no error's text: only IDs, counts, times and durations, flags,
+fixed words such as states, steps and roles, the names of `delta` commands,
+the file and line in the extension where an error was caught, and codes,
+signal names and the thread's visibility as Delta, `delta`, Node or pi gave
+them, or `other` when one doesn't have the shape of one. A session's log
+takes at most 2 MiB and is deleted with the session's other files. Other
+extensions get the same entries on pi's event bus, on the channel
+`delta:diagnostics`. `extensions/delta/SPEC.md` (S12.5 to S12.7, S13.6,
+S13.7) has the details. For example:
 
 ```sh
 # The latest log; /delta status names the current session's.
@@ -413,6 +415,11 @@ jq -c 'select(.type == "command" and .ok == false) | [.time, .command, .code]' "
 # Where did exiting pi spend its time?
 jq -c 'select(.type == "exit") | [.step, .ms, .left, .owed]' "$log"
 ```
+
+A log that would pass 1 MiB begins a new file, and the part before it is
+kept beside it as `<session id>.diagnostics.1.jsonl`. With `stateDir` set
+in `delta.json`, the logs are in that folder instead, and `/delta status`
+gives the path.
 
 ### Settings
 

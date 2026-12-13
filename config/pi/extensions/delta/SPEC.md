@@ -462,13 +462,13 @@ When requirements conflict, the earlier one wins.
   can quote any of these: an error is logged by its code, and by the
   command, process or place in the extension's own code where it happened.
   It holds IDs of sessions, threads and processes, sequence numbers, counts,
-  times and durations, exit codes and signal names, the names of `delta`
-  commands, the codes of errors, and the thread's visibility as Delta
-  reports it. Codes and IDs are written as Delta, `delta`, Node or pi gave
-  them when they have the shape of one, and as `other` when they don't: an
-  error's code or name, or a visibility, is a letter followed by at most 63
-  letters, digits and underscores, and an ID is one word of letters, digits
-  and `_.:-`. That the log holds no content therefore rests
+  times and durations, flags, fixed words such as states, steps and roles,
+  exit codes and signal names, the names of `delta` commands, the codes of
+  errors, and the thread's visibility as Delta reports it. Codes and IDs
+  are written as Delta, `delta`, Node or pi gave them when they have the
+  shape of one, and as `other` when they don't: an error's code or name, or
+  a visibility, is a letter followed by at most 63 letters, digits and
+  underscores, and an ID is one word of letters, digits and `_.:-`. That the log holds no content therefore rests
   on Delta, `delta`, Node and pi putting none in a code or an ID.
 - **S12.7** Each entry of the diagnostic log is also given, as the same
   object, which can't be changed, to the event bus that pi shares among the
