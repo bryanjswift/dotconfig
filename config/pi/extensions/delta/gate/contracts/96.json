@@ -1,0 +1,16 @@
+{
+  "issue": 96,
+  "title": "A reconnect timer left armed can restart a session that was stopped until /delta resume",
+  "note": "This is the second step of issue 97: the two operations of the reconnect schedule that decide to wait, for a time or for the user, call off a try to reconnect that an earlier failure armed. Deciding that the session may connect now does not. New tests must fail against the code as it is on the branch, where the timer is left armed. S6.2 gains a sentence saying that a failure that needs the user isn't followed by a try an earlier failure scheduled. The design, with every path whose behaviour this changes, and the integrator's rulings are comments on issue 97.",
+  "require": {
+    "failsOnBase": true,
+    "maxLines": {
+      "session.ts": 3273
+    }
+  },
+  "waive": {
+    "spec": {
+      "S6.2": "The requirement gains a sentence and loses nothing: a failure that needs the user isn't followed by a try to reconnect that an earlier failure scheduled. Before this change no requirement said so, and the code did the opposite on the paths issue 96 describes. The change makes the sentence true and its new tests are labelled with it."
+    }
+  }
+}
