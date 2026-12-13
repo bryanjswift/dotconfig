@@ -218,6 +218,7 @@ describe('/delta unshare before the session has a thread', () => {
       // Asked for before the choice (issue #86).
       assert.equal(await threadVisibility(fake, session), 'organization');
       assert.equal(session.status().creating, undefined);
+      const threadId = session.status().threadId ?? '';
       await uploaded(fake, session);
       const result = await session.unshare();
       assert.equal(result.ok, true, result.message);
@@ -225,7 +226,8 @@ describe('/delta unshare before the session has a thread', () => {
         result.message,
         'The thread is private again. Invited people keep access, and syncing continues.',
       );
-      assert.equal(await threadVisibility(fake, session), 'private');
+      assert.equal(session.status().threadId, threadId);
+      assert.equal(fake.state().threads[threadId]?.visibility, 'private');
     }));
 
   it('in a paused organization session whose /delta share is creating the thread, fails (S8.10)', () =>
