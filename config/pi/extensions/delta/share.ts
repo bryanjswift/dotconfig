@@ -48,10 +48,20 @@ export interface ShareHost {
   signal: AbortSignal;
   /** The session's mode, once it is worked out. */
   mode(): 'manual' | 'private' | 'organization' | undefined;
+  /** The session counts itself as not connected: Delta can't be reached. */
+  offline(): boolean;
   /** A connection is being made, which may be creating the thread now. */
   connecting(): boolean;
   /** The visibility a thread this session creates now would have. */
   newThreadVisibility(): 'private' | 'organization';
+}
+
+/**
+ * `delta`'s reason, to put in parentheses before a full stop: without the
+ * punctuation it may end with, so the message doesn't read `.).`.
+ */
+function reason(message: string | undefined): string {
+  return (message ?? '').replace(/[\s.,;:!?]+$/, '');
 }
 
 /** The thread a command is about, as the command has learned it. */
@@ -118,12 +128,12 @@ function movedAfterSharing(
     return moved(
       result?.ok
         ? `Delta shared ${earlier(s)} with your organization.`
-        : `Delta could not share ${earlier(s)} with your organization (${result?.error.message}).`,
+        : `Delta could not share ${earlier(s)} with your organization (${reason(result?.error.message)}).`,
     );
   }
   const outcome = result?.ok
     ? `For ${earlier(s)}: ${describeInvite(target.emails, result.value).message}`
-    : `Delta could not send the invitation for ${earlier(s)} (${result?.error.message}).`;
+    : `Delta could not send the invitation for ${earlier(s)} (${reason(result?.error.message)}).`;
   return moved(
     outcome,
     ` Run /delta share again to invite ${target.emails.join(', ')} to the new thread.`,
@@ -173,16 +183,17 @@ export async function shareThread(
       if (status.ok) note(host, s, status.value);
       if (!s.current()) return movedAfterSharing(s, target, result);
     }
-    const what =
-      target.kind === 'organization'
-        ? 'share the thread with your organization'
-        : 'send the invitation';
-    const again = result.error.retryable
-      ? ` Run /delta share again when Delta can be reached.`
-      : '';
+    const org = target.kind === 'organization';
+    const why = reason(result.error.message);
+    const again = ' Run /delta share again when Delta can be reached.';
+    // Offline, `delta`'s reason can read as something else, such as a
+    // sign-in problem: what happened comes first.
+    const failure = host.offline()
+      ? `Delta can't be reached, so ${org ? "the thread wasn't shared with your organization" : "the invitation wasn't sent"} (${why}).${again}`
+      : `Delta could not ${org ? 'share the thread with your organization' : 'send the invitation'} (${why}).${result.error.retryable ? again : ''}`;
     return {
       ok: false,
-      message: `Delta could not ${what} (${result.error.message}).${again} /delta status says who can see the thread.`,
+      message: `${failure} /delta status says who can see the thread.`,
       details: result.error,
     };
   }
@@ -370,7 +381,7 @@ async function makePrivate(
       if (v.upload?.state === 'uploaded') break;
     } else if (first) {
       return unconfirmed(
-        `Delta could not be asked whether this thread is private (${status.error.message})`,
+        `Delta could not be asked whether this thread is private (${reason(status.error.message)})`,
         status.error,
       );
     }
@@ -397,7 +408,7 @@ async function makePrivate(
     // Created private, and Delta says it has no Cloud record: private.
     if (noRecord && created) return isPrivate();
     return unconfirmed(
-      `Delta did not make the thread private (${result.error.message})`,
+      `Delta did not make the thread private (${reason(result.error.message)})`,
       result.error,
       result.error.retryable,
     );
@@ -413,7 +424,7 @@ async function makePrivate(
   if (host.stopped() && s.current()) return shuttingDown();
   if (!confirmed.ok) {
     return unconfirmed(
-      `Delta accepted the unshare, but could not be asked to confirm that the thread is private (${confirmed.error.message})`,
+      `Delta accepted the unshare, but could not be asked to confirm that the thread is private (${reason(confirmed.error.message)})`,
       confirmed.error,
     );
   }
@@ -463,7 +474,7 @@ export function describeInvite(
           : typeof r.reason === 'string'
             ? r.reason
             : 'no reason given';
-      failed.push(`${email} (${why})`);
+      failed.push(`${email} (${reason(why)})`);
     }
   }
   for (const email of emails) {

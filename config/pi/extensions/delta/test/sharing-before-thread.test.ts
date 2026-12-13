@@ -1,6 +1,6 @@
-// The sharing commands before the session has a thread (SPEC.md S8.10).
-// Sharing an existing thread is in `sharing.test.ts`, unsharing it in
-// `unshare.test.ts`.
+// The sharing commands before the session has a thread (SPEC.md S8.10), and
+// what a share that fails once the thread exists says (S12.4). Sharing an
+// existing thread is in `sharing.test.ts`, unsharing it in `unshare.test.ts`.
 
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
@@ -253,6 +253,20 @@ describe('/delta share before the session has a thread', () => {
   }
 });
 
+/** The session's `delta` command `name` fails with `message`. */
+function failing(
+  session: DeltaSession,
+  name: string,
+  message: string,
+  retryable: boolean,
+): void {
+  const cli = inside(session).cli;
+  cli[name] = async () => ({
+    ok: false,
+    error: {code: 'failed', message, retryable},
+  });
+}
+
 /** Waits until everything is sent and Delta has given the thread a link. */
 async function uploaded(fake: FakeDelta, session: DeltaSession) {
   await waitFor(
@@ -263,3 +277,77 @@ async function uploaded(fake: FakeDelta, session: DeltaSession) {
     'synced',
   );
 }
+
+/** A private session whose thread exists and is uploaded. */
+async function withThread(fake: FakeDelta, sessions: DeltaSession[]) {
+  const started = await start(fake, sessions, 'private');
+  simpleRun(started.session, started.host, 'hello', 'hi');
+  await uploaded(fake, started.session);
+  return started;
+}
+
+/** What `delta` said in the run against Delta, full stop included. */
+const CREDENTIALS = 'Cloud could not validate saved credentials.';
+
+describe('a share that fails once the thread exists', () => {
+  const targets: {name: string; target: ShareTarget; not: string}[] = [
+    {
+      name: 'sharing with the organization',
+      target: {kind: 'organization'},
+      not: "the thread wasn't shared with your organization",
+    },
+    {
+      name: 'an invitation',
+      target: {kind: 'emails', emails: ['a@example.com']},
+      not: "the invitation wasn't sent",
+    },
+  ];
+  for (const {name, target, not} of targets) {
+    const command =
+      target.kind === 'organization' ? 'threadShare' : 'threadInvite';
+
+    it(`${name} with Delta out of reach says so first, with delta's reason after it (S12.4)`, () =>
+      withFake(async (fake, sessions) => {
+        const {session} = await withThread(fake, sessions);
+        fake.script({offline: true});
+        await waitFor(
+          () => session.status().connection === 'offline',
+          'offline',
+        );
+        failing(session, command, CREDENTIALS, true);
+        const result = await session.share(target);
+        assert.equal(result.ok, false);
+        assert.equal(
+          result.message,
+          `Delta can't be reached, so ${not} (Cloud could not validate saved credentials). Run /delta share again when Delta can be reached. /delta status says who can see the thread.`,
+        );
+      }));
+
+    it(`${name} while connected gives delta's reason, with one full stop (S12.4)`, () =>
+      withFake(async (fake, sessions) => {
+        const {session} = await withThread(fake, sessions);
+        failing(session, command, 'Delta refused this.', false);
+        const result = await session.share(target);
+        assert.equal(session.status().connection, 'connected');
+        assert.equal(result.ok, false);
+        const what =
+          target.kind === 'organization'
+            ? 'share the thread with your organization'
+            : 'send the invitation';
+        assert.equal(
+          result.message,
+          `Delta could not ${what} (Delta refused this). /delta status says who can see the thread.`,
+        );
+      }));
+  }
+
+  it("unsharing gives delta's reason with one full stop (S8.5)", () =>
+    withFake(async (fake, sessions) => {
+      const {session} = await withThread(fake, sessions);
+      failing(session, 'threadStatus', 'Delta refused this.', false);
+      const result = await session.unshare();
+      assert.equal(result.ok, false);
+      assert.match(result.message, /\(Delta refused this\), so the thread/);
+      assert.match(result.message, MAY_BE_VISIBLE);
+    }));
+});

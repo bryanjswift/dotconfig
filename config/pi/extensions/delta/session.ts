@@ -797,6 +797,7 @@ export class DeltaSession {
       stopped: () => this.stopped,
       signal: this.halt.signal,
       mode: () => this.mode?.mode,
+      offline: () => this.shownConn() === 'offline',
       connecting: () => this.conn === 'connecting',
       newThreadVisibility: () => this.newThreadVisibility(),
     };
