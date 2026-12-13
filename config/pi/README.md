@@ -428,7 +428,7 @@ and codes, signal names and the thread's visibility as Delta, `delta`, Node
 or pi gave them, or `other` or nothing when one doesn't have the shape of
 one. A session's log takes at most 2 MiB and is deleted with the session's
 other files. Other extensions get the same entries on pi's event bus, on the
-channel `delta:diagnostics`. `extensions/delta/SPEC.md` (S12.5 to S12.7,
+channel `delta:diagnostics`. `extensions/delta/SPEC.md` (S12.5 to S12.8,
 S13.6, S13.7) has the details. For example:
 
 ```sh
@@ -446,6 +446,48 @@ A log that would pass 1 MiB begins a new file, and the part before it is
 kept beside it as `<session id>.diagnostics.1.jsonl`. With `stateDir` set
 in `delta.json`, the logs are in that folder instead, and `/delta status`
 gives the path.
+
+#### What each entry holds
+
+The `type` names and field names below stay as they are, so that other
+tools can count and time what the extension did: each count, sequence,
+duration and process ID is a JSON number. A field with no value is left
+out. Every entry has these fields:
+
+| Field      | Holds                                                                            |
+| ---------- | -------------------------------------------------------------------------------- |
+| `v`        | The entry's format: `1`.                                                         |
+| `n`        | Its number among the entries this pi process wrote to the session's log, from 1. |
+| `time`     | When it was noted, in ISO 8601 form, in UTC.                                     |
+| `pid`      | pi's process ID.                                                                 |
+| `session`  | The ID of the session whose log it is.                                           |
+| `subagent` | In a recorded subagent's entries: the subagent's session ID.                     |
+| `type`     | One of the types below.                                                          |
+
+Where an entry says "the counts", it also has `queued` (records not yet in
+the thread), `acked` (the last sequence Delta acknowledged) and `handed`
+(the last sequence handed to `thread append`).
+
+| `type`       | Noted when                                                                        | Fields                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------ | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start`      | The log begins for a session or a recorded subagent.                              | `role` (`session`, `subagent`), `thread`, `paused`, `recovered` (a turn a crashed process left open was found), `orphans` (children of earlier pi processes still listed), `waitingFrom` (the sequence a saved wait for somebody else's turn holds from), the counts.                                                                                                             |
+| `mode`       | The session's mode is decided.                                                    | `mode`, `from` (`settings`, `default`, `no_remote`, `invalid`), `mountable`.                                                                                                                                                                                                                                                                                                      |
+| `state`      | What the footer and `/delta status` show changes.                                 | `shown` and `conn` (a connection state, such as `connected` or `offline`), `paused`, `pausing`, `files` (`off`, `starting`, `mounted`, `failed`, `unavailable`), `audience`, `visibility`, `thread`, `generation`, `waitingForTurn`, `error`, `errorCode`, the counts.                                                                                                            |
+| `command`    | A one-shot `delta` command ends.                                                  | `command` (such as `thread create`), `ms`, `ok`, `code` and `retryable` (when it failed), `child` (on `thread create`: whether the thread is a subagent's), `addresses` (on `thread invite`: how many).                                                                                                                                                                           |
+| `process`    | A long-lived `delta` process starts, is asked to stop, prints an error, or exits. | `process` (`append`, `watch`, `mount`), `event` (`start`, `stop`, `error`, `exit`), `childPid`; on `start` `thread`; on `stop` `how` (`end_input`, a signal's name or `other`) and `now`; on `error` `code` and `retryable`; on `exit` `exitCode`, `signal`, `code`, `ms`, `asked`, `answeredThrough` and, for `append`, `receipts` (`recorded`, `duplicate`, `fenced`, `other`). |
+| `refused`    | Delta refused a record because somebody else took over its turn.                  | `sequence`, `turn`.                                                                                                                                                                                                                                                                                                                                                               |
+| `caught`     | The extension caught an error (S12.5 names which).                                | `where` (such as `journal-write`), `name`, `code`, `at` (a file of the extension and a line).                                                                                                                                                                                                                                                                                     |
+| `exit`       | pi's exit begins, and each of its steps ends.                                     | `step` (`begin`, `captures`, `flush`, `commands`, `teardown`, `stopping`, `reads`, `end`); `waitMs` and the counts on `begin`; `ms` on the others; `left` and `owed` on `flush`; `totalMs` and the counts on `end`.                                                                                                                                                               |
+| `retry`      | The extension waits before trying again.                                          | `what` (`connect`, `watch`, `send`, `mount`, `mount_restart`), `ms` (the wait), `attempt` (failures in a row it follows).                                                                                                                                                                                                                                                         |
+| `turn_wait`  | Records start or stop waiting for somebody else's turn.                           | `event` (`set`, `end`), `from` (the first sequence waiting), `reason` on `end` (`idle`, `own_run`, `new_thread`).                                                                                                                                                                                                                                                                 |
+| `takeover`   | A turn is taken over.                                                             | `by` (`self`: a run of pi's as it starts; `other`: pi's run by somebody else), `turn` (pi's turn's sequence).                                                                                                                                                                                                                                                                     |
+| `rerecord`   | Records are recorded again after Delta refused them or ended their turn.          | `from` (the sequence they start from), `records` (how many the journal holds from there), `refused` (how many Delta had refused), `newTurn`.                                                                                                                                                                                                                                      |
+| `generation` | The session moves to a new thread.                                                | `generation`, `reason` (`journal_lost`, `state_lost`, `sequence_gap`).                                                                                                                                                                                                                                                                                                            |
+| `pause`      | `/delta pause` or `/delta resume`, or what a pause does.                          | `event` (`asked`, `takes_effect`, `sending_stopped`, `resumed`); `left` on `sending_stopped` (records that could be sent, left unsent); `wasPaused` on `resumed`.                                                                                                                                                                                                                 |
+| `orphans`    | The session found children that a pi process which ended left running.            | `of` (`own`: this session's; `others`: other sessions'), `found`, `exited`, `notDelta`, `unknown`, `stopped` (after `SIGTERM`), `killed` (after `SIGKILL`), `running`.                                                                                                                                                                                                            |
+| `log`        | The log itself: a new part begun, or entries left out.                            | `rotated` (`true`), or `dropped` (how many entries were left out).                                                                                                                                                                                                                                                                                                                |
+
+`extensions/delta/SPEC.md` (S12.5, S12.8) says when exactly each is noted.
 
 ### Settings
 
