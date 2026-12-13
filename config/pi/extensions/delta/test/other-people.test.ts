@@ -2,7 +2,9 @@
 // somebody taking over the turn (SPEC.md section 7).
 
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import {describe, it} from 'node:test';
+import {context, gitCheckout, load, run, withAgentDir} from './entry-point.ts';
 import {
   allSent,
   journalLines,
@@ -11,9 +13,12 @@ import {
   simpleRun,
   sleep,
   stateFile,
+  text,
+  turn,
   waitFor,
   withFake,
 } from './helpers.ts';
+import type {Switches} from './switches.ts';
 
 describe('other people’s activity', () => {
   it('adds remote activity to context once, across watch reconnects (S7.1, S7.3, S7.5)', async () => {
@@ -249,5 +254,171 @@ describe('a teammate taking over the turn', () => {
         JSON.stringify(host.notes),
       );
     });
+  });
+});
+
+const ALICE = {user_id: 'u2', name: 'alice', actor_id: 'a2'};
+
+/** Someone else's message in the thread. */
+const message = (id: string, text: string) => ({
+  id,
+  kind: 'user_message',
+  author: ALICE,
+  open: false,
+  content: {text},
+});
+
+const idle = {type: 'turn', state: 'idle', turn_id: null, user: null};
+
+/**
+ * Someone else's message and their agent's reply arrive during a run, and
+ * someone then takes the turn over, so that the session has seen both by
+ * the time pi is told to stop. The run then settles, which is when activity
+ * held during a run is handed to the agent. Returns what the session held
+ * for the agent when pi was told to stop, and what it gave the agent.
+ */
+async function activityInARun(setting: 'context' | 'off') {
+  let pending = -1;
+  let given: string[] = [];
+  await withFake(async (fake, sessions) => {
+    const {session, host} = privateSession(fake, sessions, {
+      config: {remoteActivity: setting},
+    });
+    host.idle = false;
+    session.onAgentStart();
+    session.onMessageEnd({role: 'user', content: 'a prompt'});
+    await waitFor(() => turn(fake)?.status === 'running', 'the turn');
+    const thread = fake.threadOf('session-1') as string;
+    fake.putItem(thread, message('r1', 'a message from alice'));
+    fake.putItem(thread, {
+      id: 'r2',
+      kind: 'agent_message',
+      author: {name: 'Claude Code', actor_id: 'a3'},
+      open: false,
+      content: {text: 'a reply from alice’s agent'},
+    });
+    fake.teammateTurn(thread, 'running');
+    await waitFor(() => host.aborts === 1, 'pi stopped');
+    pending = session.status().pendingRemoteItems;
+    host.idle = true;
+    session.onAgentSettled({aborted: true});
+    given = host.contexts.map((c) => c.batch.content);
+  });
+  return {pending, given: given.join('\n')};
+}
+
+/**
+ * A run's prompt and answer are recorded with the stand-in's `switches`,
+ * then someone else writes in the thread and it goes idle, when the
+ * session hands the agent everything it then holds. What it has given the
+ * agent by the time that message is among it.
+ */
+async function givenAfterOwnRun(switches: Switches): Promise<string> {
+  let given = '';
+  await withFake(async (fake, sessions) => {
+    fake.script(switches);
+    const {session, host} = privateSession(fake, sessions);
+    simpleRun(session, host, 'my own prompt', 'my own answer');
+    await allSent(session);
+    const thread = session.status().threadId as string;
+    fake.putItem(thread, message('r1', 'from alice'));
+    fake.event(thread, idle);
+    await waitFor(
+      () => host.contexts.some((c) => /from alice/.test(c.batch.content)),
+      'alice’s message',
+    );
+    given = host.contexts.map((c) => c.batch.content).join('\n');
+  });
+  return given;
+}
+
+describe('others’ activity reaching pi', () => {
+  it('never starts a run with it, whether pi is idle or running one (S7.2)', () =>
+    withFake((fake) =>
+      withAgentDir(fake, {}, async () => {
+        const root = gitCheckout(path.join(fake.root, 'checkout'));
+        const loaded = load();
+        const ctx = context(fake, 'sess-72', root);
+        try {
+          await loaded.fire('session_start', {reason: 'startup'}, ctx);
+          await run(loaded, ctx, 'a first prompt', 'an answer');
+          await waitFor(() => !!fake.threadOf('sess-72'), 'the thread');
+          const thread = fake.threadOf('sess-72') as string;
+          const activity = () =>
+            loaded.sent.filter(
+              (s) => s.message.customType === 'delta-activity',
+            );
+
+          const delivered = (said: string) =>
+            text(activity().map((s) => s.message.content)).includes(said);
+
+          // pi idle: the activity reaches pi (the control).
+          fake.putItem(thread, message('r1', 'while pi is idle'));
+          fake.event(thread, idle);
+          await waitFor(() => delivered('while pi is idle'), 'the first');
+
+          // pi running: held, then handed over when the run settles.
+          ctx.idle = false;
+          await loaded.fire('agent_start', {}, ctx);
+          await loaded.fire(
+            'message_end',
+            {message: {role: 'user', content: 'a prompt'}},
+            ctx,
+          );
+          fake.putItem(thread, message('r2', 'while pi runs'));
+          fake.event(thread, idle);
+          await waitFor(
+            () => ctx.notes.some((n) => /when this run finishes/.test(n)),
+            'the activity held',
+          );
+          ctx.idle = true;
+          await loaded.fire('agent_settled', {aborted: false}, ctx);
+          await waitFor(() => delivered('while pi runs'), 'the second');
+
+          // Each was handed over as a message pi adds to its transcript and
+          // context, with no options: none that starts or follows a run.
+          for (const {options} of activity()) {
+            assert.equal(options, undefined, text(activity()));
+          }
+          for (const {options} of loaded.sent) {
+            const o = options as
+              | {triggerTurn?: boolean; deliverAs?: string}
+              | undefined;
+            assert.notEqual(o?.triggerTurn, true, text(loaded.sent));
+            assert.notEqual(o?.deliverAs, 'followUp', text(loaded.sent));
+          }
+          assert.deepEqual(loaded.userMessages, []);
+          // The control: the stub records a user message when one is sent.
+          loaded.pi.sendUserMessage('a control');
+          assert.deepEqual(loaded.userMessages, ['a control']);
+        } finally {
+          await loaded.fire('session_shutdown', {reason: 'quit'}, ctx);
+        }
+      }),
+    ));
+
+  it('keeps it all out of the agent’s context with remoteActivity off (S7.6)', async () => {
+    const on = await activityInARun('context');
+    assert.equal(on.pending, 2, 'the control: both held for the agent');
+    assert.match(on.given, /a message from alice/);
+    assert.match(on.given, /a reply from alice’s agent/);
+    const off = await activityInARun('off');
+    assert.equal(off.pending, 0);
+    assert.equal(off.given, '');
+  });
+
+  it('never gives the session its own records back as others’ activity (S7.7)', async () => {
+    // The control, through the same path: were the session's own watch
+    // shown its records, it would hand them to the agent as others'.
+    const shown = await givenAfterOwnRun({
+      recordsAsItems: true,
+      ownRecordsShown: true,
+    });
+    assert.match(shown, /my own prompt/);
+    assert.match(shown, /my own answer/);
+    // As Delta does: shown to every watch but the session's own.
+    const hidden = await givenAfterOwnRun({recordsAsItems: true});
+    assert.match(hidden, /from alice/);
+    assert.doesNotMatch(hidden, /my own/);
   });
 });

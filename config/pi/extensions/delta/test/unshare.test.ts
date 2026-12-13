@@ -8,13 +8,17 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 import type {DeltaSession} from '../session.ts';
 import {
+  alive,
+  allSent,
   FAST_TIMING,
   type FakeDelta,
   inside,
   privateSession,
   repoSettings,
+  shown,
   simpleRun,
   stateFile,
+  text,
   waitFor,
   withFake,
 } from './helpers.ts';
@@ -416,4 +420,61 @@ describe('making a thread private again', () => {
       assert.equal(stateFile(fake).visibilityChoice, 'private');
     });
   });
+});
+
+describe('/delta unshare of a thread shared with people', () => {
+  it('keeps syncing and keeps who was invited, and says both (S8.7)', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions);
+      simpleRun(session, host, 'before', 'the first answer');
+      await allSent(session);
+      await waitFor(
+        () => session.status().mount.state === 'mounted',
+        'the checkout mounted',
+      );
+      const people = ['a@example.com', 'b@example.com'];
+      assert.equal(
+        (await session.share({kind: 'emails', emails: people})).ok,
+        true,
+      );
+      assert.equal((await session.share({kind: 'organization'})).ok, true);
+      const id = session.status().threadId as string;
+      const thread = () => fake.state().threads[id];
+      // The control: Delta has both people invited, the thread visible to
+      // the organization, and the session's processes running.
+      assert.deepEqual(thread()?.invited, people);
+      assert.equal(thread()?.visibility, 'organization');
+      const running = () => {
+        const {pids} = fake.state();
+        return [...pids.watch, ...pids.append, ...pids.mount].filter(alive);
+      };
+      const before = running();
+      assert.equal(before.length, 3, text(fake.state().pids));
+      const asked = fake.calls().length;
+
+      const result = await session.unshare();
+      assert.equal(result.ok, true, result.message);
+      assert.match(result.message, /private again/);
+      assert.match(result.message, /Invited people keep access/);
+      assert.match(result.message, /syncing continues/);
+      assert.equal(thread()?.visibility, 'private');
+      assert.deepEqual(thread()?.invited, people);
+      // Delta was asked only about the thread and to unshare it.
+      for (const call of fake.calls().slice(asked)) {
+        const command = call.filter((a) => a !== '--json').slice(0, 2);
+        assert.ok(
+          ['thread status', 'thread unshare'].includes(command.join(' ')),
+          text(call),
+        );
+      }
+
+      // Syncing goes on: not paused, the same processes, and the next run
+      // reaches the thread.
+      assert.equal(session.status().paused, false);
+      assert.deepEqual(running(), before);
+      simpleRun(session, host, 'after', 'still syncing');
+      await allSent(session);
+      assert.ok(shown(fake).includes('still syncing'), text(shown(fake)));
+      assert.equal(session.status().mount.state, 'mounted');
+    }));
 });

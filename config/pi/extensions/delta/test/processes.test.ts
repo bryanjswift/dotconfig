@@ -16,6 +16,16 @@ import {raceTimeout} from '../processes.ts';
 import {type DeltaSession, realProcessOps} from '../session.ts';
 import type {ChildRecord} from '../store.ts';
 import {
+  type Ctx,
+  context,
+  gitCheckout,
+  type Loaded,
+  load,
+  run,
+  statusShows,
+  withAgentDir,
+} from './entry-point.ts';
+import {
   alive,
   CAPTURE_TIMING,
   call,
@@ -33,6 +43,7 @@ import {
   simpleRun,
   sleep,
   stateFile,
+  text,
   waitFor,
   withFake,
 } from './helpers.ts';
@@ -804,4 +815,136 @@ describe('a mount being stopped', () => {
         'the shutdown or the held teardown was still running',
       );
     }));
+});
+
+/** A long-lived stand-in `delta` that is running, with its command line. */
+interface LiveChild {
+  kind: 'watch' | 'append' | 'mount';
+  pid: number;
+  command: string;
+}
+
+/** Every long-lived stand-in `delta` running now, as `ps` shows it. */
+function liveChildren(fake: FakeDelta): LiveChild[] {
+  const {pids} = fake.state();
+  const found: LiveChild[] = [];
+  for (const kind of ['watch', 'append', 'mount'] as const) {
+    for (const pid of pids[kind]) {
+      try {
+        const command = execFileSync(
+          'ps',
+          ['-o', 'command=', '-p', String(pid)],
+          {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']},
+        ).trim();
+        if (command) found.push({kind, pid, command});
+      } catch {
+        // not running
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Whether `child` is one of session `sessionId`'s: its watch or append
+ * names the session's producer, its mount the checkout at `root`.
+ */
+function belongs(child: LiveChild, sessionId: string, root: string): boolean {
+  if (child.kind === 'mount') return child.command.includes(` ${root} `);
+  return child.command.includes(` --external-id ${sessionId} `);
+}
+
+/** Waits until session `sessionId` has a live watch, append and mount. */
+async function fullSet(
+  fake: FakeDelta,
+  sessionId: string,
+  root: string,
+): Promise<LiveChild[]> {
+  let set: LiveChild[] = [];
+  await waitFor(() => {
+    set = liveChildren(fake).filter((c) => belongs(c, sessionId, root));
+    return ['append', 'mount', 'watch'].every((k) =>
+      set.some((c) => c.kind === k),
+    );
+  }, `a watch, an append and a mount for ${sessionId}`);
+  return set;
+}
+
+describe('pi replacing the session', () => {
+  // pi's order of events for each command (`session_shutdown` with the
+  // command's reason, then the extension loaded again and given
+  // `session_start`). `/reload` imports the extension's modules afresh;
+  // here the same modules are loaded again, so what a fresh import would
+  // reset isn't.
+  const commands = [
+    {command: '/reload', reason: 'reload', next: 'sess-a'},
+    {command: '/new', reason: 'new', next: 'sess-b'},
+    {command: '/resume', reason: 'resume', next: 'sess-r'},
+    {command: '/fork', reason: 'fork', next: 'sess-b'},
+  ];
+  for (const {command, reason, next} of commands) {
+    it(
+      `${command} leaves one set of delta processes, the next session's (S13.4)`,
+      {
+        skip: NO_PS,
+      },
+      () =>
+        withFake((fake) =>
+          withAgentDir(fake, {}, async () => {
+            const root = gitCheckout(path.join(fake.root, 'checkout'));
+            const open: [Loaded, Ctx][] = [];
+            const start = async (sessionId: string, why: string) => {
+              const loaded = load();
+              const ctx = context(fake, sessionId, root);
+              open.push([loaded, ctx]);
+              await loaded.fire('session_start', {reason: why}, ctx);
+              await run(loaded, ctx, `${sessionId} asks`, 'an answer');
+              return {loaded, ctx, set: await fullSet(fake, sessionId, root)};
+            };
+            try {
+              if (reason === 'resume') {
+                // The session `/resume` goes back to, synced here before.
+                const earlier = await start('sess-r', 'startup');
+                await earlier.loaded.fire(
+                  'session_shutdown',
+                  {reason: 'quit'},
+                  earlier.ctx,
+                );
+              }
+              const first = await start('sess-a', 'startup');
+              await first.loaded.fire('session_shutdown', {reason}, first.ctx);
+              const then = await start(next, reason);
+              // The next session says its checkout is mounted.
+              await statusShows(
+                then.loaded,
+                then.ctx,
+                /File sync: on \(two-way\)/,
+              );
+              // The control: the next session's own set is running (`start`
+              // waited for it), so a set left over would be running beside it.
+              const live = liveChildren(fake);
+              assert.deepEqual(
+                live.map((c) => c.kind).sort(),
+                ['append', 'mount', 'watch'],
+                text(live),
+              );
+              for (const c of live) {
+                assert.ok(belongs(c, next, root), text(c));
+              }
+              for (const c of first.set) {
+                assert.equal(
+                  alive(c.pid),
+                  false,
+                  `${c.kind} ${c.pid} lives on`,
+                );
+              }
+            } finally {
+              for (const [loaded, ctx] of open) {
+                await loaded.fire('session_shutdown', {reason: 'quit'}, ctx);
+              }
+            }
+          }),
+        ),
+    );
+  }
 });

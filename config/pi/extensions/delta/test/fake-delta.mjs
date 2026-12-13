@@ -1106,6 +1106,9 @@ function appendOne(line, source, externalId, given) {
     p.nextSequence++;
     p.records.push({...rec, disposition});
     if (disposition === 'recorded') show(t, k, u);
+    if (disposition === 'recorded' && sc.recordsAsItems) {
+      asItem(s, threadId, t, k, u);
+    }
     if (u.sessionUpdate === 'session_info_update' && u.title) t.title = u.title;
     t.url ??= `https://delta.dev/join/${threadId}`;
     t.uploadedAt ??= Date.now();
@@ -1159,6 +1162,28 @@ function show(t, k, u) {
         .join('');
     }
   }
+}
+
+/**
+ * With the switch `recordsAsItems`: message `u`, which producer `k` got
+ * recorded, as the item every watch of the thread sees but that producer's
+ * own. Kept in the thread's items, marked `hiddenFrom`, for the snapshot a
+ * later watch begins with.
+ */
+function asItem(s, threadId, t, k, u) {
+  if (!['user_message', 'agent_message'].includes(u.sessionUpdate)) return;
+  if (!('content' in u)) return; // unchanged
+  const item = {
+    id: `${k}|${u.messageId}`,
+    kind: u.sessionUpdate,
+    author: {user_id: 'acct-1', name: 'tester', actor_id: `actor-${k}`},
+    open: false,
+    content: {text: messageText(u.content) ?? ''},
+  };
+  const i = t.items.findIndex((x) => x.id === item.id);
+  if (i >= 0) t.items[i] = {...item, hiddenFrom: k};
+  else t.items.push({...item, hiddenFrom: k});
+  s.events.push({thread: threadId, hiddenFrom: k, event: {type: 'item', item}});
 }
 
 /** Whether Delta recorded an update to tool call `id` from this producer. */
@@ -1234,6 +1259,7 @@ async function watch() {
   flag('--participate');
   if (failFirst('watch')) fail(disconnected);
   let threadId = argv[0];
+  const self = key(source, externalId);
   const start = withLock((s) => {
     norm(s);
     s.pids.watch.push(process.pid);
@@ -1246,7 +1272,9 @@ async function watch() {
     if (!t) return undefined;
     return {
       producer: producerInfo(s.producers[key(source, externalId)]),
-      items: t.items,
+      items: t.items
+        .filter((item) => item.hiddenFrom !== self || script().ownRecordsShown)
+        .map(({hiddenFrom: _, ...item}) => item),
       running: threadRunning(s, threadId),
       cursor: s.events.length,
     };
@@ -1273,7 +1301,6 @@ async function watch() {
     turn_id: null,
     user: null,
   });
-  const self = key(source, externalId);
   let cursor = start.cursor;
   for (;;) {
     await sleep(25);
@@ -1284,6 +1311,7 @@ async function watch() {
       const e = s.events[cursor++];
       if (e.thread !== threadId) continue;
       if (e.producer !== undefined && e.producer !== self) continue;
+      if (e.hiddenFrom === self && !script().ownRecordsShown) continue;
       out(e.event);
     }
   }
