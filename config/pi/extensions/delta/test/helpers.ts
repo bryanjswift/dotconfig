@@ -589,6 +589,16 @@ export function repoSettings(fake: FakeDelta, threads: unknown): void {
   );
 }
 
+/**
+ * How long a test waits for a new session's first records to reach Delta
+ * before taking it that they never will. Connecting runs several `delta`
+ * commands one after another, so the wait is the sum of many starts of the
+ * stand-in; with starts stalled by up to 2 s, as on a busy machine, the
+ * first records took up to 8.1 s to be acknowledged. The limit is for a
+ * session that never gets there, not for a slow one.
+ */
+export const CONNECT_LIMIT_MS = 60_000;
+
 export async function waitFor(
   condition: () => boolean,
   what: string,

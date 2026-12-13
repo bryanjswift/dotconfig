@@ -13,6 +13,7 @@ import {
 } from '../records.ts';
 import type {DeltaSession} from '../session.ts';
 import {
+  CONNECT_LIMIT_MS,
   contiguous,
   FAST_TIMING,
   type FakeDelta,
@@ -58,11 +59,16 @@ function storeOf(session: DeltaSession): {drained: boolean} {
   return (session as any).store;
 }
 
-async function drained(session: DeltaSession, what = 'drained') {
+async function drained(
+  session: DeltaSession,
+  what = 'drained',
+  timeoutMs?: number,
+) {
   await waitFor(
     () =>
       session.status().connection === 'connected' && storeOf(session).drained,
     what,
+    timeoutMs,
   );
 }
 
@@ -83,7 +89,7 @@ async function startRun(
   host.idle = false;
   session.onAgentStart();
   session.onMessageEnd({role: 'user', content: prompt});
-  await drained(session, 'the run started in Delta');
+  await drained(session, 'the run started in Delta', CONNECT_LIMIT_MS);
 }
 
 function streaming(fake: FakeDelta, timing = {}) {
