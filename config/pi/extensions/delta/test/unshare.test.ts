@@ -142,7 +142,7 @@ describe('a session that moves to a new thread while making it private', () => {
         });
         const running = command.run(session);
         await waitFor(() => holding, 'the old thread asked about');
-        inside(session).restartInNewGeneration('a test moved it');
+        inside(session).restartInNewGeneration('sequence_gap');
         await waitFor(() => {
           const status = session.status();
           return (

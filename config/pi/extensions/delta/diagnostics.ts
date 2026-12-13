@@ -1,4 +1,4 @@
-// The diagnostic log (SPEC.md S12.5-S12.7, S13.6, S13.7): what the extension
+// The diagnostic log (SPEC.md S12.5-S12.8, S13.6, S13.7): what the extension
 // did and when, kept on this computer so that a problem seen in real use can
 // be looked into afterwards. Each session has one file in the state
 // directory, `<id>.diagnostics.jsonl`, one JSON object (an entry) per line.
@@ -12,8 +12,9 @@
 // has the shape of one (`code`, `id`, `signal`), and as `other` otherwise;
 // so that these hold no content rests on whoever gave them. Where an error
 // was caught is written only as the name of one of this folder's own files
-// and a line number. Entries are made only by the methods here, never from a
-// string a caller put together, and no method here throws.
+// and a line number. The entries of S12.8 (`event`) hold numbers, flags and
+// words of `WORDS` alone. Entries are made only by the methods here, never
+// from a string a caller put together, and no method here throws.
 //
 // Noting an entry only queues it. The queue is written to the file in one
 // synchronous append, then each entry is given to pi's event bus on
@@ -45,10 +46,11 @@ import type {DeltaConfig, ModeResolution, RepoSettings} from './config.ts';
 import {toDeltaError} from './delta-output.ts';
 import {ensureDir} from './files.ts';
 import type {CheckoutInfo} from './git.ts';
+import type {OrphanEnds} from './housekeeping.ts';
 import type {MountState} from './mount.ts';
 import type {ChildExit, LineChild, LineHandlers} from './processes.ts';
 import {parseReceipt} from './sender.ts';
-import type {ConnectionState, StatusError} from './session.ts';
+import type {ConnectionState, NewThreadReason, StatusError} from './session.ts';
 import {type SessionStore, safeId} from './store.ts';
 
 /** The event bus channel the entries are given to. */
@@ -102,6 +104,16 @@ const asAudience = (value: unknown) =>
 /** A number from the saved state, or nothing when it isn't one. */
 const asNumber = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
+/** The words the entries of S12.8 may hold; any other string is `other`. */
+const WORDS = new Set([
+  ...['connect', 'watch', 'send', 'mount', 'mount_restart', 'set', 'end'],
+  ...['asked', 'takes_effect', 'sending_stopped', 'resumed', 'self'],
+  ...['other', 'own', 'others', 'idle', 'own_run', 'new_thread'],
+  ...['journal_lost', 'state_lost', 'sequence_gap'],
+]);
+export type RetryOf = 'connect' | 'watch' | 'send' | 'mount' | 'mount_restart';
+type PauseEvent = 'asked' | 'takes_effect' | 'sending_stopped' | 'resumed';
 
 /** The fields of a `state` entry that come from the controller itself. */
 export interface StateView {
@@ -529,6 +541,7 @@ export class DiagnosticLog {
         paused: state.paused === true,
         recovered,
         orphans: Array.isArray(state.orphans) ? state.orphans.length : 0,
+        waitingFrom: asNumber(state.guardFrom),
         ...this.counts(),
       });
     });
@@ -637,6 +650,73 @@ export class DiagnosticLog {
         code: typeof code === 'string' ? asCode(code) : undefined,
         at: place(err),
       });
+    });
+  }
+
+  /** A wait of `ms` before the `attempt`th try again of `what` (S12.8). */
+  retry(what: RetryOf, ms: number, attempt: number): void {
+    this.event('retry', {what, ms, attempt});
+  }
+
+  /**
+   * Records from `from` on begin to wait for nobody else's turn to be
+   * running (`set`), or stop waiting (`end`), and why: Delta reported no
+   * turn running (`idle`) or pi's own run goes ahead of them (`own_run`).
+   */
+  turnWait(event: 'set' | 'end', from: number, reason?: 'idle' | 'own_run') {
+    this.event('turn_wait', {event, from, reason});
+  }
+
+  /**
+   * This session's run `turn` starting, when `when` holds, or this
+   * session's turn `turn`, taken over by somebody else (S12.8).
+   */
+  takeover(by: 'self' | 'other', turn: number, when = () => true): void {
+    quietly(() => {
+      if (this.active && when()) this.event('takeover', {by, turn});
+    });
+  }
+
+  /**
+   * The journal rewritten to record records again in a new turn: it holds
+   * `records` from `from` on, and the rewrite counted `marked` marked ones.
+   */
+  rerecord(from: number, records: unknown[], marked: number): void {
+    quietly(() => {
+      if (this.active) {
+        this.event('rerecord', {from, records: records.length, marked});
+      }
+    });
+  }
+
+  /**
+   * The session has moved to a new thread. A wait for a turn from `waited`
+   * on, as the saved state held it before the move, has ended with it.
+   */
+  generation(reason: NewThreadReason, waited: number | undefined): void {
+    quietly(() => {
+      if (!this.active || !this.store) return;
+      if (waited !== undefined) {
+        const from = waited;
+        this.event('turn_wait', {event: 'end', from, reason: 'new_thread'});
+      }
+      const generation = this.store.state.generation;
+      this.event('generation', {generation, reason});
+    });
+  }
+
+  /** `/delta pause` and `/delta resume`, and what a pause does (S12.8). */
+  pause(event: PauseEvent, fields: Record<string, unknown> = {}): void {
+    this.event('pause', {event, ...fields});
+  }
+
+  /**
+   * How the processes a pi that ended left ended, when there were any. The
+   * session counts them (`stopOrphans`) whether the log is on or not.
+   */
+  orphans(of: 'own' | 'others', ended: OrphanEnds): void {
+    quietly(() => {
+      if (this.active && ended.found > 0) this.event('orphans', {of, ...ended});
     });
   }
 
@@ -868,6 +948,20 @@ export class DiagnosticLog {
       acked: asNumber(store.ackedThrough),
       handed: asNumber(store.state.sentThrough),
     };
+  }
+
+  /** An entry of S12.8: each string one of `WORDS`, each number finite. */
+  private event(type: string, fields: Record<string, unknown>): void {
+    quietly(() => {
+      if (!this.active) return;
+      const out: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(fields)) {
+        if (typeof value === 'boolean') out[key] = value;
+        else if (typeof value !== 'string') out[key] = asNumber(value);
+        else out[key] = WORDS.has(value) ? value : 'other';
+      }
+      this.note(type, out);
+    });
   }
 
   /** Queues an entry; never throws. */

@@ -156,7 +156,7 @@ describe('sharing privately', () => {
       // connected, which waits for the mode. This guards against `share`
       // keeping the state it read before the wait. Nothing is connected
       // yet, so the new thread starts at once.
-      inside(session).startGenerationNow('a test moved it');
+      inside(session).startGenerationNow('sequence_gap');
       decide();
       const result = await running;
       assert.equal(result.ok, true, result.message);
@@ -235,7 +235,7 @@ describe('sharing while the session moves to a new thread', () => {
         };
         const running = session.share(target);
         await waitFor(() => holding, 'the old thread asked about');
-        inside(session).restartInNewGeneration('a test moved it');
+        inside(session).restartInNewGeneration('sequence_gap');
         await waitFor(() => {
           const status = session.status();
           return (
