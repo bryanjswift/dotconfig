@@ -108,7 +108,7 @@ and `unshare` (8); `pause` and `pause-sending` (9); `attribution` and
 `footer`, `diagnostics-content`, `diagnostics-session` and
 `diagnostics-entries` (12);
 `processes`, `processes-stopping`, `processes-lookup` and
-`processes-shutdown` (13). `config`, `connection`, `diagnostics`,
+`processes-shutdown` (13); `out-of-scope` (14). `config`, `connection`, `diagnostics`,
 `records`, `store`, `lock`, `housekeeping`, `inbox`, `mount`, `render`,
 `slash` and `index` test the module of that name, whichever sections it
 serves. A requirement can have tests in more than one file, so search
