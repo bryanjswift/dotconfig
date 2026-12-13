@@ -6,5 +6,18 @@
     "maxLines": {
       "session.ts": 3330
     }
+  },
+  "waive": {
+    "tests": {
+      "a mount that fails > starts file sync again after the mount gave up on errors that pass (S5.6)": "The test is kept under the same title; what is waived is its failure when the branch's copy runs unchanged against the new code. That copy requires `lastMount` to be the session object's own property and redefines it there as an accessor, to catch each value as the extension assigns it. File sync now owns the field, so the session's writes no longer pass through the session object. The integrator ruled on the issue that this one block is re-pointed at the file-sync object and nothing else in any test changes; the alternative, making the session's getter an own property, would have kept the test passing while it watched nothing."
+    }
+  },
+  "ack": {
+    "config/pi/extensions/delta/test/file-sync.test.ts": "4159fd80b903a13d"
+  },
+  "review": {
+    "head": "2ba5839879308e33cd7aa0f4f6e9905013c6d2c7",
+    "by": "GPT 6.2 Sol at high reasoning effort, reading the code before and after without running it. The author was Claude Opus 5.5. The integrator, Claude Fable 5.2, read the new file-sync.ts, every line the move adds to session.ts and the test change, and wrote the last commit.",
+    "summary": "The review compared the moved type declarations byte for byte and found them the same, comments included, with session.ts exporting every name it exported before as the same kind. It compared the eight moved methods statement by statement and found every difference to be a reach through the host, a dropped `private` or whitespace: no statement, condition, await or order of reads changed. It checked that the four host members passed as objects are each assigned once in the constructor before the file-sync object is built and never replaced, that each of the fifteen host functions reads what the old code read at the same point, that the object is built before the earliest read through the session's getters on every path through the constructor, the inactive ones included, and that each of the sixteen uses outside the moved code has an equivalent replacement, the three writes that became calls among them. It found no other source file reaching the moved members, the changed test still seeing both assignments to `lastMount` and no weaker than before, and no other test relying on one of the five fields being the session object's own. It faulted wording only: in the description, which the integrator corrected, and in two commit messages, which the merge commit corrects. Not verified by the review: the author's test and gate runs, which it had no logs of."
   }
 }
