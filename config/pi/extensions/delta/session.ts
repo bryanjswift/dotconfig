@@ -2293,6 +2293,10 @@ export class DeltaSession {
         if (watch !== this.staleWatch) {
           this.threadIdle = event.state === 'idle';
           this.threadSeen = true;
+          // A turn running: what starts a turn and hasn't been handed yet
+          // waits again, also where an earlier report of none let it go.
+          // pi's own run going still ends the wait (`checkGuard`).
+          if (!this.threadIdle) this.guardBacklog();
         } else if (event.state !== 'idle') this.threadIdle = false;
         this.checkGuard();
         if (remote) this.inbox.turn(event.state);
