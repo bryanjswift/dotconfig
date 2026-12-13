@@ -1,5 +1,8 @@
 # Global Agent Instructions
 
+Where a project's own guidance covers the same topic as this file or a
+document in `~/.agents/guidance/`, follow the project's.
+
 ## Asking for decisions
 
 Ask about each separate decision on its own. When a proposal includes a choice
@@ -17,6 +20,12 @@ that implement it) instead of copying its details. Restate only what the
 reader needs in order to act. Take extra care with decisions marked as open
 to revisiting. Commit messages are the exception: they explain their own
 reasons, because they're read alone in the log.
+
+## Agent guidance
+
+Before writing or changing agent guidance (an `AGENTS.md`, `CLAUDE.md` or
+`AGENTS.local.md`, or a document one of them points to), read
+`~/.agents/guidance/writing-guidance.md`.
 
 ## Project notes
 
