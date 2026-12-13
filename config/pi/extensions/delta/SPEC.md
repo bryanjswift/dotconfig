@@ -673,7 +673,7 @@ say that they exist.
 
 ## 16. Where the code doesn't yet meet this document
 
-Kept current until empty. As of 2026-12-12:
+Kept current until empty. As of 2026-12-13:
 
 - **S6.2, S12.1** When only `thread append` keeps failing while everything
   else about Delta works, the session reconnects, fails and starts over
@@ -712,6 +712,12 @@ Kept current until empty. As of 2026-12-12:
   after it is sent until a new run in pi takes the thread over, or
   somebody else's turn does and then ends. Found by reading the code; no
   test shows it.
+- **S8.5** Quitting pi interactively while `/delta unshare` waits for
+  Delta shows no warning that the thread may still be visible to the
+  organization. Seen once against Delta on pi 1.9.1, with Delta's answer
+  held back three seconds and pi quit one second after the command. A
+  `pi -p` stopped with SIGTERM while the command waited printed the
+  warning.
 - **S12.1** When `thread watch` keeps exiting right after it becomes
   ready, the footer can show the session as syncing for a moment each time
   the watch comes back, between showing it not connected: when the session
@@ -827,7 +833,7 @@ Against the real service, through pi, as of 2026-12-13:
     - The S8.5 warning when pi is shutting down, without a UI: a `pi -p`
       stopped with SIGTERM while `/delta unshare` waited for Delta printed
       that the thread might still be visible. For an interactive quit, see
-      "Seen on 2026-12-13" below.
+      section 16.
     - How long Delta takes to report whether a turn is running once a watch
       has started (S6.4), with watches run by hand: 0.13 to 0.15 seconds in
       six runs while the Delta app was running. When it wasn't, the first
@@ -942,10 +948,6 @@ Against the real service, through pi, as of 2026-12-13:
     thread (S6.7), invitations (S8.6), subagents beyond the one of
     2026-12-11 (section 11), and whatever else neither entry on pi 1.9.1
     names.
-- **Seen on 2026-12-13 and not as S8.5 says:** quitting pi interactively
-  one second after `/delta unshare`, while it waited for Delta (made to
-  answer three seconds late), showed no warning that the thread might still
-  be visible.
 - **Seen on 2026-12-13 and not described here:** `/delta unshare` in an
   organization-mode session that had no thread yet (it had started
   offline) said that the session had no thread, and the thread made once
