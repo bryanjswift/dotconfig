@@ -94,6 +94,36 @@ as a skill load. Cover what the run doesn't exercise, such as error and
 aborted outcomes, `origin=other`, and any new agento11y-pi behaviour, by
 reading the code paths or by extending the script's tasks.
 
+To compare what `subagent-telemetry.ts` sends, after a change to it or to the
+`lib/` files it uses, with what it sent before, with no model, pi or network:
+
+```sh
+node .agents/skills/pi-subagent-telemetry/scripts/replay-metrics.mjs --baseline <rev>
+```
+
+It loads the extension from `<rev>` (default `HEAD`) and from the working
+tree through pi's own extension loader, plays the same events through both
+with a faked clock, and compares what a receiver on `127.0.0.1` got for each of
+a list of settings cases (`--list`; cloud and local mode, `AGENTO11Y_*` and
+`SIGIL_*` names, `config.env` against the environment, tags, a session
+replaced and reloaded). The environment is empty apart from made-up settings,
+and the local-mode cases call a stub, never `agento11y`. It exits 0 when
+nothing differs, 1 with a diff of the first differences and 2 when it can't
+tell.
+
+What it observes: the requests that the flush at each child run's end, one
+call of the export interval's own callback, and the shutdown send (path,
+headers, and every metric point with timestamps masked), which receiver got
+them and at which step, the calls local mode makes to its stub, and which
+long timers the pipeline registers with what delay. It does not let the 15 s
+timer run, so how the interval fires on its own is not observed, only what its
+callback does when called. A body that isn't JSON makes a case inconclusive,
+and so do a baseline that sent nothing where its settings call for requests
+and a `--baseline` whose `config/pi/extensions` is the same as the working
+tree's (the default `HEAD` on a clean checkout compares nothing). It compares
+two revisions of this repository, so it can't tell whether the extension still
+matches agento11y-pi; `compare-metrics.mjs` does that.
+
 You're done when `npm run check` passes, the script reports no differences
 (or only differences you've explained as above), and you've checked every
 objective against the installed agento11y-pi's behaviour, not just the
