@@ -678,8 +678,8 @@ export class DiagnosticLog {
   }
 
   /**
-   * Records recorded again in a new turn: the journal holds `records` from
-   * `from` on; the rewrite read `marked` records marked to be recorded again.
+   * The journal rewritten to record records again in a new turn: it holds
+   * `records` from `from` on, and the rewrite counted `marked` marked ones.
    */
   rerecord(from: number, records: unknown[], marked: number): void {
     quietly(() => {

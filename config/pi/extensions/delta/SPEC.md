@@ -495,31 +495,25 @@ When requirements conflict, the earlier one wins.
 - **S12.8** The diagnostic log also notes what the session decided, in entries
   made of numbers, flags and fixed words:
   - Each wait before trying again, with its length in milliseconds and a count
-    of failures. The wait before connecting again (`connect`) is noted after a
-    step of connecting failed in a way that can pass, and after the watch or
-    `thread append` kept failing in such a way (S6.2). Its count is of these
-    failures since a watch last stayed up for `stableMs`, or since
-    `/delta resume`. The wait before starting `thread watch` again (`watch`)
-    is noted when the session tries again after a watch exited, or after
-    starting a watch to replace one failed, rather than going offline or
-    showing an error. Its count is of the watches that exited while the
-    session was connected and using them, and of the failed starts of a watch
-    to replace one, since a watch last stayed up for `stableMs`, or since
-    `/delta resume`, whether or not the session tried again after each. The
-    wait before starting `thread append` again (`send`) is noted when, after
-    it exited, the session sets a wait longer than none before starting it
-    again. Its count is of the exits since the last receipt, or since the
-    session last connected if that is later. An entry that follows a time to
-    wait Delta gave has that time, as Delta gave it, also when it is longer
-    than Node's timers can wait and the session waits only a moment. The mount
-    notes each wait before it tries again by itself (`mount`). That follows
-    `worktree mount` exiting, or a step before it starts, such as
-    `worktree list`, failing in a way that can pass. Its count is of these
-    failures since the session started that mount, or since it last stayed up
-    for `stableMs`. The wait before the session starts file sync again after
-    the mount gave up (`mount_restart`, S5.6) is noted too. Its count is of
-    the mounts that gave up in a way that can pass, since one was mounted, or
-    since `/delta resume`.
+    (`attempt`). The count is the extension's own count of failures for that
+    kind of wait. It can start over, as when the extension takes the trouble
+    to be past, and it isn't promised to equal the number of failures of any
+    one kind: several tries made in one go can add one to it. The wait before
+    connecting again (`connect`) is noted after a step of connecting failed in
+    a way that can pass, and after the watch or `thread append` kept failing
+    in such a way (S6.2). The wait before starting `thread watch` again
+    (`watch`) is noted when the session sets one, after a watch exited or
+    after starting a watch to replace one failed, rather than going offline or
+    showing an error. The wait before starting `thread append` again (`send`)
+    is noted when, after it exited, the session sets a wait longer than none
+    before starting it again. When that wait is one that `thread append`'s
+    error gave (`retry_after_ms` in its `error`), the entry has it unchanged,
+    also when it is longer than Node's timers can wait and the session waits
+    only a moment. The mount notes each wait before it tries again by itself
+    (`mount`). That follows `worktree mount` exiting, or a step before it
+    starts, such as `worktree list`, failing in a way that can pass. The wait
+    before the session starts file sync again after the mount gave up in a way
+    that can pass (`mount_restart`, S5.6) is noted too.
   - Waits that aren't noted: between the tries of a one-shot `delta` command;
     between the tries to start a watch when connecting and when a watch is
     replaced (its `process` entries show each start); before trying again to
@@ -537,23 +531,24 @@ When requirements conflict, the earlier one wins.
   - A run of pi's that may have taken over a turn, and a turn of pi's that
     somebody else took over, by the sequence of pi's turn. A run of pi's is
     noted (`self`) when it starts while the latest report of the thread's turn
-    was of a turn running, and the run isn't held by a pause. A report counts
-    until the session has seen the watch that gave it end, and not once that
-    watch is being replaced after a refusal. The session can't tell whose turn
-    was running: it may be pi's own last turn, which Delta hasn't reported
-    ended yet. A run a pause would have held is noted the same way when
-    writing its start to the journal failed. One is noted when somebody else
-    takes over pi's run (`other`), as the watch reports it or Delta refuses a
-    record of it, while the run is still going in pi. A turn of pi's taken
-    over after its run ended in pi isn't noted.
-  - Records recorded again in a new turn (S6.6), noted once the journal has
-    been rewritten. A rewrite that failed isn't noted. The entry gives the
-    sequence the records now start from and how many records the journal holds
-    from there. It also gives how many records marked to be recorded again
-    the rewrite read. Not every marked record is read, and not every one read
-    is recorded again. Records are marked when Delta refuses them, and some as
-    a precaution when they were handed to an earlier `thread append` without a
-    receipt in a turn Delta had ended.
+    was of a turn running, and the run isn't held by a pause. The session stops
+    going by a report once it has seen the watch that gave it end, and at other
+    times too, such as while that watch is being replaced after a refusal. The
+    session can't tell whose turn was running: it may be pi's own last turn,
+    which Delta hasn't reported ended yet. A run a pause would have held is
+    noted the same way when writing its start to the journal failed. One is
+    noted when somebody else takes over pi's run (`other`), as the watch reports
+    it or Delta refuses a record of it, while the run is still going in pi. A
+    turn of pi's taken over after its run ended in pi isn't noted.
+  - The journal rewritten so that records are recorded again in a new turn
+    (S6.6), noted once it has been rewritten. A rewrite that failed isn't
+    noted. The entry gives the sequence the records now start from and how
+    many records the journal holds from there. It also gives a count of
+    records marked to be recorded again (`marked`), as the rewrite counts
+    them: not every marked record is counted, and not every one counted is
+    recorded again. Some of the records Delta refuses are marked, and some
+    records are marked as a precaution when they were handed to an earlier
+    `thread append` without a receipt in a turn Delta had ended.
   - Each move to a new thread (S6.7), with the new generation's number and
     why: records were missing from the journal (`journal_lost`), Delta has
     more of the session than its saved state says was sent (`state_lost`), or
@@ -575,13 +570,14 @@ When requirements conflict, the earlier one wins.
     looks for them when it starts. It notes those of this session and those of
     the other sessions in the state directory, in one entry each when it found
     at least one. The entry gives how many it found and how many had already
-    exited or now had this pi's process ID. It gives how many were no longer
-    the `delta` process the session had started, and how many couldn't be
-    checked. Of those it signalled, it gives how many exited after `SIGTERM`,
-    how many after `SIGKILL`, and how many it didn't see exit while it waited.
-    When pi exits while the session is still looking, an entry may or may not
-    be noted, and one that is noted counts under anything but `found` only the
-    children the session got to.
+    exited or now had this pi's process ID. It gives how many had a command line
+    that didn't match the `delta` binary now configured and the kind and target
+    recorded for the child, and how many couldn't be checked. Of those it
+    signalled, it gives how many exited after `SIGTERM`, how many after
+    `SIGKILL`, and how many it didn't see exit while it waited. When pi exits
+    while the session is still looking, an entry may or may not be noted, and
+    one that is noted counts under anything but `found` only the children the
+    session got to.
 
 ## 13. Not getting in the way
 
