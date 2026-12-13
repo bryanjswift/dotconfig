@@ -818,14 +818,14 @@ Kept current until empty. As of 2026-12-13:
   start from half a second when the session hasn't had to reconnect in
   that time. Seen only with a stand-in whose watch exits that way.
 - **S6.2** In a session that has no thread yet, isn't paused and has
-  nothing to send, a `/delta share` that fails in a way that can pass, as
-  when Delta can't be reached, leaves the session counting itself offline
-  with a try to reconnect scheduled, and that try does nothing when its
-  wait ends: without a thread the session connects only when records wait
-  to be sent or a recorded subagent waits for its thread. No further try
-  is scheduled, while `/delta status` says that pi keeps trying. The
-  session connects, and creates the thread, once it has a record to send.
-  Found by reading the code; no test shows it.
+  nothing to send, a `/delta share` that fails before the thread is
+  created, in a way that can pass, as when Delta can't be reached, leaves
+  the session counting itself offline with a try to reconnect scheduled,
+  and that try does nothing when its wait ends: without a thread the
+  session connects only when records wait to be sent or a recorded
+  subagent waits for its thread. No further try is scheduled, while
+  `/delta status` says that pi keeps trying. The session tries again once
+  it has a record to send. Found by reading the code; no test shows it.
 - **S6.2, S12.4** A try to reconnect that an earlier failure scheduled can
   still run after the session has stopped for a failure that needs the
   user. The wait before that try can end while `/delta share`, in a
