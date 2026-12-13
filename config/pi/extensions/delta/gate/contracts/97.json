@@ -6,5 +6,21 @@
     "maxLines": {
       "session.ts": 3299
     }
+  },
+  "waive": {
+    "tests": {
+      "a failure that can pass by itself never needs the user > a watch that exits right after ready is not restarted in a busy loop (S6.2)": "The test is kept under the same title; what is waived is its failure when the branch's copy runs unchanged against the new code. Its helper requires the time before which the session won't reconnect, and the reconnect timer, to be the session object's own properties, and puts an accessor on the timer there to catch each handle as it is assigned. Both now belong to the reconnect schedule, so the copy stops at its check that the session has them. The changed test makes the same checks on the schedule object.",
+      "a failure that can pass by itself never needs the user > retries a watch that exits at once at the capped delay (S6.2)": "The test is kept under the same title; what is waived is its failure when the branch's copy runs unchanged against the new code. Its helper requires the time before which the session won't reconnect, and the reconnect timer, to be the session object's own properties, and puts an accessor on the timer there to catch each handle as it is assigned. Both now belong to the reconnect schedule, so the copy stops at its check that the session has them. The changed test makes the same checks on the schedule object.",
+      "a failure that can pass by itself never needs the user > tries again at once on /delta resume (S9.4)": "The test is kept under the same title; what is waived is its failure when the branch's copy runs unchanged against the new code. It requires the reconnect timer to be the session object's own property and reads it there. The timer now belongs to the reconnect schedule, so the copy stops at that check. The changed test makes the same check and the same reads on the schedule object."
+    }
+  },
+  "ack": {
+    "config/pi/extensions/delta/test/offline.test.ts": "47feeb1ffbb273de",
+    "config/pi/extensions/delta/test/subagent-session-thread.test.ts": "29af910e31052cd0"
+  },
+  "review": {
+    "head": "aab522d37e2d914c3b84bf182cd4cb5fd559d252",
+    "by": "GPT 6.2 Sol, twice, reading the code before and after without running it: at high reasoning effort on the whole change, then at medium effort on the one commit made after it, which is this head and changes a comment. The author was Claude Opus 5.5. The integrator, Claude Fable 5.2, read the new reconnect.ts, every replaced statement in session.ts and every changed test line, and wrote the last commit.",
+    "summary": "The first review searched the code before the change for every read and write of the three moved fields and named the replacement of each: none is missing, and it found no difference in when or whether the session reconnects on any path in the code, and no test made weaker. It compared retryLater with the two methods it replaces statement by statement at both call sites and found the same order of effects, the failure still counted once shutdown has begun, and the same values given to the wait's calculation and the log. It found the schedule built before its earliest possible use on every path through the constructor, the deliberate defect of issue 96 still present in the two operations that leave an armed timer alone, and the test helper's accessor still seeing every assignment of a timer handle. It noted three places where the order of two evaluations changed with no result changing: the wait is read before the clock at the writes of a fixed wait, the timer's callback writes zero just before the guard instead of inside it, and /delta resume resets the count and clears the timer a few assignments earlier with nothing between that reads them. The integrator accepts those. One line of subagent-session-thread.test.ts would have gone on passing unchanged with one of its wait's two conditions vacuous; the change re-points it. The review faulted wording in the description, which is corrected, in the commit message, which the merge commit corrects, and in one new comment, which the integrator narrowed; the second review found that commit to change only the comment and each of its sentences to hold. Not verified by the reviews: the author's test and gate runs."
   }
 }
