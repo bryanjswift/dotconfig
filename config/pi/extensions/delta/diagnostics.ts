@@ -1,35 +1,43 @@
 // The diagnostic log (SPEC.md S12.5-S12.7, S13.6, S13.7): what the extension
 // did and when, kept on this computer so that a problem seen in real use can
 // be looked into afterwards. Each session has one file in the state
-// directory, `<id>.diagnostics.jsonl`, one JSON object (an entry) per line;
-// at `PART_BYTES` it becomes `<id>.diagnostics.1.jsonl`, replacing the one
-// before. Housekeeping deletes both with the session's other files.
+// directory, `<id>.diagnostics.jsonl`, one JSON object (an entry) per line.
+// Before a line would take it past `PART_BYTES` it becomes
+// `<id>.diagnostics.1.jsonl`, replacing the one before, and a new file is
+// begun. Housekeeping deletes both with the session's other files.
 //
-// An entry never holds anything said in the session, nor the text of an
-// error, which can quote it: only IDs, numbers, the names of `delta`
-// commands and codes, each code or ID passing `safe` or written as `other`.
-// Entries are made only by the methods here, never from a string a caller
-// put together.
+// An entry holds nothing said in the session and no error's text, which can
+// quote it: only IDs, numbers, flags, names from this file, and codes. Each
+// code, ID or signal is written as Delta, `delta`, Node or pi gave it when it
+// has the shape of one (`code`, `id`, `signal`), and as `other` otherwise;
+// so that these hold no content rests on whoever gave them. Where an error
+// was caught is written only as the name of one of this folder's own files
+// and a line number. Entries are made only by the methods here, never from a
+// string a caller put together, and no method here throws.
 //
-// Noting an entry only queues it. The queue is written to the file, and each
-// entry given to pi's event bus on `CHANNEL`, from a `setImmediate`, so that
-// neither a slow disk nor a slow subscriber is waited for inside a pi event;
-// what is queued when the process exits is written then. A failure to write
-// stops the writing for this process and is shown by `/delta status`;
-// nothing of it reaches the session.
+// Noting an entry only queues it. The queue is written to the file in one
+// synchronous append, then each entry is given to pi's event bus on
+// `CHANNEL`, from a `setImmediate`: never inside the code that noted it.
+// What is queued when the log is closed is written then, and once the
+// process is exiting each entry is written as it is noted. A failure to
+// write stops the writing for this process and is shown by `/delta status`;
+// an `emit` that throws (pi's bus does once its session has been replaced)
+// stops the giving to the bus. Neither reaches the session.
 //
 // A recorded subagent's controller writes to its parent's log, its entries
-// marked with its session ID. The file is closed once every controller using
-// it has shut down.
+// marked with its session ID. The log is closed for every controller using it
+// when the controller that holds the session closes it, which it does before
+// it releases the session's lock: nothing is written or given to the bus
+// after that.
 //
 // The controller notes its state through `state`, whenever its footer is
 // redrawn; an entry is written only when what the footer and `/delta status`
-// show, or the controller's own connection state, has changed. Every `delta`
-// command and long-lived process is noted by the wrapper `wrapCli` puts
-// around the controller's `DeltaCli`.
+// show, or the controller's own connection state, differs from the last
+// noted. Every `delta` command and long-lived process is noted by the wrapper
+// `wrapCli` puts around the controller's `DeltaCli`.
 
 import {Buffer} from 'node:buffer';
-import {appendFileSync, renameSync, statSync} from 'node:fs';
+import {appendFileSync, readdirSync, renameSync, statSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {CliResult, DeltaCli} from './cli.ts';
@@ -46,10 +54,13 @@ import {type SessionStore, safeId} from './store.ts';
 /** The event bus channel the entries are given to. */
 export const CHANNEL = 'delta:diagnostics';
 
-/** The size at which a log file is put aside and a new one begun. */
+/** The size a log file never passes: the next line begins a new one. */
 export const PART_BYTES = 1024 * 1024;
 
-/** Entries queued at most between two writes; more are counted as dropped. */
+/**
+ * Entries queued at most between two writes: the first ones are kept, and
+ * those after are counted in a `log` entry as dropped.
+ */
 const MAX_QUEUED = 1000;
 
 /** Where entries go besides the file: pi's `pi.events`. */
@@ -60,17 +71,26 @@ export interface EventSink {
 /** One diagnostic log entry, as written and as given to the event bus. */
 export type Entry = Record<string, string | number | boolean | object>;
 
-/**
- * A code or ID as written: one word of letters, digits and `_.:-`, or
- * `other`. Anything with a space can't pass, so no sentence does.
- */
-export function safe(value: unknown): string | undefined {
+/** `value` when it is a string `shape` matches, `other` when it isn't. */
+function shaped(shape: RegExp, value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
-  return typeof value === 'string' &&
-    /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value)
-    ? value
-    : 'other';
+  return typeof value === 'string' && shape.test(value) ? value : 'other';
 }
+
+/**
+ * An error code, or an error's name: a letter, then letters, digits and `_`,
+ * at most 64 in all (`reload_required`, `ENOENT`, `ERR_INVALID_ARG_TYPE`).
+ */
+export const asCode = (value: unknown) =>
+  shaped(/^[A-Za-z][A-Za-z0-9_]{0,63}$/, value);
+
+/** A session's or thread's ID: one word of letters, digits and `_.:-`. */
+export const asId = (value: unknown) =>
+  shaped(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, value);
+
+/** A signal's name, such as `SIGTERM`. */
+export const asSignal = (value: unknown) =>
+  shaped(/^SIG[A-Z0-9]{1,16}$/, value);
 
 /** The fields of a `state` entry that come from the controller itself. */
 export interface StateView {
@@ -92,21 +112,59 @@ export type LogStatus =
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-/** The first stack frame in this folder, as `file.ts:line`. */
-function place(err: unknown): string | undefined {
-  const stack = err instanceof Error ? err.stack : undefined;
-  for (const line of stack?.split('\n').slice(1) ?? []) {
-    const match = /\(?(?:file:\/\/)?([^()\s]+):(\d+):\d+\)?$/.exec(line);
-    if (!match?.[1]) continue;
-    let file = match[1];
+let ownFiles: Set<string> | undefined;
+
+/** The names of this folder's own source files. */
+function sourceFiles(): Set<string> {
+  if (!ownFiles) {
     try {
-      file = decodeURIComponent(file);
+      ownFiles = new Set(
+        readdirSync(here).filter((n) => /^[a-z0-9-]+\.ts$/.test(n)),
+      );
     } catch {
-      // as it is
+      ownFiles = new Set();
     }
-    if (path.dirname(file) === here && !file.endsWith('diagnostics.ts')) {
-      return `${path.basename(file)}:${match[2]}`;
+  }
+  return ownFiles;
+}
+
+/**
+ * Where in this folder's code `err` was thrown, as `file.ts:line`: the first
+ * frame of its stack, after its message, that names one of this folder's own
+ * files. Undefined when there is none, or the stack can't be read.
+ */
+function place(err: unknown): string | undefined {
+  try {
+    if (!(err instanceof Error)) return undefined;
+    const stack: unknown = err.stack;
+    if (typeof stack !== 'string') return undefined;
+    const message: unknown = err.message;
+    // The first lines are the error's name and message, however many lines
+    // the message has.
+    const header = typeof message === 'string' ? message.split('\n').length : 1;
+    for (const line of stack.split('\n').slice(header)) {
+      const match =
+        /^\s+at (?:.*\()?(?:file:\/\/)?(\/[^()\s]+):(\d{1,6}):\d{1,6}\)?$/.exec(
+          line,
+        );
+      if (!match?.[1] || !match[2]) continue;
+      let file = match[1];
+      try {
+        file = decodeURIComponent(file);
+      } catch {
+        // as it is
+      }
+      const name = path.basename(file);
+      if (
+        path.dirname(file) === here &&
+        name !== 'diagnostics.ts' &&
+        sourceFiles().has(name)
+      ) {
+        return `${name}:${match[2]}`;
+      }
     }
+  } catch {
+    // no place
   }
   return undefined;
 }
@@ -120,6 +178,24 @@ function compact(fields: Record<string, unknown>): Entry {
     out[k] = v as Entry[string];
   }
   return out;
+}
+
+/** Freezes `value` and everything in it. */
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const v of Object.values(value)) deepFreeze(v);
+  }
+  return value;
+}
+
+/** Runs `fn`, and lets nothing it throws out. */
+function quietly(fn: () => void): void {
+  try {
+    fn();
+  } catch {
+    // never into the session
+  }
 }
 
 /** A session's log file, shared by its controller and its subagents'. */
@@ -136,11 +212,16 @@ class LogFile {
   private size: number | undefined;
   /** Why the file can't be written, once it couldn't. */
   failed: string | undefined;
+  /** Closed for every controller: nothing more is written or emitted. */
+  closed = false;
   private emitting = true;
   private immediate: ReturnType<typeof setImmediate> | undefined;
-  private users = 0;
-  private closed = false;
-  private readonly onExit = () => this.flush();
+  private listening = false;
+  private exiting = false;
+  readonly onExit = () => {
+    this.exiting = true;
+    this.flush();
+  };
 
   constructor(options: {
     file: string;
@@ -155,31 +236,50 @@ class LogFile {
     this.base = options.base;
   }
 
-  /** A controller begins to use it. */
+  /** A controller begins to use it; false once it has been closed. */
   open(): boolean {
     if (this.closed) return false;
-    if (this.users++ === 0) process.on('exit', this.onExit);
+    if (!this.listening) {
+      this.listening = true;
+      process.on('exit', this.onExit);
+    }
     return true;
   }
 
-  /** A controller is done with it; the last one closes it. */
+  /** Writes what is queued, and closes it for every controller. */
   close(): void {
-    this.flush();
-    if (--this.users > 0 || this.closed) return;
-    this.closed = true;
-    process.off('exit', this.onExit);
+    if (this.closed) return;
+    try {
+      this.flush();
+    } finally {
+      this.closed = true;
+      if (this.immediate) clearImmediate(this.immediate);
+      this.immediate = undefined;
+      this.queued = [];
+      process.off('exit', this.onExit);
+    }
   }
 
   add(entry: Entry): void {
     if (this.closed) return;
     if (this.queued.length >= MAX_QUEUED) this.dropped++;
     else this.queued.push(entry);
+    // No later turn of the event loop comes once the process is exiting.
+    if (this.exiting) this.flush();
     // Cleared by `flush`, and runs once: nothing is left waiting at exit.
-    this.immediate ??= setImmediate(() => this.flush());
+    else this.immediate ??= setImmediate(() => this.flush());
   }
 
-  /** Writes what is queued, then gives it to the event bus. */
+  /** Writes what is queued, then gives it to the event bus; never throws. */
   flush(): void {
+    try {
+      this.flushQueued();
+    } catch {
+      // nothing of the log reaches the session
+    }
+  }
+
+  private flushQueued(): void {
     if (this.immediate) clearImmediate(this.immediate);
     this.immediate = undefined;
     const batch = this.queued;
@@ -189,13 +289,60 @@ class LogFile {
       this.dropped = 0;
     }
     if (batch.length === 0) return;
-    if (this.rotate(batch)) batch.unshift(this.own({rotated: true}));
-    for (const entry of batch) entry.n = ++this.n;
-    this.write(batch.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+    this.measure();
+    const out: Entry[] = [];
+    let text = '';
+    let bytes = 0;
+    /** The entry numbered next, as a line, or undefined if it can't be. */
+    const line = (entry: Entry) => {
+      try {
+        const written = `${JSON.stringify({...entry, n: this.n + 1})}\n`;
+        return {written, bytes: Buffer.byteLength(written)};
+      } catch {
+        return undefined;
+      }
+    };
+    const take = (entry: Entry, written: {written: string; bytes: number}) => {
+      entry.n = ++this.n;
+      out.push(deepFreeze(entry));
+      text += written.written;
+      bytes += written.bytes;
+    };
     for (const entry of batch) {
+      let next = line(entry);
+      // An entry that can't be written costs only itself.
+      if (!next) continue;
+      if (
+        !this.failed &&
+        (this.size ?? 0) + bytes + next.bytes > this.partBytes
+      ) {
+        // An entry that couldn't fit in a part even alone is left out.
+        if (next.bytes + 256 > this.partBytes) {
+          this.dropped++;
+          continue;
+        }
+        this.write(text);
+        text = '';
+        bytes = 0;
+        if (this.rotate()) {
+          const marker = this.own({rotated: true});
+          const written = line(marker);
+          if (written) take(marker, written);
+          next = line(entry);
+          if (!next) continue;
+        }
+      }
+      take(entry, next);
+    }
+    this.write(text);
+    // Entries left out are counted in the next write.
+    if (this.dropped > 0 && !this.exiting) {
+      this.immediate ??= setImmediate(() => this.flush());
+    }
+    for (const entry of out) {
       if (!this.emitting || !this.events) break;
       try {
-        this.events.emit(CHANNEL, Object.freeze(entry));
+        this.events.emit(CHANNEL, entry);
       } catch {
         // pi's `events` throws once its session has been replaced.
         this.emitting = false;
@@ -214,24 +361,26 @@ class LogFile {
     };
   }
 
-  /** Puts the file aside when `batch` would take it past the limit. */
-  private rotate(batch: Entry[]): boolean {
-    if (this.failed) return false;
+  /** Finds the file's size, the first time. */
+  private measure(): void {
+    if (this.failed || this.size !== undefined) return;
     try {
-      if (this.size === undefined) {
-        ensureDir(path.dirname(this.file));
-        try {
-          this.size = statSync(this.file).size;
-        } catch {
-          this.size = 0;
-        }
+      ensureDir(path.dirname(this.file));
+      try {
+        this.size = statSync(this.file).size;
+      } catch {
+        this.size = 0;
       }
-      // With room for the numbers `flush` gives them, and the marker.
-      const bytes =
-        Buffer.byteLength(batch.map((e) => JSON.stringify(e)).join('\n')) +
-        16 * batch.length +
-        256;
-      if (this.size === 0 || this.size + bytes <= this.partBytes) return false;
+    } catch (err) {
+      this.fail(err);
+    }
+  }
+
+  /** Puts the file aside, replacing the part before it. */
+  private rotate(): boolean {
+    if (this.failed) return false;
+    if (!this.size) return false;
+    try {
       renameSync(this.file, this.previous);
       this.size = 0;
       return true;
@@ -242,7 +391,7 @@ class LogFile {
   }
 
   private write(text: string): void {
-    if (this.failed) return;
+    if (this.failed || !text) return;
     try {
       appendFileSync(this.file, text, {mode: 0o600});
       this.size = (this.size ?? 0) + Buffer.byteLength(text);
@@ -252,22 +401,33 @@ class LogFile {
   }
 
   private fail(err: unknown): void {
-    this.failed = safe((err as {code?: unknown} | undefined)?.code) ?? 'other';
+    let code: unknown;
+    quietly(() => {
+      code = (err as {code?: unknown} | undefined)?.code;
+    });
+    this.failed = asCode(code) ?? 'other';
   }
 }
 
 /** The steps of a controller's shutdown, each noted as it ends. */
 export interface ExitSteps {
+  /** `end` also closes the log, before the session's lock is released. */
   step(
     name: 'captures' | 'commands' | 'teardown' | 'stopping' | 'reads' | 'end',
   ): void;
-  /** The wait for Delta: done, or ended by its deadline, or given up. */
-  flushed(left: number, owed: boolean): void;
+  /**
+   * The wait for Delta has ended: `counts` gives the records left and
+   * whether the thread is still owed something. Not called when the log
+   * isn't being kept.
+   */
+  flushed(counts: () => [left: number, owed: boolean]): void;
 }
+
+const NO_STEPS: ExitSteps = {step: () => {}, flushed: () => {}};
 
 /**
  * One controller's view of its session's diagnostic log. Until `start`
- * (the controller holds the session) it notes nothing.
+ * (the controller holds the session) it notes nothing. No method throws.
  */
 export class DiagnosticLog {
   private readonly logFile: LogFile | undefined;
@@ -320,7 +480,7 @@ export class DiagnosticLog {
           ),
           events: options.events,
           partBytes: options.partBytes ?? PART_BYTES,
-          base: {v: 1, pid, session: safe(options.sessionId) ?? 'other'},
+          base: {v: 1, pid, session: asId(options.sessionId) ?? 'other'},
         })
       : undefined;
     return new DiagnosticLog({file, sessionId: options.sessionId, pid});
@@ -328,38 +488,51 @@ export class DiagnosticLog {
 
   /** Whether entries are being noted. */
   get active(): boolean {
-    return this.started && this.logFile !== undefined;
+    return this.started && !!this.logFile && !this.logFile.closed;
   }
 
   /** For `/delta status`; undefined for a controller that isn't noting. */
   status(): LogStatus | undefined {
-    if (!this.logFile) return this.subagent ? undefined : {state: 'off'};
-    if (!this.started) return undefined;
-    const {file, failed} = this.logFile;
-    return failed ? {state: 'failed', file, code: failed} : {state: 'on', file};
+    try {
+      if (!this.logFile) return this.subagent ? undefined : {state: 'off'};
+      if (!this.active) return undefined;
+      const {file, failed} = this.logFile;
+      return failed
+        ? {state: 'failed', file, code: failed}
+        : {state: 'on', file};
+    } catch {
+      return undefined;
+    }
   }
 
   /** The controller holds the session: the log begins. */
   start(store: SessionStore, recovered: boolean): void {
-    if (this.started || !this.logFile?.open()) return;
-    this.started = true;
-    this.store = store;
-    const state = store.state;
-    this.note('start', {
-      role: this.subagent ? 'subagent' : 'session',
-      thread: safe(state.threadId),
-      paused: state.paused,
-      recovered,
-      orphans: state.orphans?.length ?? 0,
-      ...this.counts(),
+    quietly(() => {
+      if (this.started || !this.logFile?.open()) return;
+      this.started = true;
+      this.store = store;
+      const state = store.state;
+      this.note('start', {
+        role: this.subagent ? 'subagent' : 'session',
+        thread: asId(state.threadId),
+        paused: state.paused,
+        recovered,
+        orphans: state.orphans?.length ?? 0,
+        ...this.counts(),
+      });
     });
   }
 
-  /** The controller has shut down. */
+  /**
+   * The controller has shut down. The session's own controller closes the
+   * log for its subagents' too: they note nothing after this.
+   */
   close(): void {
-    if (!this.started) return;
-    this.started = false;
-    this.logFile?.close();
+    quietly(() => {
+      if (!this.started) return;
+      this.started = false;
+      if (!this.subagent) this.logFile?.close();
+    });
   }
 
   /** The session's mode, and where it came from. */
@@ -368,94 +541,122 @@ export class DiagnosticLog {
     settings: RepoSettings,
     checkout: CheckoutInfo,
   ): void {
-    const from = !checkout.hasRemote
-      ? 'no_remote'
-      : settings.kind === 'invalid'
-        ? 'invalid'
-        : settings.kind === 'valid' && settings.mode
-          ? 'settings'
-          : 'default';
-    this.note('mode', {mode: mode.mode, from, mountable: checkout.mountable});
+    quietly(() => {
+      const from = !checkout.hasRemote
+        ? 'no_remote'
+        : settings.kind === 'invalid'
+          ? 'invalid'
+          : settings.kind === 'valid' && settings.mode
+            ? 'settings'
+            : 'default';
+      this.note('mode', {
+        mode: asCode(mode.mode),
+        from,
+        mountable: checkout.mountable,
+      });
+    });
   }
 
   /**
    * The controller's state, noted when it differs from the last noted in
-   * what is shown (the connection, paused or pausing, file sync, the thread,
-   * waiting for somebody else's turn, the error) or in the controller's own
-   * connection state. The counts don't make it differ: they are carried.
+   * what is shown (the connection, paused or pausing, file sync, who can
+   * see the thread, the thread, waiting for somebody else's turn, the
+   * error) or in the controller's own connection state. The counts don't
+   * make it differ: they are carried. The thread's ID and the error's code
+   * and message are compared as they are, so two that are both written as
+   * `other` still differ; the message is never written.
    */
   state(view: StateView): void {
-    if (!this.active || !this.store) return;
-    const s = this.store.state;
-    const fields = {
-      shown: view.shown,
-      conn: view.conn,
-      paused: s.paused,
-      pausing: view.pausing,
-      files: view.files,
-      thread: safe(s.threadId),
-      generation: s.generation,
-      waitingForTurn: s.guardFrom !== undefined && view.shown === 'connected',
-      error: view.error !== undefined,
-      errorCode: safe(view.error?.code),
-    };
-    const key = JSON.stringify(fields);
-    if (key === this.lastState) return;
-    this.lastState = key;
-    this.note('state', {...fields, ...this.counts()});
+    quietly(() => {
+      if (!this.active || !this.store) return;
+      const s = this.store.state;
+      const fields = {
+        shown: view.shown,
+        conn: view.conn,
+        paused: s.paused,
+        pausing: view.pausing,
+        files: view.files,
+        audience: s.audience,
+        thread: asId(s.threadId),
+        generation: s.generation,
+        waitingForTurn: s.guardFrom !== undefined && view.shown === 'connected',
+        error: view.error !== undefined,
+        errorCode: asCode(view.error?.code),
+      };
+      const key = JSON.stringify([
+        fields,
+        s.threadId,
+        view.error?.code,
+        view.error?.message,
+      ]);
+      if (key === this.lastState) return;
+      this.lastState = key;
+      this.note('state', {...fields, ...this.counts()});
+    });
   }
 
   /** An error caught so that it wouldn't reach pi (S13.5). */
   caught(where: string, err: unknown): void {
-    const e = err as {name?: unknown; code?: unknown} | undefined;
-    this.note('caught', {
-      where: safe(
-        where
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, ''),
-      ),
-      name: err instanceof Error ? safe(e?.name) : typeof err,
-      code: safe(typeof e?.code === 'string' ? e.code : undefined),
-      at: place(err),
+    quietly(() => {
+      let name: unknown = typeof err;
+      let code: unknown;
+      quietly(() => {
+        if (err instanceof Error) name = err.name;
+      });
+      quietly(() => {
+        code = (err as {code?: unknown} | undefined)?.code;
+      });
+      this.note('caught', {
+        where: shaped(
+          /^[a-z0-9-]{1,64}$/,
+          where
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, ''),
+        ),
+        name: asCode(name),
+        code: typeof code === 'string' ? asCode(code) : undefined,
+        at: place(err),
+      });
     });
   }
 
-  /** Notes shutdown's steps, from now; `flushMs` is its wait for Delta. */
-  exit(flushMs: number): ExitSteps {
-    const began = Date.now();
-    let last = began;
-    this.note('exit', {step: 'begin', ...this.counts()});
-    const step = (name: string, extra: Record<string, unknown> = {}) => {
-      const now = Date.now();
-      this.note('exit', {step: name, ms: now - last, ...extra});
-      last = now;
-    };
+  /**
+   * Notes shutdown's steps, from now; `waitMs` is how long it may wait for
+   * Delta. Its `end` closes the log.
+   */
+  exit(waitMs: number): ExitSteps {
+    if (!this.active) return NO_STEPS;
+    let last = Date.now();
+    const began = last;
+    quietly(() => this.note('exit', {step: 'begin', waitMs, ...this.counts()}));
+    const step = (name: string, extra: () => Record<string, unknown>) =>
+      quietly(() => {
+        if (!this.active) return;
+        const now = Date.now();
+        this.note('exit', {step: name, ms: now - last, ...extra()});
+        last = now;
+      });
     return {
-      step: (name) =>
-        step(
-          name,
+      step: (name) => {
+        step(name, () =>
           name === 'end' ? {totalMs: Date.now() - began, ...this.counts()} : {},
-        ),
-      flushed: (left, owed) => {
-        const done = left === 0 && !owed;
-        step('flush', {
-          outcome: done
-            ? 'done'
-            : Date.now() - last >= flushMs
-              ? 'deadline'
-              : 'gave_up',
-          left,
-          owed,
-        });
+        );
+        if (name === 'end') this.close();
       },
+      flushed: (counts) =>
+        step('flush', () => {
+          const [left, owed] = counts();
+          return {done: left === 0 && !owed, left, owed};
+        }),
     };
   }
 
   /**
    * `cli` with every command and long-lived process noted: one-shot
    * commands as they end, children as they start, are asked to stop, print
-   * an error, and exit. Each call looks up `cli`'s method afresh.
+   * an error, and exit. Each call looks up `cli`'s method afresh. Noting
+   * never changes what a command returns or a child does.
    */
   wrapCli(cli: DeltaCli): DeltaCli {
     if (!this.logFile) return cli;
@@ -466,14 +667,16 @@ export class DiagnosticLog {
     ): Promise<CliResult<T>> => {
       const began = Date.now();
       return run().then((result) => {
-        this.note('command', {
-          command,
-          ms: Date.now() - began,
-          ok: result.ok,
-          code: result.ok ? undefined : safe(result.error.code),
-          retryable: result.ok ? undefined : result.error.retryable,
-          ...extra,
-        });
+        quietly(() =>
+          this.note('command', {
+            command,
+            ms: Date.now() - began,
+            ok: result.ok,
+            code: result.ok ? undefined : asCode(result.error.code),
+            retryable: result.ok ? undefined : result.error.retryable,
+            ...extra,
+          }),
+        );
         return result;
       });
     };
@@ -538,7 +741,7 @@ export class DiagnosticLog {
           process: kind,
           event: 'error',
           childPid: pid,
-          code: safe(error.code),
+          code: asCode(error.code),
           retryable: error.retryable,
         });
         return;
@@ -564,51 +767,46 @@ export class DiagnosticLog {
         event: 'exit',
         childPid: pid,
         exitCode: exit.code ?? undefined,
-        signal: safe(exit.signal ?? undefined),
-        code: safe(exit.error?.code),
+        signal: asSignal(exit.signal ?? undefined),
+        code: asCode(exit.error?.code),
         ms: Date.now() - began,
         asked,
-        receipts: kind === 'append' ? receipts : undefined,
+        receipts: kind === 'append' ? {...receipts} : undefined,
         answeredThrough: answered,
       });
     };
     const child = spawn({
       onJson: (value) => {
-        try {
-          observe(value);
-        } catch {
-          // the log never changes what the child does
-        }
+        quietly(() => observe(value));
         handlers.onJson(value);
       },
       onExit: (exit) => {
-        try {
-          exited(exit);
-        } catch {
-          // as above
-        }
+        quietly(() => exited(exit));
         handlers.onExit(exit);
       },
     });
-    pid = child.pid;
-    this.note('process', {
-      process: kind,
-      event: 'start',
-      childPid: pid,
-      thread: safe(thread),
-    });
-    const stop = (how: string, now?: boolean) => {
-      asked = true;
-      if (sent.has(how)) return;
-      sent.add(how);
+    quietly(() => {
+      pid = child.pid;
       this.note('process', {
         process: kind,
-        event: 'stop',
+        event: 'start',
         childPid: pid,
-        how: safe(how),
-        now,
+        thread: asId(thread),
       });
-    };
+    });
+    const stop = (how: string, now?: boolean) =>
+      quietly(() => {
+        asked = true;
+        if (sent.has(how)) return;
+        sent.add(how);
+        this.note('process', {
+          process: kind,
+          event: 'stop',
+          childPid: pid,
+          how: how === 'end_input' ? how : asSignal(how),
+          now,
+        });
+      });
     return {
       get pid() {
         return child.pid;
@@ -647,22 +845,20 @@ export class DiagnosticLog {
 
   /** Queues an entry; never throws. */
   private note(type: string, fields: Record<string, unknown>): void {
-    if (!this.active) return;
-    try {
+    quietly(() => {
+      if (!this.active) return;
       this.logFile?.add(
         compact({
           v: 1,
           n: 0,
           time: new Date().toISOString(),
           pid: this.pid,
-          session: safe(this.sessionId),
-          subagent: safe(this.subagent),
+          session: asId(this.sessionId),
+          subagent: asId(this.subagent),
           type,
           ...fields,
         }),
       );
-    } catch {
-      // never into the session
-    }
+    });
   }
 }

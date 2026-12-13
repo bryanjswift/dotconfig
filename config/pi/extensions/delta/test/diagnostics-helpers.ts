@@ -40,13 +40,23 @@ export function entries(fake: FakeDelta, sessionId = 'session-1'): Entry[] {
     .map((line) => JSON.parse(line) as Entry);
 }
 
-/** A stand-in for `pi.events`, keeping what is given on the log's channel. */
-export function recordingBus(): EventSink & {got: Entry[]; all: number} {
+/**
+ * A stand-in for `pi.events`: `got` keeps what is given on the log's channel,
+ * `everything` what is given on any channel.
+ */
+export function recordingBus(): EventSink & {
+  got: Entry[];
+  everything: {channel: string; data: unknown}[];
+  all: number;
+} {
   const bus = {
     got: [] as Entry[],
-    all: 0,
+    everything: [] as {channel: string; data: unknown}[],
+    get all() {
+      return bus.everything.length;
+    },
     emit(channel: string, data: unknown) {
-      bus.all++;
+      bus.everything.push({channel, data});
       if (channel === CHANNEL) bus.got.push(data as Entry);
     },
   };

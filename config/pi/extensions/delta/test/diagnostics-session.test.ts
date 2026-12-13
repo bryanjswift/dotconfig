@@ -6,12 +6,15 @@
 import assert from 'node:assert/strict';
 import {readdirSync} from 'node:fs';
 import {describe, it} from 'node:test';
-import type {Entry} from '../diagnostics.ts';
+import type {Entry, EventSink} from '../diagnostics.ts';
+import type {DeltaSession} from '../session.ts';
 import {startSubagentRecorder} from '../subagents.ts';
 import {
   entries,
   label,
   listing,
+  logFiles,
+  logText,
   missingInOrder,
   recordingBus,
 } from './diagnostics-helpers.ts';
@@ -22,6 +25,7 @@ import {
   call,
   ended,
   FAST_TIMING,
+  type FakeDelta,
   inside,
   mounted,
   newSession,
@@ -116,10 +120,11 @@ describe('a session’s diagnostic log', () => {
       const end = log.at(-1);
       assert.deepEqual(
         {
-          flush: log.find((e) => e.step === 'flush')?.outcome,
+          flush: log.find((e) => e.step === 'flush')?.done,
           queued: end?.queued,
+          waitMs: log.find((e) => e.step === 'begin')?.waitMs,
         },
-        {flush: 'done', queued: 0},
+        {flush: true, queued: 0, waitMs: FAST_TIMING.shutdownFlushMs},
       );
       assert.equal(typeof end?.totalMs, 'number');
       // Every entry is this process's, this session's, and numbered.
@@ -260,7 +265,9 @@ describe('trouble, as the diagnostic log tells it', () => {
 
   it('records Delta refused, by sequence and turn (S12.5)', () =>
     withFake(async (fake, sessions) => {
-      fake.script({receiptDelayMs: 120});
+      // Delta stores the turn's start and holds the rest until somebody
+      // else has taken the turn over.
+      fake.script({receiptsHeldAfter: 2});
       const {session, host} = privateSession(fake, sessions);
       simpleRun(session, host, 'a prompt', 'an answer');
       await waitFor(
@@ -269,11 +276,11 @@ describe('trouble, as the diagnostic log tells it', () => {
       );
       const thread = fake.threadOf('session-1') as string;
       fake.teammateTurn(thread, 'running');
+      fake.script({});
       await waitFor(
         () => records(fake).some((r) => r.disposition === 'fenced'),
         'a fenced record',
       );
-      fake.script({});
       fake.teammateTurn(thread, 'idle');
       await allSent(session);
       await session.shutdown();
@@ -295,10 +302,11 @@ describe('trouble, as the diagnostic log tells it', () => {
 describe('exit, as the diagnostic log tells it', () => {
   it('a process slow to stop: each step is in the file while exit still waits for it (S12.5)', () =>
     withFake(async (fake, sessions) => {
-      const killGraceMs = 1500;
+      // The watch ignores SIGTERM, and the wait before SIGKILL is longer
+      // than the test: exit waits until the test stops the watch itself.
       fake.script({watchIgnoreTerm: true});
       const {session, host} = privateSession(fake, sessions, {
-        timing: {...FAST_TIMING, killGraceMs},
+        timing: {...FAST_TIMING, killGraceMs: 120_000},
       });
       simpleRun(session, host, 'one', 'two');
       await allSent(session);
@@ -321,6 +329,7 @@ describe('exit, as the diagnostic log tells it', () => {
         assert.equal(labels(early).includes('exit:teardown'), false);
         assert.equal(labels(early).includes('process:watch:exit'), false);
       } finally {
+        if (alive(watchPid)) process.kill(watchPid, 'SIGKILL');
         await closing;
       }
       fake.script({});
@@ -328,43 +337,94 @@ describe('exit, as the diagnostic log tells it', () => {
       const stops = log
         .filter((e) => label(e) === 'process:watch:stop')
         .map((e) => e.how);
-      assert.deepEqual(stops, ['SIGTERM', 'SIGKILL'], listing(log));
+      assert.deepEqual(stops, ['SIGTERM'], listing(log));
       const exit = log.find((e) => label(e) === 'process:watch:exit');
       assert.deepEqual([exit?.signal, exit?.asked], ['SIGKILL', true]);
-      const teardown = log.find((e) => e.step === 'teardown');
-      assert.ok((teardown?.ms as number) >= killGraceMs - 50, listing(log));
       inOrder(log, ['process:watch:exit', 'exit:teardown', 'exit:end']);
     }));
 });
 
+/** A session that records subagents, its entries given to `bus`. */
+function parentWithBus(
+  fake: FakeDelta,
+  sessions: DeltaSession[],
+  bus: EventSink,
+) {
+  const checkoutRoot = root(fake);
+  const timing = {
+    ...FAST_TIMING,
+    captureStartTimeoutMs: CAPTURE_TIMING.captureStartTimeoutMs,
+  };
+  const {session, host} = newSession(fake, {
+    checkout: REPO_CHECKOUT(checkoutRoot),
+    timing,
+    events: bus,
+  });
+  sessions.push(session);
+  const registry = new Map();
+  const recorder = startSubagentRecorder({
+    parent: session,
+    config: testConfig(fake),
+    sessionId: 'session-1',
+    sessionFile: '/tmp/session.jsonl',
+    cwd: checkoutRoot,
+    notify: () => {},
+    stderr: () => {},
+    childOptions: {timing},
+    registry,
+  });
+  assert.ok(recorder);
+  return {session, host, recorder, registry, checkoutRoot};
+}
+
 describe('who writes a diagnostic log', () => {
+  it('writes nothing, and gives nothing to the bus, once the session is released, a subagent’s controller included (S12.5, S3.4)', () =>
+    withFake(async (fake, sessions) => {
+      const bus = recordingBus();
+      const {session, host, recorder, registry, checkoutRoot} = parentWithBus(
+        fake,
+        sessions,
+        bus,
+      );
+      simpleRun(session, host, 'parent prompt', 'parent answer');
+      await allSent(session);
+      // A subagent still running when the session shuts down.
+      const child = new Subagent('child-1', checkoutRoot).load(registry);
+      child.start('look into it');
+      await waitFor(
+        () =>
+          entries(fake).some(
+            (e) => e.subagent === 'child-1' && e.command === 'thread create',
+          ),
+        'the subagent’s thread',
+      );
+      const {file} = logFiles(fake);
+      const now = () => ({size: logText(file).length, given: bus.all});
+      const store = inside(session).store;
+      const release = store.releaseLock.bind(store);
+      let atRelease: ReturnType<typeof now> | undefined;
+      store.releaseLock = () => {
+        atRelease = now();
+        release();
+      };
+      // The session first, then its subagent's controller.
+      await session.shutdown();
+      await recorder.shutdown();
+      await new Promise((r) => setImmediate(r));
+      assert.ok(atRelease, 'the lock was released');
+      assert.deepEqual(now(), atRelease);
+      assert.equal(entries(fake).at(-1)?.step, 'end');
+      assert.equal(entries(fake).at(-1)?.subagent, undefined);
+    }));
+
   it('a recorded subagent’s entries are in its parent’s log and on its bus, marked as its (S12.5, S12.7)', () =>
     withFake(async (fake, sessions) => {
       const bus = recordingBus();
-      const checkoutRoot = root(fake);
-      const timing = {
-        ...FAST_TIMING,
-        captureStartTimeoutMs: CAPTURE_TIMING.captureStartTimeoutMs,
-      };
-      const {session, host} = newSession(fake, {
-        checkout: REPO_CHECKOUT(checkoutRoot),
-        timing,
-        events: bus,
-      });
-      sessions.push(session);
-      const registry = new Map();
-      const recorder = startSubagentRecorder({
-        parent: session,
-        config: testConfig(fake),
-        sessionId: 'session-1',
-        sessionFile: '/tmp/session.jsonl',
-        cwd: checkoutRoot,
-        notify: () => {},
-        stderr: () => {},
-        childOptions: {timing},
-        registry,
-      });
-      assert.ok(recorder);
+      const {session, host, recorder, registry, checkoutRoot} = parentWithBus(
+        fake,
+        sessions,
+        bus,
+      );
       simpleRun(session, host, 'parent prompt', 'parent answer');
       await allSent(session);
       const child = new Subagent('child-1', checkoutRoot).load(registry);

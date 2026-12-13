@@ -1,17 +1,16 @@
-// The diagnostic log itself (SPEC.md S12.5-S12.7, S13.6, S13.7): what it
-// never holds, that keeping it never holds up or changes the session, its
-// size, its deletion with the session's other files, the setting and the
-// `/delta status` line. Whole sessions read through their log are in
+// The diagnostic log itself (SPEC.md S12.5, S12.7, S13.6, S13.7): when its
+// state entry is written, that keeping it never holds up or changes the
+// session, its size, its deletion with the session's other files, the
+// setting and the `/delta status` line. What it never holds is in
+// `diagnostics-content.test.ts`, whole sessions read through their log in
 // `diagnostics-session.test.ts`.
 
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  realpathSync,
   rmSync,
   statSync,
   utimesSync,
@@ -23,7 +22,6 @@ import {after, describe, it} from 'node:test';
 import {createEventBus} from '@earendil-works/pi-coding-agent';
 import {defaultConfig, loadConfig} from '../config.ts';
 import {DiagnosticLog, type Entry, type EventSink} from '../diagnostics.ts';
-import {detectCheckout} from '../git.ts';
 import {removeStaleJournals} from '../housekeeping.ts';
 import type {DeltaSession} from '../session.ts';
 import {runDeltaCommand, type SlashUI} from '../slash.ts';
@@ -39,78 +37,18 @@ import {
 } from './diagnostics-helpers.ts';
 import {
   allSent,
-  type FakeDelta,
   footer,
   inside,
   mounted,
   privateSession,
   records,
   simpleRun,
-  text,
   waitFor,
   withFake,
 } from './helpers.ts';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'pi-delta-diagnostics-'));
 after(() => rmSync(tmp, {recursive: true, force: true}));
-
-/** Put wherever the session's content, or its checkout's, can be. */
-const MARK = 'zqxmark';
-
-/** The `delta` commands an entry can name. */
-const COMMANDS = new Set([
-  'thread contract',
-  'auth status',
-  'org current',
-  'thread create',
-  'thread status',
-  'thread share',
-  'thread unshare',
-  'thread invite',
-  'worktree list',
-  'worktree create',
-  'worktree attach',
-  'worktree detach',
-  'thread capture start',
-  'thread capture stop',
-]);
-
-const WORD = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
-
-/**
- * The string values of `entry` that are neither its time, a command's name,
- * nor one word of the shape a code or ID passes as.
- */
-function freeText(entry: Entry): string[] {
-  const out: string[] = [];
-  const walk = (key: string, value: unknown) => {
-    if (typeof value === 'string') {
-      const fine =
-        key === 'time'
-          ? !Number.isNaN(Date.parse(value))
-          : key === 'command'
-            ? COMMANDS.has(value)
-            : WORD.test(value);
-      if (!fine) out.push(`${key}: ${value}`);
-    } else if (value && typeof value === 'object') {
-      for (const [k, v] of Object.entries(value)) walk(k, v);
-    }
-  };
-  for (const [k, v] of Object.entries(entry)) walk(k, v);
-  return out;
-}
-
-/** A Git checkout whose folder, branch and remote's address hold `MARK`. */
-function markedCheckout(fake: FakeDelta): string {
-  const dir = path.join(fake.root, `${MARK}-checkout`);
-  mkdirSync(dir);
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-C', dir, ...args], {stdio: 'ignore'});
-  git('init', '-q', '-b', `${MARK}-branch`);
-  git('remote', 'add', 'origin', `https://${MARK}.example/${MARK}-remote.git`);
-  writeFileSync(path.join(dir, `${MARK}-file.txt`), `${MARK} content\n`);
-  return realpathSync(dir);
-}
 
 /** A stand-in for pi's command UI, keeping what it was shown. */
 function textUI() {
@@ -136,204 +74,7 @@ async function statusText(session: DeltaSession): Promise<string> {
 /** Lets a `setImmediate` queued now run. */
 const nextTurn = () => new Promise((r) => setImmediate(r));
 
-describe('what the diagnostic log holds', () => {
-  it('holds nothing said in the session, nothing of the checkout, and no error’s text (S12.6, S12.7)', () =>
-    withFake(async (fake, sessions) => {
-      const dir = markedCheckout(fake);
-      const checkout = {root: dir, hasRemote: true, mountable: true};
-      fake.script({
-        reject: [
-          {
-            // The title set by the rename, which is recorded again later.
-            sequence: 3,
-            error: {
-              code: 'invalid_record',
-              message: `${MARK} rejected record`,
-              retryable: false,
-            },
-          },
-        ],
-        capture: {
-          startError: {
-            code: 'internal',
-            message: `${MARK} capture failed`,
-            retryable: false,
-          },
-        },
-      });
-      const bus = recordingBus();
-      const tool = `${MARK}_tool`;
-      const {session, host} = await mounted(fake, sessions, {
-        checkout,
-        detectCheckout,
-        cwd: dir,
-        sessionName: `${MARK} session name`,
-        events: bus,
-      });
-      session.onSessionName(`${MARK} renamed`);
-      session.onMessageEnd({role: 'user', content: `${MARK} prompt`});
-      await session.onToolCall({toolCallId: 'c1', toolName: tool});
-      session.onToolStart({
-        toolCallId: 'c1',
-        toolName: tool,
-        args: {path: path.join(dir, `${MARK}-file.txt`), note: `${MARK} args`},
-      });
-      session.onToolEnd({
-        toolCallId: 'c1',
-        toolName: tool,
-        result: {content: [{type: 'text', text: `${MARK} result`}]},
-        isError: false,
-      });
-      session.onMessageEnd({
-        role: 'assistant',
-        stopReason: 'stop',
-        content: [
-          {type: 'thinking', thinking: `${MARK} thinking`},
-          {type: 'text', text: `${MARK} answer`},
-        ],
-      });
-      host.idle = true;
-      session.onAgentSettled({aborted: false});
-      await allSent(session);
-      const thread = session.status().threadId as string;
-      fake.putItem(thread, {
-        id: 'r1',
-        kind: 'user_message',
-        author: {user_id: 'u2', name: `${MARK} teammate`, actor_id: 'a2'},
-        open: false,
-        content: {text: `${MARK} from a teammate`},
-      });
-      fake.event(thread, {
-        type: 'turn',
-        state: 'idle',
-        turn_id: null,
-        user: null,
-      });
-      await waitFor(() => host.contexts.length > 0, 'the teammate in context');
-      const invited = await session.share({
-        kind: 'emails',
-        emails: [`${MARK}@example.com`],
-      });
-      assert.equal(invited.ok, true);
-      await session.shutdown();
-
-      // A second session whose file sync fails with the marker in Delta's
-      // message.
-      fake.script({
-        mountError: {
-          code: 'worktree_conflict',
-          message: `${MARK} mount failed in ${dir}`,
-          retryable: false,
-        },
-      });
-      const bus2 = recordingBus();
-      const second = privateSession(fake, sessions, {
-        sessionId: 'session-2',
-        checkout,
-        detectCheckout,
-        cwd: dir,
-        events: bus2,
-      });
-      simpleRun(second.session, second.host, 'two', 'three');
-      await waitFor(
-        () => second.session.status().mount.state === 'failed',
-        'the mount failed',
-      );
-      assert.match(second.session.status().mount.reason ?? '', /zqxmark/);
-      await second.session.shutdown();
-
-      // Each marked thing reached the session, Delta or the checkout.
-      const sent = text(records(fake));
-      for (const what of ['prompt', 'thinking', 'answer', 'result', 'args']) {
-        assert.ok(sent.includes(`${MARK} ${what}`), what);
-      }
-      assert.ok(sent.includes(tool), 'the tool’s name');
-      assert.match(text(fake.state().threads[thread]), /zqxmark renamed/);
-      assert.deepEqual(fake.state().threads[thread]?.invited, [
-        `${MARK}@example.com`,
-      ]);
-      assert.match(text(host.contexts), /zqxmark from a teammate/);
-      assert.match(
-        logText(path.join(fake.stateDir, 'session-1.rejected.jsonl')),
-        /zqxmark rejected record/,
-      );
-      const log = entries(fake);
-      assert.ok(
-        log.some(
-          (e) => e.command === 'thread capture start' && e.code === 'internal',
-        ),
-        listing(log),
-      );
-      assert.ok(
-        log.some((e) => e.process === 'append' && e.code === 'invalid_record'),
-        listing(log),
-      );
-      assert.ok(log.some((e) => e.command === 'thread invite'));
-      assert.ok(log.some((e) => e.type === 'mode' && e.from === 'default'));
-      assert.equal(
-        execFileSync('git', ['-C', dir, 'branch', '--show-current'], {
-          encoding: 'utf8',
-        }).trim(),
-        `${MARK}-branch`,
-      );
-
-      // None of it reached an entry, on the disk or on the bus.
-      const log2 = entries(fake, 'session-2');
-      assert.ok(
-        log2.some((e) => e.process === 'mount' && e.type === 'process'),
-      );
-      for (const [name, file] of [
-        ['session-1', logFiles(fake).file],
-        ['session-2', logFiles(fake, 'session-2').file],
-      ] as const) {
-        assert.doesNotMatch(logText(file), /zqxmark/i, name);
-      }
-      assert.doesNotMatch(text(bus.got), /zqxmark/i);
-      assert.doesNotMatch(text(bus2.got), /zqxmark/i);
-      assert.deepEqual(bus.got, log);
-      assert.deepEqual(bus2.got, log2);
-      for (const e of [...log, ...log2]) assert.deepEqual(freeText(e), []);
-    }));
-
-  it('writes a code that isn’t one word as other, and the entry otherwise whole (S12.6)', () =>
-    withFake(async (fake, sessions) => {
-      const code = 'not one word';
-      fake.script({
-        reject: [
-          {sequence: 1, error: {code, message: 'refused', retryable: false}},
-        ],
-      });
-      const {session, host} = privateSession(fake, sessions);
-      simpleRun(session, host, 'one', 'two');
-      await waitFor(() => session.status().error !== undefined, 'the error');
-      assert.equal(session.status().error?.code, code);
-      await session.shutdown();
-      const log = entries(fake);
-      const state = log.findLast((e) => e.type === 'state' && e.error);
-      assert.ok(state, listing(log));
-      assert.equal(state.errorCode, 'other');
-      for (const field of [
-        'shown',
-        'conn',
-        'paused',
-        'pausing',
-        'files',
-        'thread',
-        'generation',
-        'waitingForTurn',
-        'queued',
-        'acked',
-        'handed',
-      ]) {
-        assert.ok(field in state, field);
-      }
-      const refused = log.find((e) => e.process === 'append' && e.code);
-      assert.equal(refused?.code, 'other');
-      assert.equal(refused?.event, 'error');
-      assert.equal(refused?.retryable, false);
-      assert.equal(typeof refused?.childPid, 'number');
-    }));
-
+describe('the state entry', () => {
   it('notes no state when only the counts change (S12.5)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await mounted(fake, sessions);
@@ -365,19 +106,94 @@ describe('what the diagnostic log holds', () => {
         'the log is kept',
       );
     }));
+
+  it('notes who can see the thread when /delta share or unshare changes it (S12.5)', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions);
+      simpleRun(session, host, 'one', 'two');
+      await allSent(session);
+      assert.equal((await session.share({kind: 'organization'})).ok, true);
+      assert.equal((await session.unshare()).ok, true);
+      await session.shutdown();
+      const audiences = entries(fake)
+        .filter((e) => e.type === 'state')
+        .map((e) => e.audience)
+        .filter((a, i, all) => a !== all[i - 1]);
+      assert.deepEqual(audiences, ['private', 'organization', 'private']);
+    }));
+
+  it('notes a new error, and a new thread, even when both are written alike (S12.5)', () => {
+    const dir = path.join(tmp, 'alike');
+    const store = new SessionStore(dir, 'alike');
+    store.load();
+    const log = DiagnosticLog.for({
+      config: {...defaultConfig(tmp), stateDir: dir},
+      sessionId: 'alike',
+    });
+    log.start(store, false);
+    const view = (message: string, code: string) => ({
+      shown: 'error' as const,
+      conn: 'error' as const,
+      pausing: false,
+      files: 'off' as const,
+      error: {message, code},
+    });
+    log.state(view('first failure', 'same_code'));
+    log.state(view('second failure', 'same_code'));
+    log.state(view('second failure', 'same_code'));
+    log.state(view('third failure', 'a b'));
+    log.state(view('third failure', 'c d'));
+    store.state.threadId = 'thread one';
+    log.state(view('third failure', 'c d'));
+    store.state.threadId = 'thread two';
+    log.state(view('third failure', 'c d'));
+    log.close();
+    const states = logText(path.join(dir, 'alike.diagnostics.jsonl'))
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Entry)
+      .filter((e) => e.type === 'state');
+    assert.deepEqual(
+      states.map((e) => [e.errorCode, e.thread ?? '']),
+      [
+        ['same_code', ''],
+        ['same_code', ''],
+        ['other', ''],
+        ['other', ''],
+        ['other', 'other'],
+        ['other', 'other'],
+      ],
+    );
+    assert.doesNotMatch(
+      logText(path.join(dir, 'alike.diagnostics.jsonl')),
+      /failure|thread one/,
+    );
+  });
 });
 
 describe('keeping the diagnostic log', () => {
-  it('neither writes nor gives an entry to the bus until the event has returned (S13.6)', () =>
+  it('neither writes nor gives an entry to the bus before an event’s code has returned (S13.6)', () =>
     withFake(async (fake, sessions) => {
+      // Each event below is called with `inEvent` set to its name, and
+      // `inEvent` is cleared once its synchronous part has returned (for a
+      // handler that returns a promise, when it returns that promise). It
+      // can't see a write made after that but before the promise settles:
+      // S13.6 allows that, from Node's event loop.
       let inEvent = '';
       const during: string[] = [];
+      const queuedIn = new Set<string>();
       const bus: EventSink = {
         emit(_channel, data) {
           if (inEvent) during.push(`${inEvent}: ${label(data as Entry)}`);
         },
       };
       const {session, host} = await mounted(fake, sessions, {events: bus});
+      const logFile = inside(session).log.logFile;
+      const add = logFile.add.bind(logFile);
+      logFile.add = (entry: Entry) => {
+        if (inEvent) queuedIn.add(inEvent);
+        add(entry);
+      };
       const {file} = logFiles(fake);
       const size = () => (existsSync(file) ? statSync(file).size : 0);
       const event = <T>(name: string, run: () => T): T => {
@@ -414,16 +230,26 @@ describe('keeping the diagnostic log', () => {
       await waitFor(() => session.status().paused, 'paused');
       event('/delta resume', () => session.resume());
       await allSent(session);
-      await event('session_shutdown', () => session.shutdown());
+      event('an error caught', () =>
+        session.onMessageEnd({
+          role: 'user',
+          get content(): never {
+            throw new Error('unreadable');
+          },
+        } as never),
+      );
       assert.deepEqual(during, []);
+      // The events that noted an entry in their synchronous part, each of
+      // which the probe watched.
+      assert.deepEqual([...queuedIn].sort(), [
+        '/delta pause',
+        '/delta resume',
+        'an error caught',
+      ]);
+      await session.shutdown();
       const log = entries(fake);
-      for (const wanted of ['command:thread capture start:ok', 'exit:end']) {
-        assert.ok(
-          log.map(label).includes(wanted),
-          `${wanted}\n${listing(log)}`,
-        );
-      }
       assert.ok(log.some((e) => e.type === 'state' && e.paused));
+      assert.ok(log.some((e) => e.type === 'caught'));
     }));
 
   it('changes nothing else when it can’t be written, and /delta status says why (S13.6)', async () => {
@@ -533,28 +359,120 @@ describe('keeping the diagnostic log', () => {
 
   it('leaves nothing waiting once the session has shut down (S13.6)', () =>
     withFake(async (fake, sessions) => {
-      const listeners = process.listenerCount('exit');
       const {session, host} = privateSession(fake, sessions);
+      const logFile = inside(session).log.logFile;
+      const listening = () =>
+        process.listeners('exit').includes(logFile.onExit);
+      assert.equal(listening(), true);
       simpleRun(session, host, 'one', 'two');
       await allSent(session);
-      assert.equal(process.listenerCount('exit') > listeners, true);
       // Shutdown begins while entries wait to be written.
       session.log.caught('a test', new Error('x'));
       await session.shutdown();
-      assert.equal(process.listenerCount('exit'), listeners);
+      assert.equal(listening(), false);
       const {file} = logFiles(fake);
       const written = logText(file);
       assert.ok(written.includes('"where":"a-test"'));
       assert.ok(entries(fake).at(-1)?.step === 'end', 'the last is exit’s');
       session.log.caught('after shutdown', new Error('x'));
-      assert.equal(inside(session).log.logFile.immediate, undefined);
+      assert.equal(logFile.immediate, undefined);
       await nextTurn();
       assert.equal(logText(file), written);
+    }));
+
+  it('writes an entry noted once the process is exiting at once (S13.6)', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host} = privateSession(fake, sessions);
+      simpleRun(session, host, 'one', 'two');
+      await allSent(session);
+      // As Node calls it when the process exits, before handlers added
+      // later, which can still note entries.
+      inside(session).log.logFile.onExit();
+      session.log.caught('while exiting', new Error('x'));
+      assert.match(logText(logFiles(fake).file), /"where":"while-exiting"/);
+      await session.shutdown();
+    }));
+
+  it('loses only an entry that can’t be written, and returns a command’s result whatever it holds (S13.6, S13.5)', async () => {
+    const dir = path.join(tmp, 'unwritable');
+    const store = new SessionStore(dir, 'unwritable');
+    store.load();
+    const bus = recordingBus();
+    const log = DiagnosticLog.for({
+      config: {...defaultConfig(tmp), stateDir: dir},
+      sessionId: 'unwritable',
+      events: bus,
+    });
+    log.start(store, false);
+    // A wait that can't be serialised makes the first exit entry so.
+    const steps = log.exit(10n as unknown as number);
+    log.caught('after it', new Error('x'));
+    const result = {
+      ok: false,
+      get error(): never {
+        throw new Error('unreadable');
+      },
+    };
+    const cli = log.wrapCli({
+      contract: async () => result,
+    } as unknown as Parameters<typeof log.wrapCli>[0]);
+    assert.equal(await cli.contract(), result);
+    await nextTurn();
+    steps.step('end');
+    const written = logText(path.join(dir, 'unwritable.diagnostics.jsonl'))
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Entry);
+    assert.deepEqual(
+      written.map((e) => e.where ?? e.step ?? e.type),
+      ['start', 'after-it', 'end'],
+    );
+    assert.deepEqual(bus.got, written);
+    assert.equal(
+      process.listeners('exit').some((l) => l.name === 'onExit'),
+      false,
+    );
+  });
+
+  it('gives each subscriber, and the file, an entry no subscriber can change (S12.7)', () =>
+    withFake(async (fake, sessions) => {
+      const bus = createEventBus();
+      const got: Entry[] = [];
+      let refused = 0;
+      bus.on(CHANNEL, (data) => {
+        const entry = data as {type: string; receipts?: {recorded: number}};
+        try {
+          entry.type = 'changed';
+        } catch {
+          refused++;
+        }
+        if (!entry.receipts) return;
+        try {
+          entry.receipts.recorded = -1;
+        } catch {
+          refused++;
+        }
+      });
+      bus.on(CHANNEL, (data) => {
+        got.push(structuredClone(data) as Entry);
+      });
+      const {session, host} = privateSession(fake, sessions, {events: bus});
+      simpleRun(session, host, 'one', 'two');
+      await allSent(session);
+      await session.shutdown();
+      await nextTurn();
+      const log = entries(fake);
+      assert.deepEqual(got, log);
+      const exit = log.find(
+        (e) => e.process === 'append' && e.event === 'exit',
+      );
+      assert.ok((exit?.receipts as {recorded: number} | undefined)?.recorded);
+      assert.equal(refused, log.length + 1, 'every change refused');
     }));
 });
 
 describe('the size of a diagnostic log', () => {
-  it('begins a new file at its limit and keeps only the one before (S13.7)', async () => {
+  it('never lets a file pass its limit, whatever the size of a batch, and keeps only the one before (S13.7)', async () => {
     const dir = path.join(tmp, 'rotate');
     const store = new SessionStore(dir, 'rot');
     store.load();
@@ -567,21 +485,27 @@ describe('the size of a diagnostic log', () => {
       partBytes,
     });
     log.start(store, false);
-    for (let i = 0; i < 40; i++) {
-      for (let j = 0; j < 5; j++) log.caught(`step ${i}`, new Error('x'));
-      await nextTurn();
-    }
-    log.close();
-    const names = readdirSync(dir).filter((n) => n.includes('diagnostics'));
-    assert.deepEqual(names.sort(), [
-      'rot.diagnostics.1.jsonl',
-      'rot.diagnostics.jsonl',
-    ]);
     const current = path.join(dir, 'rot.diagnostics.jsonl');
     const previous = path.join(dir, 'rot.diagnostics.1.jsonl');
-    for (const f of [current, previous]) {
-      assert.ok(statSync(f).size <= partBytes, `${f}: ${statSync(f).size}`);
+    const sizes = () =>
+      [current, previous].map((f) => (existsSync(f) ? statSync(f).size : 0));
+    // Small batches until the file is nearly full, then one larger than
+    // the room left, then one larger than two whole parts.
+    let i = 0;
+    while (sizes()[0] < partBytes - 600) {
+      log.caught(`small ${i++}`, new Error('x'));
+      await nextTurn();
     }
+    for (let j = 0; j < 6; j++) log.caught(`room ${j}`, new Error('x'));
+    await nextTurn();
+    const afterRoom = sizes();
+    for (let j = 0; j < 60; j++) log.caught(`large ${j}`, new Error('x'));
+    await nextTurn();
+    log.close();
+    for (const size of [...afterRoom, ...sizes()]) {
+      assert.ok(size <= partBytes, `${size}`);
+    }
+    assert.ok(sizes()[0] + sizes()[1] <= 2 * partBytes);
     const parse = (f: string) =>
       logText(f)
         .split('\n')
@@ -589,22 +513,21 @@ describe('the size of a diagnostic log', () => {
         .map((l) => JSON.parse(l) as Entry);
     const now = parse(current);
     const before = parse(previous);
-    assert.deepEqual(now[0] && {type: now[0].type, rotated: now[0].rotated}, {
-      type: 'log',
-      rotated: true,
-    });
+    for (const part of [now, before]) {
+      assert.deepEqual([part[0]?.type, part[0]?.rotated], ['log', true]);
+    }
     const numbers = [...before, ...now].map((e) => e.n as number);
     assert.deepEqual(
       numbers,
-      numbers.map((_, i) => (numbers[0] as number) + i),
+      numbers.map((_, k) => (numbers[0] as number) + k),
       'one run of numbers',
     );
-    assert.ok((numbers[0] as number) > 1, 'the first entries are gone');
-    assert.equal(now.at(-1)?.where, 'step-39', 'the newest are kept');
+    assert.equal(now.at(-1)?.where, 'large-59', 'the newest are kept');
     assert.equal(bus.got.at(-1)?.n, numbers.at(-1));
+    assert.equal(bus.got.length, numbers.at(-1), 'each given to the bus');
   });
 
-  it('keeps at most a thousand entries waiting, and says how many it left out (S13.7)', async () => {
+  it('keeps the first thousand entries waiting, and says how many it left out (S13.7)', async () => {
     const dir = path.join(tmp, 'burst');
     const store = new SessionStore(dir, 'burst');
     store.load();
@@ -613,16 +536,23 @@ describe('the size of a diagnostic log', () => {
       sessionId: 'burst',
     });
     log.start(store, false);
-    for (let i = 0; i < 1500; i++) log.caught('burst', new Error('x'));
+    for (let i = 0; i < 1500; i++) log.caught(`burst ${i}`, new Error('x'));
     await nextTurn();
     log.close();
     const written = logText(path.join(dir, 'burst.diagnostics.jsonl'))
       .split('\n')
       .filter(Boolean)
       .map((l) => JSON.parse(l) as Entry);
-    assert.equal(written.length, 1001);
-    assert.equal(written.at(-1)?.type, 'log');
-    assert.equal(written.at(-1)?.dropped, 501);
+    // The start entry, then the first 999 of the burst.
+    assert.equal(written[0]?.type, 'start');
+    assert.deepEqual(
+      written.slice(1, -1).map((e) => e.where),
+      Array.from({length: 999}, (_, i) => `burst-${i}`),
+    );
+    assert.deepEqual(
+      [written.at(-1)?.type, written.at(-1)?.dropped],
+      ['log', 501],
+    );
   });
 
   it('is deleted with the session’s other files, and never taken for a journal (S13.7)', () => {

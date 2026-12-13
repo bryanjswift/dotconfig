@@ -3374,7 +3374,7 @@ export class DeltaSession {
         await this.capture.close(); // before `cli.close` would kill its `stop`
         exit.step('captures');
         await this.flushForShutdown(this.nowFn() + this.timing.shutdownFlushMs);
-        exit.flushed(this.flushable(), this.threadOwed());
+        exit.flushed(() => [this.flushable(), this.threadOwed()]);
         // Nothing is said where `delta` can't be run (S3.5).
         const report =
           !this.journalBroken && !this.deltaMissing && this.sendingAllowed();
