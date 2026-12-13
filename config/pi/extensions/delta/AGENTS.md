@@ -40,6 +40,7 @@ tool's own `--help` output are fine to use.
 | `records.ts`            | Turning pi messages into Delta records.                                                    |
 | `subagents.ts`          | Recording subagents as child threads.                                                      |
 | `subagent-link.ts`      | A session's side of its subagents' recording: what their controllers may read and ask.     |
+| `subagent-standby.ts`   | What records a subagent that loads its extensions before the session has started here.     |
 | `cli.ts`                | Running `delta`: its commands, and stopping the one-shot ones at their time limits.        |
 | `delta-output.ts`       | Reading what `delta` prints, including its errors.                                         |
 | `processes.ts`          | Long-lived children, stopping a process with whatever it started, and timers.              |
@@ -101,7 +102,7 @@ check, following the specification's sections: `activation` (3 and 4);
 `pause-sending` (9); `attribution` and `attribution-end` (10);
 `subagent-before-mode`, `subagent-refused-prompt`, `subagent-recording`,
 `subagent-registry`, `subagent-runs`, `subagent-tool-calls`,
-`subagent-leftovers` and `subagent-session-thread` (11);
+`subagent-leftovers`, `subagent-session-thread` and `subagent-load-order` (11);
 `footer` (12); `processes`, `processes-stopping`, `processes-lookup` and
 `processes-shutdown` (13). `config`,
 `records`, `store`, `lock`, `housekeeping`, `inbox`, `mount`, `render`,

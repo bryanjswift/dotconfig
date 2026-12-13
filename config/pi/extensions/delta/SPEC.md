@@ -399,6 +399,32 @@ When requirements conflict, the earlier one wins.
   subagent left unsent (S11.8). The thread is made without a name, as
   any session's thread is, and gets its title the way any session's
   thread does; the session's own records go to the same thread.
+- **S11.14** A subagent is recorded as S11.1 says whatever the order in
+  which pi loads its extensions, also one that loads its extensions before
+  this extension has started on its session, as a run pi resumes while it
+  opens the session can. For this, when pi loads the extension with the
+  extension and `recordSubagents` on in `delta.json` as it reads then, the
+  extension registers a stand-in in the subagents package's map, made
+  first where there is none (S11.12), under a key of that load's own; with
+  either off, it registers nothing then. Until this extension starts on
+  the session, the stand-in keeps in memory, in order, what each subagent
+  that loaded it says. When it starts, the stand-in's key is removed in
+  the same step as the session's own is put in the map. If the session
+  records subagents, what the stand-in kept is then recorded as for a
+  subagent that started at that moment (L15.18), with whether it is a run
+  resumed without being recorded (S11.2) judged by the subagent's session
+  as it was when the subagent first did something, and what the subagent
+  says afterwards is recorded after it, in order and once. A subagent of a
+  session that doesn't record subagents (because of its settings, because
+  another pi process syncs it or its state can't be kept, because it is a
+  subagent's own session, or because it has no session file) gets nothing
+  from the stand-in: it writes no file for it, starts no process, runs no
+  `delta` command, shows nothing, makes no tool call wait, and drops what
+  it kept when this extension starts on the session, or when the session
+  shuts down without that having happened. A tool call a subagent makes
+  before this extension starts on its session never waits, and is
+  recorded but never attributed, so its edits are attributed to no tool
+  call (L15.13). (Limit: L15.21.)
 
 ## 12. What the user sees
 
@@ -592,6 +618,27 @@ say that they exist.
   processes the record names, once a read has shown each one's command
   line, and what a read found under them. A process this pi started itself
   isn't signalled by an ID read from the table.
+- **L15.21** pi gives an extension no sign, as it loads it, that a
+  session will start on it: a host can load the extension and never start
+  the session. So the stand-in of S11.14 waits for this extension to
+  start on the session for at most a minute, counted from the first event
+  of a subagent that it keeps. When pi has loaded the extension, a
+  subagent that loaded the stand-in has said something, and this
+  extension hasn't started on the session within that minute, the
+  stand-in gives up at the next event of any subagent that loaded it, or
+  when this extension starts on the session, whichever comes first: it
+  drops what it kept, removes its key from the map, and does nothing more.
+  Those subagents aren't recorded, and when at least one of them is the
+  session's own, the session says so, once it starts, in its one notice
+  about subagents (S11.6). A subagent that loads its extensions after the
+  stand-in gave up and before this extension starts on the session loads
+  nothing of this extension and isn't recorded, with nothing shown. So
+  what a stand-in keeps is bounded by what subagents say in that minute,
+  and once a subagent has said something and the minute has passed,
+  nothing of the stand-in stays registered for the rest of the process.
+  A stand-in that no subagent sends an event to, in a process that never
+  starts that session nor shuts it down, keeps its key in the map: one
+  entry, for as long as the process runs.
 
 ## 16. Where the code doesn't yet meet this document
 

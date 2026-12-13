@@ -22,7 +22,10 @@
 // (`subagents.ts`). Turned off (`"enabled": false` in `delta.json`, or
 // PI_DELTA=0), it registers no handlers or commands and starts nothing.
 // Otherwise everything starts at `session_start` and stops at
-// `session_shutdown`.
+// `session_shutdown`, except the stand-in of `subagent-standby.ts`: with
+// `recordSubagents` on, it registers as pi loads the extension, so that a
+// subagent started before this extension's `session_start` (one the
+// subagents package resumes from its own) is recorded too.
 //
 // Subagents started by `dispatch` (`@nicknisi/pi-subagents`, loaded by
 // `extensions/subagents.ts`) don't load this file. `subagents.ts` here adds a
@@ -46,6 +49,10 @@ import type {PiMessage} from './records.ts';
 import {registerActivityRenderer} from './render.ts';
 import {type DeltaSession, type Host, startDeltaSession} from './session.ts';
 import {registerDeltaCommand} from './slash.ts';
+import {
+  type SubagentStandby,
+  startSubagentStandby,
+} from './subagent-standby.ts';
 import {type SubagentRecorder, startSubagentRecorder} from './subagents.ts';
 
 /** `details` of the custom message that carries other participants' activity. */
@@ -98,12 +105,20 @@ function makeHost(pi: ExtensionAPI, ctx: ExtensionContext): Host {
 export default function delta(pi: ExtensionAPI): void {
   const agentDir = getAgentDir();
   let enabled = false;
+  let recordSubagents = false;
   try {
-    enabled = loadConfig({agentDir, env: process.env}).config.enabled;
+    const {config} = loadConfig({agentDir, env: process.env});
+    enabled = config.enabled;
+    recordSubagents = config.recordSubagents;
   } catch {
     enabled = false;
   }
   if (!enabled) return;
+
+  /** Until this load's session starts (S11.14). Never throws. */
+  let standby: SubagentStandby | undefined = recordSubagents
+    ? startSubagentStandby()
+    : undefined;
 
   let session: DeltaSession | undefined;
   let subagents: SubagentRecorder | undefined;
@@ -115,6 +130,8 @@ export default function delta(pi: ExtensionAPI): void {
   registerDeltaCommand(pi, () => session ?? {inactive});
 
   pi.on('session_start', (_event, ctx) => {
+    const early = standby;
+    standby = undefined;
     try {
       const {config, warnings} = loadConfig({agentDir, env: process.env});
       if (!config.enabled) {
@@ -155,6 +172,14 @@ export default function delta(pi: ExtensionAPI): void {
       session = undefined;
       inactive = `it failed to start: ${err}`;
       console.error(`Delta extension failed to start: ${err}`);
+    } finally {
+      // In the same synchronous step as the recorder's start, with no
+      // `await` between: the recorder has put its key in the map, and the
+      // stand-in now takes its own out and hands over what it held. A
+      // subagent copying the map in between would load both and be
+      // recorded twice, and the pause a held subagent started under is the
+      // session's as it starts. Without a recorder, it lets go of it all.
+      early?.handOver(subagents);
     }
   });
 
@@ -186,6 +211,9 @@ export default function delta(pi: ExtensionAPI): void {
     session?.onSessionName(event.name);
   });
   pi.on('session_shutdown', async () => {
+    // The session shut down without having started.
+    standby?.release();
+    standby = undefined;
     const s = session;
     const r = subagents;
     session = undefined;

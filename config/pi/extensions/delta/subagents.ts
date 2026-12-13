@@ -17,6 +17,11 @@
 // guessed: where nothing starts subagents, the factory is never called. The
 // guess only words `/delta status` while no subagent has been seen.
 //
+// A subagent that loads its extensions before this session has started here
+// loads the stand-in `subagent-standby.ts` registers when pi loads the
+// extension instead; the stand-in hands what it held to this recorder's
+// factory when the session starts.
+//
 // A subagent belongs to this session when its session's header names this
 // session's file as `parentSession`; others are ignored. Whether it is
 // recorded is decided once, when its run starts, and never changes:
@@ -100,6 +105,22 @@ export const REGISTRY_KEY = 'dotconfig-delta';
 const PACKAGE_COMMANDS = ['fleet', 'patches'];
 
 /**
+ * The events a subagent's handlers listen to (`wire`), so that the stand-in
+ * registered when pi loads the extension hears the same ones.
+ */
+export const CHILD_EVENTS = [
+  'input',
+  'agent_start',
+  'message_start',
+  'message_update',
+  'message_end',
+  'tool_execution_start',
+  'tool_execution_end',
+  'tool_call',
+  'agent_settled',
+] as const;
+
+/**
  * The key a session's recorder registers under: one per session, so two
  * sessions in one process (an SDK host) don't displace each other.
  */
@@ -137,7 +158,7 @@ export function childExtensionRegistry(): Map<string, ExtensionFactory> {
 }
 
 /** What is used of a subagent's `ctx`. */
-type ChildContext = Pick<
+export type ChildContext = Pick<
   ExtensionContext,
   'cwd' | 'sessionManager' | 'isIdle' | 'abort'
 >;
@@ -401,6 +422,22 @@ export class SubagentRecorder {
   private report(line: string): void {
     try {
       (this.options.stderr ?? ((l) => console.error(l)))(line);
+    } catch {
+      // nowhere to report it
+    }
+  }
+
+  /** Whether `parentSession`, from a subagent's header, names this session. */
+  isOwnParent(parentSession: string): boolean {
+    return path.resolve(parentSession) === this.parentFile;
+  }
+
+  /** The one notice about subagents, unless it was given already (S11.6). */
+  noticeOnce(message: string): void {
+    if (this.noticed) return;
+    this.noticed = true;
+    try {
+      this.options.notify(message);
     } catch {
       // nowhere to report it
     }
@@ -760,14 +797,8 @@ export class SubagentRecorder {
 
   /** At most one notice per session about subagents' threads. */
   private problem(message: string): void {
-    if (this.noticed) return;
-    this.noticed = true;
-    try {
-      this.options.notify(
-        `Delta: a subagent's thread ran into a problem (${message}). The subagent keeps running, but its thread may be incomplete; further problems with subagents' threads in this session are not shown.`,
-      );
-    } catch {
-      // nowhere to report it
-    }
+    this.noticeOnce(
+      `Delta: a subagent's thread ran into a problem (${message}). The subagent keeps running, but its thread may be incomplete; further problems with subagents' threads in this session are not shown.`,
+    );
   }
 }
