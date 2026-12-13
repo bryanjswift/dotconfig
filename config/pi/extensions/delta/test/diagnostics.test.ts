@@ -483,6 +483,80 @@ describe('keeping the diagnostic log', () => {
     );
   });
 
+  it('reads nothing of an error caught while the log isn’t being kept (S12.5, S13.5)', () => {
+    const read: string[] = [];
+    const err = new Error('x');
+    for (const key of ['name', 'message', 'stack', 'code']) {
+      Object.defineProperty(err, key, {
+        get() {
+          read.push(key);
+          return 'read';
+        },
+      });
+    }
+    const config = (name: string, diagnosticLog: boolean) => ({
+      ...defaultConfig(tmp),
+      stateDir: path.join(tmp, name),
+      diagnosticLog,
+    });
+    const off = DiagnosticLog.for({
+      config: config('caught-off', false),
+      sessionId: 'off',
+    });
+    const notStarted = DiagnosticLog.for({
+      config: config('caught-early', true),
+      sessionId: 'early',
+    });
+    const store = new SessionStore(path.join(tmp, 'caught-closed'), 'closed');
+    store.load();
+    const closed = DiagnosticLog.for({
+      config: config('caught-closed', true),
+      sessionId: 'closed',
+    });
+    closed.start(store, false);
+    closed.close();
+    for (const log of [off, notStarted, closed]) log.caught('somewhere', err);
+    assert.deepEqual(read, []);
+  });
+
+  it('runs a command whose arguments throw when the log reads them (S13.6, S13.5)', async () => {
+    const dir = path.join(tmp, 'arguments');
+    const store = new SessionStore(dir, 'arguments');
+    store.load();
+    const log = DiagnosticLog.for({
+      config: {...defaultConfig(tmp), stateDir: dir},
+      sessionId: 'arguments',
+    });
+    log.start(store, false);
+    const ran: string[] = [];
+    const cli = log.wrapCli({
+      threadCreate: async () => {
+        ran.push('create');
+        return {ok: true, value: 'created'};
+      },
+      threadInvite: async () => {
+        ran.push('invite');
+        return {ok: true, value: 'invited'};
+      },
+    } as unknown as Parameters<typeof log.wrapCli>[0]);
+    const unreadable = () => {
+      throw new Error('unreadable');
+    };
+    const options = new Proxy({}, {has: unreadable, get: unreadable});
+    const emails = new Proxy([], {get: unreadable});
+    const created = await cli.threadCreate(options as never);
+    const invited = await cli.threadInvite('thread-1', emails);
+    assert.deepEqual(ran, ['create', 'invite']);
+    assert.deepEqual(
+      [created, invited],
+      [
+        {ok: true, value: 'created'},
+        {ok: true, value: 'invited'},
+      ],
+    );
+    log.close();
+  });
+
   it('gives each subscriber, and the file, an entry no subscriber can change (S12.7)', () =>
     withFake(async (fake, sessions) => {
       const bus = createEventBus();

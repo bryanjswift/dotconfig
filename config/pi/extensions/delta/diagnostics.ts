@@ -616,6 +616,7 @@ export class DiagnosticLog {
   /** An error caught so that it wouldn't reach pi (S13.5). */
   caught(where: string, err: unknown): void {
     quietly(() => {
+      if (!this.active) return;
       let name: unknown = typeof err;
       let code: unknown;
       quietly(() => {
@@ -681,7 +682,7 @@ export class DiagnosticLog {
     const timed = <T>(
       command: string,
       run: () => Promise<CliResult<T>>,
-      extra: Record<string, unknown> = {},
+      extra: () => Record<string, unknown> = () => ({}),
     ): Promise<CliResult<T>> => {
       const began = Date.now();
       return run().then((result) => {
@@ -692,7 +693,7 @@ export class DiagnosticLog {
             ok: result.ok,
             code: result.ok ? undefined : asCode(result.error.code),
             retryable: result.ok ? undefined : result.error.retryable,
-            ...extra,
+            ...extra(),
           }),
         );
         return result;
@@ -703,17 +704,25 @@ export class DiagnosticLog {
       authStatus: () => timed('auth status', () => cli.authStatus()),
       orgCurrent: () => timed('org current', () => cli.orgCurrent()),
       threadCreate: (o) =>
-        timed('thread create', () => cli.threadCreate(o), {
-          child: 'parent' in o,
-        }),
+        timed(
+          'thread create',
+          () => cli.threadCreate(o),
+          () => ({
+            child: 'parent' in o,
+          }),
+        ),
       threadStatus: (t, e) =>
         timed('thread status', () => cli.threadStatus(t, e)),
       threadShare: (t) => timed('thread share', () => cli.threadShare(t)),
       threadUnshare: (t) => timed('thread unshare', () => cli.threadUnshare(t)),
       threadInvite: (t, emails) =>
-        timed('thread invite', () => cli.threadInvite(t, emails), {
-          addresses: emails.length,
-        }),
+        timed(
+          'thread invite',
+          () => cli.threadInvite(t, emails),
+          () => ({
+            addresses: emails.length,
+          }),
+        ),
       worktreeList: (stop) =>
         timed('worktree list', () => cli.worktreeList(stop)),
       worktreeCreate: (root, org, stop) =>
