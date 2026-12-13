@@ -100,19 +100,15 @@ Work through the findings marked fix one at a time:
 3. Run the checks the repository names for the files you changed, new tests
    included. All of them pass before you commit.
 4. Commit each finding's change to each target separately, so a commit
-   never holds two findings. Use `git commit --fixup=<target>`, with only
-   the subject it generates. When the fix makes the target's message untrue
-   or adds a reason it doesn't cover, use `--fixup=amend:<target>`; for a
-   fix to the message alone, `--fixup=reword:<target>`. Write a revised
-   message, and the message of an ordinary new commit, following the
-   repository's commit guidance.
+   never holds two findings. Follow the repository's commit guidance and
+   `~/.agents/guidance/commits.md` for fixes and ordinary new commits.
+   For a patch-only fixup, keep just the generated subject.
 
 When a fix turns out to fail a test from step 2, such as growing past its
 targets or needing a decision, restore the files you changed for it and make
 its next step **needs your decision**, saying what the fix ran into.
 
-Only add commits. History stays as it is, with no rebase, autosquash,
-`git commit --amend` or reset, and nothing is pushed.
+Only add local commits. Don't rewrite history or push.
 
 This step is done when each finding marked fix has its commits with every
 check passing, or has been backed out to **needs your decision**.
