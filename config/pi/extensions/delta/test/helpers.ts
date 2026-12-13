@@ -888,6 +888,7 @@ export async function cutShort(fake: FakeDelta, handed = true): Promise<void> {
       a.session.status().queued === 0 &&
       fake.producer('session-1')?.turn?.status === 'running',
     'turn started in Delta',
+    CONNECT_LIMIT_MS,
   );
   await a.session.shutdown();
   const journal = path.join(fake.stateDir, 'session-1.journal.jsonl');
