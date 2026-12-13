@@ -830,9 +830,9 @@ Kept current until empty. As of 2026-12-13:
   just before, as it marks agent output to record again, it goes on to count
   itself connected, which clears the error. When no pause has been asked for,
   once the teardown that the failure queued has run, the footer and `/delta
-  status` show the session as syncing, with no error, while its `thread
-  append`, `thread watch` and file-sync mount are stopped. Found by reading
-  the code; no test shows it.
+  status` show the session as syncing, with no error, although that teardown
+  has tried to stop its `thread append`, `thread watch` and file-sync mount.
+  Found by reading the code; no test shows it.
 - **S8.5** Quitting pi interactively while `/delta unshare` waits for
   Delta shows no warning that the thread may still be visible to the
   organization. Seen once against Delta on pi 1.9.1, on a thread that was
