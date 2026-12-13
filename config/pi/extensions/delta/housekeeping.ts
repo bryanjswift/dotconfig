@@ -183,11 +183,11 @@ async function waitGone(
  * many it was given (`found`); how many had already exited or had this
  * process's PID (`exited`), had a command line that didn't match the binary
  * now configured and the child's recorded kind and target (`notDelta`), or
- * couldn't be checked (`unknown`); and of those it signalled, how many
- * exited after SIGTERM (`stopped`), after SIGKILL (`killed`), or not while it
- * waited (`running`). When shutdown ends it early, every count but `found`
- * covers only the children it got to. What a child started itself (a wrapper
- * script's `delta`) isn't counted.
+ * couldn't be checked (`unknown`); and of the rest, how many were seen gone
+ * after SIGTERM was tried (`stopped`), only after SIGKILL was tried
+ * (`killed`), or not while it waited (`running`). When shutdown ends it
+ * early, every count but `found` covers only the children it got to. What a
+ * child started itself (a wrapper script's `delta`) isn't counted.
  */
 export interface OrphanEnds {
   found: number;
