@@ -1206,8 +1206,9 @@ export class DeltaSession {
       message: `Cannot write the Delta journal, so nothing more is sent: ${err instanceof Error ? err.message : String(err)}`,
       fix: `Check the disk and the permissions of ${this.config.stateDir}, then reopen this session`,
     });
-    // Nothing asks: `/delta resume` returns at the broken journal, and no
-    // connection starts while it is broken.
+    // `/delta resume` doesn't release this: it returns at the broken
+    // journal. `maybeConnect` starts nothing while the journal is broken,
+    // whatever this time says.
     this.reconnect.untilAsked();
     this.queueTeardown();
   }
