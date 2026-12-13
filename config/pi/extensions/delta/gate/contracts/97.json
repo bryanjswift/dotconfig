@@ -1,0 +1,10 @@
+{
+  "issue": 97,
+  "title": "Give the reconnect schedule one owner",
+  "note": "This is the contract for the first step: a new reconnect.ts holds the time before which the session won't reconnect, the timer that retries by itself and the count of failed tries in one object, and session.ts changes them only through its operations. Nothing the extension does changes, the defect of issue 96 included; the second step fixes that and has its own contract. Tests change only where they reach into the session object for the fields that moved, and only to reach the new object for the same check. SPEC.md doesn't change. The design and the integrator's rulings on it are comments on the issue.",
+  "require": {
+    "maxLines": {
+      "session.ts": 3299
+    }
+  }
+}
