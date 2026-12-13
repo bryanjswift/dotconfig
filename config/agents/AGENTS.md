@@ -34,6 +34,11 @@ outline guides the work: when the work shows a better order or split, change
 it and tell me what changed. Ask first when the change would add or drop work
 toward the objective, or when the plan, or where it's recorded, says to ask.
 
+## Commits
+
+Before planning commits or writing a commit message, read
+`~/.agents/guidance/commits.md`.
+
 ## Agent guidance
 
 Before writing or changing agent guidance (an `AGENTS.md`, `CLAUDE.md` or
