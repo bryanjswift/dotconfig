@@ -13,6 +13,7 @@ import {
 } from '../records.ts';
 import type {DeltaSession} from '../session.ts';
 import {
+  CONNECT_LIMIT_MS,
   contiguous,
   FAST_TIMING,
   type FakeDelta,
@@ -58,11 +59,16 @@ function storeOf(session: DeltaSession): {drained: boolean} {
   return (session as any).store;
 }
 
-async function drained(session: DeltaSession, what = 'drained') {
+async function drained(
+  session: DeltaSession,
+  what = 'drained',
+  timeoutMs?: number,
+) {
   await waitFor(
     () =>
       session.status().connection === 'connected' && storeOf(session).drained,
     what,
+    timeoutMs,
   );
 }
 
@@ -83,7 +89,7 @@ async function startRun(
   host.idle = false;
   session.onAgentStart();
   session.onMessageEnd({role: 'user', content: prompt});
-  await drained(session, 'the run started in Delta');
+  await drained(session, 'the run started in Delta', CONNECT_LIMIT_MS);
 }
 
 function streaming(fake: FakeDelta, timing = {}) {
@@ -248,12 +254,12 @@ describe('streaming replies', () => {
         records(fake).filter((r) => r.update.sessionUpdate === 'agent_message')
           .length;
 
-      // Something else is waiting for its receipt: skipped.
-      fake.script({receiptDelayMs: 400});
+      // Something else is waiting for its receipt: skipped. The title can't
+      // be acknowledged before the update: nothing between them lets a
+      // receipt be read.
       session.onSessionName('a title');
       c.advance(1000);
       session.onMessageUpdate(reply('', 'one'));
-      fake.script({});
       await drained(session);
       assert.equal(partials(), 0);
 

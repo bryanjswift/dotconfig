@@ -589,6 +589,19 @@ export function repoSettings(fake: FakeDelta, threads: unknown): void {
   );
 }
 
+/**
+ * How long a test waits for something that comes after a new session has
+ * connected, such as its first records being acknowledged or its checkout
+ * being mounted, before taking it that it never will. Connecting, mounting
+ * and each further try of a mount that failed each run several `delta`
+ * commands one after another, so such a wait is the sum of many starts of
+ * the stand-in. With starts stalled by up to 2 s, as on a busy machine, the
+ * first records took up to 8.1 s to be acknowledged, and file sync's second
+ * restart took up to 26 s to be scheduled. The limit is for a session that
+ * never gets there, not for a slow one.
+ */
+export const CONNECT_LIMIT_MS = 60_000;
+
 export async function waitFor(
   condition: () => boolean,
   what: string,
@@ -875,6 +888,7 @@ export async function cutShort(fake: FakeDelta, handed = true): Promise<void> {
       a.session.status().queued === 0 &&
       fake.producer('session-1')?.turn?.status === 'running',
     'turn started in Delta',
+    CONNECT_LIMIT_MS,
   );
   await a.session.shutdown();
   const journal = path.join(fake.stateDir, 'session-1.journal.jsonl');
@@ -943,6 +957,7 @@ export async function mounted(
       session.status().connection === 'connected' &&
       session.status().mount.state === 'mounted',
     'the mount',
+    CONNECT_LIMIT_MS,
   );
   return result;
 }

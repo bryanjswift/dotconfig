@@ -3,8 +3,10 @@
 
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
+import {entries} from './diagnostics-helpers.ts';
 import {
   alive,
+  CONNECT_LIMIT_MS,
   FAST_TIMING,
   footer,
   inside,
@@ -25,12 +27,14 @@ describe('mounting the checkout', () => {
       await waitFor(
         () => first.session.status().mount.state === 'mounted',
         'first mount',
+        CONNECT_LIMIT_MS,
       );
       const second = privateSession(fake, sessions, {sessionId: 'b'});
       simpleRun(second.session, second.host, 'x', 'y');
       await waitFor(
         () => second.session.status().mount.state === 'mounted',
         'second mount',
+        CONNECT_LIMIT_MS,
       );
       const creates = fake
         .calls()
@@ -55,6 +59,7 @@ describe('mounting the checkout', () => {
       await waitFor(
         () => session.status().mount.state === 'failed',
         'mount failed',
+        CONNECT_LIMIT_MS,
       );
       assert.match(session.status().mount.reason ?? '', /already bound/);
       await waitFor(() => session.status().queued === 0, 'drained');
@@ -131,6 +136,7 @@ describe('binding the checkout to a worktree', () => {
             .calls()
             .some((c) => c.includes('mount') && c.includes('worktree')),
         'mount started',
+        CONNECT_LIMIT_MS,
       );
       await a.session.shutdown();
       const creates = () =>
@@ -143,7 +149,7 @@ describe('binding the checkout to a worktree', () => {
       await waitFor(
         () => session.status().mount.state === 'mounted',
         'mounted',
-        15_000,
+        CONNECT_LIMIT_MS,
       );
       assert.equal(creates().length, 1, 'no second worktree');
       assert.ok(
@@ -159,19 +165,46 @@ describe('a mount that fails', () => {
   it('a mount that hangs is killed and counted, and gives up (S5.6)', async () => {
     await withFake(async (fake, sessions) => {
       fake.script({mountHang: true});
-      const {session, host} = privateSession(fake, sessions, {
-        timing: {...FAST_TIMING, mountReadyTimeoutMs: 300},
-      });
+      const timing = {
+        ...FAST_TIMING,
+        // Longer than a start of the stand-in slowed by a busy machine, so
+        // that a mount gets as far as hanging before the session stops it.
+        mountReadyTimeoutMs: 5000,
+        // Two tries: enough to count failures, and each waits out the limit.
+        maxConsecutiveFailures: 1,
+      };
+      const {session, host} = privateSession(fake, sessions, {timing});
       simpleRun(session, host, 'a', 'b');
       await waitFor(
         () => session.status().mount.state === 'failed',
         'mount failed',
-        15_000,
+        CONNECT_LIMIT_MS,
       );
-      const pids = fake.state().pids.mount;
+      // The mounts the session started, from its log, however slow their
+      // starts. A slow one can be stopped before the stand-in notes its
+      // process (`fake-delta.mjs` notes it once running).
+      const started = entries(fake).filter(
+        (e) =>
+          e.type === 'process' && e.process === 'mount' && e.event === 'start',
+      );
       assert.ok(
-        pids.length >= 1 &&
-          pids.length <= FAST_TIMING.maxConsecutiveFailures + 1,
+        started.length >= 1 &&
+          started.length <= timing.maxConsecutiveFailures + 1,
+        `${started.length} mounts started`,
+      );
+      assert.ok(
+        started.every((e) => typeof e.childPid === 'number'),
+        "a mount's start entry has no process id",
+      );
+      const pids = started.map((e) => Number(e.childPid));
+      const noted = fake.state().pids.mount;
+      assert.ok(
+        noted.length >= 1,
+        "no mount got as far as hanging within the test's mountReadyTimeoutMs",
+      );
+      assert.ok(
+        noted.every((p) => pids.includes(p)),
+        'every mount the stand-in noted is one the session started',
       );
       await waitFor(() => pids.every((p) => !alive(p)), 'mounts dead', 3000);
     });
@@ -255,8 +288,8 @@ describe('a mount that fails', () => {
       const s = inside(session);
       await waitFor(
         () => s.mountRestarts >= 2,
-        'the mount started again',
-        15_000,
+        'the second restart scheduled',
+        CONNECT_LIMIT_MS,
       );
       assert.equal(session.pause().ok, true);
       await waitFor(() => session.status().connection === 'paused', 'paused');
