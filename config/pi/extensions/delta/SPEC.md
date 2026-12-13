@@ -446,7 +446,10 @@ When requirements conflict, the earlier one wins.
   reports an error of its own, when its journal has become unwritable, and
   when the mark of a refused record can't be written; and with the state it
   caused, when an error becomes the error shown. An error the extension
-  handles where it happens in another way isn't noted. A change in
+  handles where it happens in another way isn't noted. Nor is one noted by
+  where it was caught when that is before the log begins, which is after
+  the session's journal has been read and the extension has tried to close
+  any turn that a crashed process left open. A change in
   the number of records alone isn't noted; the numbers are given with each
   change that is. A recorded subagent's entries are in the log of the
   session that started it, marked as its, until that session's controller
@@ -469,9 +472,10 @@ When requirements conflict, the earlier one wins.
   are written as Delta, `delta`, Node or pi gave them when they have the
   shape of one, and as `other`, or not at all, when they don't: an error's
   code or name, or a visibility, is a letter followed by at most 63
-  letters, digits and underscores, and an ID is one word of letters, digits
-  and `_.:-`. That the log holds no content therefore rests on Delta,
-  `delta`, Node and pi putting none in a code or an ID.
+  letters, digits and underscores, and an ID is a letter or digit followed
+  by at most 127 letters, digits and `_.:-`. That the log holds no content
+  therefore rests on Delta, `delta`, Node and pi putting none in a code or
+  an ID.
 - **S12.7** Each entry of the diagnostic log is also given, as the same
   object, which can't be changed, to the event bus that pi shares among the
   extensions of a session, on the channel `delta:diagnostics`, also while

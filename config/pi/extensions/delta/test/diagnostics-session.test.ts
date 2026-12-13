@@ -370,9 +370,8 @@ describe('exit, as the diagnostic log tells it', () => {
       // once the grace has passed, however quick the machine; the grace
       // only bounds how long the test takes. Both requests to stop are
       // noted before teardown ends. The watch's exit is noted only if pi
-      // hears of it before the stop gives up waiting and the log closes,
-      // which a busy machine can prevent: so it is checked when it is
-      // there, and not required.
+      // hears of it before the log closes, which a busy machine can
+      // prevent: so it is checked when it is there, and not required.
       const killGraceMs = 200;
       fake.script({watchIgnoreTerm: true});
       const {session, host} = privateSession(fake, sessions, {
