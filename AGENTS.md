@@ -3,6 +3,10 @@
 Before writing or changing agent guidance or a skill, read
 `docs/agents/agent-guidance.md`.
 
+# Merging
+
+Before merging a branch into `main`, read `docs/agents/merging.md`.
+
 # Adapted skills
 
 Before adapting a skill from another repository, read
