@@ -513,7 +513,10 @@ exit 0
     return {cli, started, finished, childPid, cleanup};
   }
 
-  /** How long `holdTimers` holds a timer at most: enough for any machine. */
+  /**
+   * About how long `holdTimers` holds a timer while `ready()` stays false.
+   * A child that takes longer than that to start can fail the test.
+   */
   const HOLD_MS = 120_000;
 
   /**
@@ -556,8 +559,9 @@ exit 0
       const w = wrapper(fake, 'start');
       // The extension's code is unchanged; the test decides when the timers
       // of its 300 ms limits may run: once they are due and the child has
-      // written its process id, or once `HOLD_MS` has passed, however long
-      // `sh` and Node take to start the child.
+      // written its process id, which waits for `sh` and Node to start the
+      // child. After about `HOLD_MS` they run anyway, so that a child that
+      // never starts ends the test and doesn't hang it.
       const release = holdTimers(300, () => (w.childPid() ?? 0) > 0);
       try {
         const capture = new EditCapture({

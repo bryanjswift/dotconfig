@@ -162,13 +162,14 @@ export interface Switches {
   /**
    * Before it stores each line, `thread append` checks whether Delta has
    * recorded an update to the tool call with this ID from its producer; if
-   * so, it stores nothing more and prints no receipt while this is set, and
-   * goes on once a script without it replaces this one. An update Delta
-   * refused doesn't count. The receipt of the line that recorded the call
-   * is printed as usual. The check is made by the append about to store the
-   * line, before it takes the state's lock, so a line can still be stored
-   * when two appends run at once for one producer, or when the script is
-   * replaced between the check and the store.
+   * so, it stores nothing more and prints no receipt, and goes on once the
+   * script sets no value or an empty one for this switch, or is gone. A
+   * script that sets it to another call's ID keeps a held append held. An
+   * update Delta refused doesn't count. The receipt of the line that
+   * recorded the call is printed as usual. The check is made by the append
+   * about to store the line, before it takes the state's lock, so a line
+   * can still be stored when two appends run at once for one producer, or
+   * when the script is replaced between the check and the store.
    *
    * Observed: not recorded. It lets a test stop Delta between a tool call
    * and its result.
