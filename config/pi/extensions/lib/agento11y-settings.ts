@@ -9,8 +9,13 @@
 // - In local mode (AGENTO11Y_LOCAL), to the local receiver that
 //   `agento11y local status --json` reports, at <receiver>/otlp.
 // - Otherwise only when AGENTO11Y_ENDPOINT is set, to
-//   AGENTO11Y_OTEL_EXPORTER_OTLP_ENDPOINT (or OTEL_EXPORTER_OTLP_ENDPOINT),
-//   with Basic auth from the tenant id and token.
+//   AGENTO11Y_OTEL_EXPORTER_OTLP_ENDPOINT (or OTEL_EXPORTER_OTLP_ENDPOINT).
+//
+// The request headers are those OTEL_EXPORTER_OTLP_HEADERS lists, plus Basic
+// auth from the tenant id and token when both are set and the list has no
+// Authorization header of its own. Without both there is no Basic auth, and
+// the export goes ahead without it. In local mode the tenant id and token
+// default to `local`.
 //
 // These rules are copied from agento11y-pi 0.28.0 (and its SDK). An update
 // can change them without breaking anything here; the pi-subagent-telemetry

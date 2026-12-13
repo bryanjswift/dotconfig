@@ -1,8 +1,10 @@
 // agento11y-pi's tags, as agento11y.tag.* attributes: the tags AGENTO11Y_TAGS
 // sets, and the user, repo and git.branch tags that
 // AGENTO11Y_AUTO_CODING_AGENT_TAGS (narrowed by its _NAMES setting) adds for
-// any key AGENTO11Y_TAGS doesn't set. Like agento11y-pi, a caller works them
-// out once, at its `session_start`, from the process's working directory.
+// any key AGENTO11Y_TAGS doesn't set to a value: a key set to an empty value
+// there is replaced by the automatic tag when it has one, and stays empty
+// when it doesn't. Like agento11y-pi, a caller works them out once, at its
+// `session_start`, from the process's working directory.
 //
 // These rules are copied from agento11y-pi 0.28.0 (and its SDK). An update
 // can change them without breaking anything here; the pi-subagent-telemetry
