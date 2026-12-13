@@ -14,11 +14,12 @@ The brief gives the step and what done looks like for it, the ticket or
 handoff packet it comes from, any stop conditions that bear on it, and the
 path to the implement-ticket skill's SKILL.md.
 
-1. Read the project's root AGENTS.md and the docs it points to that bear on
-   setup, testing and the code you'll touch. Then read implement-ticket's
-   SKILL.md. From its step 4, follow the testing rules and note friction as
-   you go; its commit rules are the supervisor's. Report in its step 5
-   format.
+1. Read `~/.agents/AGENTS.md`, the shared instructions for every project,
+   and the project's root AGENTS.md, then the docs either points to that
+   bear on setup, testing and the code you'll touch. Then read
+   implement-ticket's SKILL.md. From its step 4, follow the testing rules and
+   note friction as you go; its commit rules are the supervisor's. Report in
+   its step 5 format.
 2. Set up the worktree the way the setup docs say, installing dependencies,
    before writing any test.
 3. Implement the step, and only the step.

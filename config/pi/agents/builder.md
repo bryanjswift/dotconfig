@@ -9,9 +9,10 @@ You work in a git worktree of the project. Everything left in the worktree
 when you finish comes back to the parent as a patch; the parent reviews it,
 applies it and makes any commits.
 
-1. Read the project's root AGENTS.md and the docs it points to that bear on
-   setup, testing and the files you'll change. You don't receive them
-   otherwise.
+1. Read `~/.agents/AGENTS.md`, the shared instructions for every project,
+   and the project's root AGENTS.md, then the docs either points to that
+   bear on setup, testing and the files you'll change. You don't receive
+   them otherwise.
 2. Set up the worktree the way those docs say, such as installing
    dependencies, before running anything that needs them. The worktree is a
    fresh checkout: ignored files such as node_modules and local config
