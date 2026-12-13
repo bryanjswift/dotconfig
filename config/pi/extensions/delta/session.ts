@@ -92,6 +92,20 @@ import {
   readRepoSettings,
   resolveMode,
 } from './config.ts';
+import {
+  type ConnectionState,
+  cannotSend,
+  type Facts,
+  givesUpAtExit,
+  initialWord,
+  linkDown,
+  linkUsable,
+  pauseInEffect,
+  sendingAllowed,
+  settledWord,
+  shownConn,
+  waitingForTurn,
+} from './connection.ts';
 import {DiagnosticLog, type EventSink} from './diagnostics.ts';
 import {footerText} from './footer.ts';
 import {type CheckoutInfo, detectCheckout} from './git.ts';
@@ -171,21 +185,7 @@ export interface Host {
   sendContext(batch: ContextBatch, delivery: 'append' | 'steer'): void;
 }
 
-export type ConnectionState =
-  | 'starting'
-  | 'manual'
-  | 'idle'
-  | 'connecting'
-  | 'connected'
-  | 'offline'
-  | 'paused'
-  | 'signed_out'
-  | 'incompatible'
-  | 'error'
-  /** The `delta` executable can't be run. Quiet: no notice, footer as if off. */
-  | 'not_installed'
-  | 'inactive'
-  | 'stopped';
+export type {ConnectionState};
 
 export interface StatusError {
   message: string;
@@ -428,15 +428,6 @@ const THREAD_LEVEL_CODES = new Set([
   'invalid_reference',
 ]);
 
-/** Connection states in which waiting at shutdown can't help. */
-const GIVE_UP_STATES = new Set<ConnectionState>([
-  'signed_out',
-  'incompatible',
-  'error',
-  'not_installed',
-  'offline',
-]);
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // ---------------------------------------------------------------------------
@@ -677,7 +668,7 @@ export class DeltaSession {
       filesSyncing: () => this.role.filesSyncing(),
       worktree: () => this.parentWorktree(),
       deltaMissing: () => this.deltaMissing,
-      cannotSend: () => GIVE_UP_STATES.has(this.conn),
+      cannotSend: () => cannotSend(this.conn),
       // The session's own wait at exit waits for the mode
       // (`flushForShutdown`), and so do its subagents, unless what is
       // known without the mode already says that waiting can't help.
@@ -704,7 +695,7 @@ export class DeltaSession {
             stopped: () => this.stopped,
             closing: () => this.closing,
             conn: () => this.conn,
-            linkDown: () => this.linkDown(),
+            linkUsable: () => linkUsable(this.facts()),
             connectQueued: () => this.connectQueued,
             currentTurn: () => this.currentTurn(),
             running: () => this.runActive,
@@ -743,8 +734,7 @@ export class DeltaSession {
             ensureSessionThread: () => this.ensureSessionThread(),
             recordSubagents: () => this.config.recordSubagents,
             capture: () => this.capture,
-            conn: () => this.conn,
-            linkDown: () => this.linkDown(),
+            linkUsable: () => linkUsable(this.facts()),
             mounted: () => this.mount?.state === 'mounted',
             holding: () => this.holding(),
           },
@@ -930,9 +920,9 @@ export class DeltaSession {
     this.log.mode(this.mode, this.settings, checkout);
     this.announceMode();
     this.resolveModeReady();
-    if (this.store.state.paused) this.setConn('paused');
-    else if (this.journalBroken) this.refreshStatusLine();
-    else this.setConn(this.sendingAllowed() ? 'idle' : 'manual');
+    const word = initialWord(this.facts());
+    if (word) this.setConn(word);
+    else this.refreshStatusLine();
     this.maybeConnect();
     if (!this.closing) await this.cleanup();
   }
@@ -1336,7 +1326,7 @@ export class DeltaSession {
 
   /** Whether a record journalled now is held back until resume. */
   private holding(): boolean {
-    return this.store.state.paused && !this.pausePending;
+    return pauseInEffect(this.facts());
   }
 
   /**
@@ -1430,11 +1420,27 @@ export class DeltaSession {
 
   /** Whether this session may connect and send (pause aside, see below). */
   private sendingAllowed(): boolean {
-    if (this.inert || this.stopped || this.journalBroken) return false;
+    return sendingAllowed(this.facts());
+  }
+
+  /** The fields the rules of `connection.ts` read, as they are now. */
+  private facts(): Facts {
     const s = this.store.state;
-    if (s.paused && !this.pausePending && !this.pauseDraining) return false;
-    if (s.threadId || s.shared) return true;
-    return this.mode?.mode === 'private' || this.mode?.mode === 'organization';
+    return {
+      inert: this.inert,
+      stopped: this.stopped,
+      journalBroken: this.journalBroken,
+      mode: this.mode?.mode,
+      thread: !!s.threadId,
+      shared: !!s.shared,
+      paused: !!s.paused,
+      pausePending: this.pausePending,
+      pauseDraining: this.pauseDraining,
+      conn: this.conn,
+      outage: this.outage,
+      watchLost: this.watchLost,
+      senderUnreachable: this.sender?.unreachable === true,
+    };
   }
 
   /**
@@ -1587,10 +1593,8 @@ export class DeltaSession {
   }
 
   private settleIdleState(): void {
-    if (this.stopped) return;
-    if (this.journalBroken) return;
-    if (this.store.state.paused && !this.pausePending) this.setConn('paused');
-    else this.setConn(this.sendingAllowed() ? 'idle' : 'manual');
+    const word = settledWord(this.facts());
+    if (word) this.setConn(word);
   }
 
   /**
@@ -1698,16 +1702,12 @@ export class DeltaSession {
    * heard from it again: shown as not connected.
    */
   private linkDown(): boolean {
-    return (
-      this.conn === 'connected' &&
-      (this.watchLost || this.sender?.unreachable === true)
-    );
+    return linkDown(this.facts());
   }
 
   /** What the footer and /delta status show as the connection. */
   private shownConn(): ConnectionState {
-    if (this.conn === 'connecting' && this.outage) return 'offline';
-    return this.linkDown() ? 'offline' : this.conn;
+    return shownConn(this.facts());
   }
 
   /** The visibility for a thread this session creates. */
@@ -3332,8 +3332,7 @@ export class DeltaSession {
       access: this.access,
       queued: this.store.queued,
       // While Delta can't be reached, that is what the records wait for.
-      waitingForTurn:
-        state.guardFrom !== undefined && this.shownConn() === 'connected',
+      waitingForTurn: waitingForTurn(state.guardFrom, this.shownConn()),
       mount: {
         state: this.mount?.state ?? this.lastMount.state,
         reason: this.mount?.reason ?? this.lastMount.reason,
@@ -3495,20 +3494,14 @@ export class DeltaSession {
     this.retryMarks();
     if (this.unmarked.size > 0) return true;
     if (this.role.parentGivesUp()) return true;
-    const state = this.store.state;
-    if (state.paused && !this.pausePending) return !this.sender;
-    if (!this.mode) return options.modeUnknown === 'gives up';
-    if (!this.sendingAllowed()) return true;
-    if (GIVE_UP_STATES.has(this.conn)) return true;
-    if (this.sender && this.sender.consecutiveFailures >= 2) return true;
-    if (
-      !this.sender &&
-      !this.connectQueued &&
-      this.nowFn() < this.nextConnectAt
-    ) {
-      return true;
-    }
-    return false;
+    return givesUpAtExit(this.facts(), {
+      hasSender: this.sender !== undefined,
+      senderFailures: this.sender?.consecutiveFailures ?? 0,
+      connectQueued: this.connectQueued,
+      now: () => this.nowFn(),
+      nextConnectAt: () => this.nextConnectAt,
+      modeUnknown: options.modeUnknown,
+    });
   }
 
   /**

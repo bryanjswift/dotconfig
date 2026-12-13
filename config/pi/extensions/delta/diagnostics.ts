@@ -43,6 +43,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {CliResult, DeltaCli} from './cli.ts';
 import type {DeltaConfig, ModeResolution, RepoSettings} from './config.ts';
+import {waitingForTurn} from './connection.ts';
 import {toDeltaError} from './delta-output.ts';
 import {ensureDir} from './files.ts';
 import type {CheckoutInfo} from './git.ts';
@@ -607,7 +608,7 @@ export class DiagnosticLog {
         visibility: asCode(s.visibility),
         thread: asId(s.threadId),
         generation: asNumber(s.generation),
-        waitingForTurn: s.guardFrom !== undefined && view.shown === 'connected',
+        waitingForTurn: waitingForTurn(s.guardFrom, view.shown),
         error: view.error !== undefined,
         errorCode: asCode(view.error?.code),
       };
