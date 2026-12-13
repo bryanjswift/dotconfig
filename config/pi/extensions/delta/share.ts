@@ -55,8 +55,8 @@ export interface ShareHost {
   mode(): 'manual' | 'private' | 'organization' | undefined;
   /** The session counts itself as not connected: Delta can't be reached. */
   offline(): boolean;
-  /** A connection is being made, which may be creating the thread now. */
-  connecting(): boolean;
+  /** The visibility of a thread creation asked for and not yet answered. */
+  creating(): 'private' | 'organization' | undefined;
   /** The visibility a thread this session creates now would have. */
   newThreadVisibility(): 'private' | 'organization';
 }
@@ -67,6 +67,11 @@ export interface ShareHost {
  */
 function reason(message: string | undefined): string {
   return (message ?? '').trimEnd().replace(/\.$/, '');
+}
+
+/** `text`, ending with a full stop unless it ends a sentence already. */
+function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
 /** The thread a command is about, as the command has learned it. */
@@ -192,10 +197,13 @@ export async function shareThread(
     const why = reason(result.error.message);
     const again = ' Run /delta share again when Delta can be reached.';
     // Offline, `delta`'s reason can read as something else, such as a
-    // sign-in problem: what happened comes first.
-    const failure = host.offline()
-      ? `Delta can't be reached, so ${org ? "the thread wasn't shared with your organization" : "the invitation wasn't sent"} (${why}).${again}`
-      : `Delta could not ${org ? 'share the thread with your organization' : 'send the invitation'} (${why}).${result.error.retryable ? again : ''}`;
+    // sign-in problem: that Delta can't be reached comes first. Delta may
+    // have acted before its answer was lost, so nothing is said to be
+    // undone.
+    const failure =
+      host.offline() && result.error.retryable
+        ? `Delta can't be reached (${why}). ${org ? 'Sharing the thread with your organization' : 'The invitation'} wasn't confirmed.${again}`
+        : `Delta could not ${org ? 'share the thread with your organization' : 'send the invitation'} (${why}).${result.error.retryable ? again : ''}`;
     return {
       ok: false,
       message: `${failure} /delta status says who can see the thread.`,
@@ -233,9 +241,10 @@ export async function shareThread(
 }
 
 /**
- * What `/delta share` answers when it ends without a thread (S8.10): why,
- * then that the session, asked to sync all the same, makes the thread
- * when it can connect, with the visibility it gives new threads.
+ * What `/delta share` answers when it ends without a thread (S8.10): what
+ * failed, then what the session has saved, read now, since a later command
+ * may have changed it. The session is still asked to sync, so it may make
+ * the thread later, but nothing says when.
  */
 export function noThreadMade(
   host: ShareHost,
@@ -244,26 +253,16 @@ export function noThreadMade(
 ): ActionResult {
   const why = !error
     ? 'Could not create the Delta thread.'
-    : host.offline()
-      ? `Delta can't be reached, so no thread was made (${reason(error.message)}).`
-      : `${reason(error.message)}${error.fix ? `. ${reason(error.fix)}` : ''}.`;
-  if (host.stopped()) return {ok: false, message: why};
-  const visible =
-    host.newThreadVisibility() === 'organization'
-      ? 'visible to your organization'
-      : 'private';
-  const later = `makes its thread when it can connect to Delta, without /delta share being run again, and the thread will be ${visible}.`;
-  let message: string;
-  if (target.kind === 'emails') {
-    message = `${why} Nobody was invited. This session ${later} Run /delta share again to invite ${target.emails.join(', ')} once the thread exists.`;
-  } else {
-    const instead =
-      target.kind === 'organization'
-        ? ' /delta unshare chooses private instead.'
-        : '';
-    message = `${why} Your choice is kept: this session ${later}${instead}`;
-  }
-  return {ok: false, message};
+    : host.offline() && error.retryable
+      ? `Delta can't be reached (${reason(error.message)}). This session still has no thread.`
+      : sentence(`${error.message}${error.fix ? `. ${error.fix}` : ''}`);
+  const org = host.newThreadVisibility() === 'organization';
+  const saved = `A thread this session creates from now on will be ${org ? 'visible to your organization' : 'private'}; it may create one without /delta share being run again.${org ? ' /delta unshare chooses private instead.' : ''}`;
+  if (target.kind !== 'emails') return {ok: false, message: `${why} ${saved}`};
+  return {
+    ok: false,
+    message: `${why} Nobody was invited. ${saved} Run /delta share again to invite ${target.emails.join(', ')} once the thread exists.`,
+  };
 }
 
 /**
@@ -286,11 +285,10 @@ async function waitForLink(host: ShareHost, s: Subject): Promise<void> {
 
 /** `/delta unshare`, for a session that isn't inert. */
 export async function unshareThread(host: ShareHost): Promise<ActionResult> {
-  const before = host.newThreadVisibility();
   host.state().visibilityChoice = 'private';
   host.save();
   const threadId = host.state().threadId;
-  if (!threadId) return noThreadYet(host, before);
+  if (!threadId) return noThreadYet(host);
   const s = subjectOf(host, threadId);
   // Reported as `makePrivate` found it, with no read after.
   const made = await makePrivate(host, s, '/delta unshare');
@@ -313,39 +311,32 @@ export async function unshareThread(host: ShareHost): Promise<ActionResult> {
 }
 
 /**
- * `/delta unshare` before the session has a thread (S8.10): the choice is
- * kept for each thread the session asks Delta to create from then on. Delta
- * is told nothing, so nothing is said to be confirmed (S8.5). A thread
- * being created now was asked for with the visibility from `before` the
- * choice, which may have been the organization's.
+ * `/delta unshare` before the session has a thread (S8.10): private is
+ * saved for each thread the session asks Delta to create from then on, and
+ * Delta is told nothing, so nothing is said to be confirmed (S8.5). A
+ * creation already asked for with the organization's visibility isn't
+ * changed by that (issue #86), so the command then reports failure.
  */
-function noThreadYet(
-  host: ShareHost,
-  before: 'private' | 'organization',
-): ActionResult {
-  if (before === 'organization' && host.connecting()) {
+function noThreadYet(host: ShareHost): ActionResult {
+  if (host.creating() === 'organization') {
     return {
       ok: false,
       message:
-        'This session may be creating its Delta thread now, so the thread may still be visible to your organization. Run /delta unshare again once /delta status shows the thread.',
+        'This session is creating its Delta thread now and asked for it to be visible to your organization. The choice of private is saved for threads it creates from now on. Run /delta unshare again once /delta status shows a thread.',
     };
   }
   const mode = host.mode();
-  // A manual session asked to sync (S8.4) makes its thread as others do.
-  if (mode === 'manual' && !host.state().shared) {
-    return {
-      ok: true,
-      message:
-        'This session has no Delta thread yet, and makes none until /delta share. The thread made then is private unless you share it with your organization.',
-    };
-  }
-  const instead =
+  const otherwise =
     mode === 'organization'
-      ? ", although this repository's setting shares threads with your organization"
+      ? ", although this repository's setting would otherwise share it with your organization"
+      : '';
+  const start =
+    mode === 'manual' && !host.state().shared
+      ? " This command doesn't start syncing; /delta share does."
       : '';
   return {
     ok: true,
-    message: `This session has no Delta thread yet. The thread it makes will be private${instead}.`,
+    message: `This session has no Delta thread yet. A thread it creates from now on will be private${otherwise}.${start}`,
   };
 }
 

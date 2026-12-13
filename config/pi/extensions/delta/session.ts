@@ -190,6 +190,8 @@ export type ConnectionState =
 export interface StatusError {
   message: string;
   fix?: string;
+  /** What failed may pass by itself, as when Delta can't be reached. */
+  retryable?: boolean;
   /** Delta's or the system's code for it, for the diagnostic log. */
   code?: string;
 }
@@ -234,6 +236,8 @@ export interface StatusSnapshot {
   visibility: string | undefined;
   /** Who the user chose, by command, should see threads this session makes. */
   visibilityChoice?: 'private' | 'organization';
+  /** The visibility of a thread creation asked for and not yet answered. */
+  creating?: 'private' | 'organization';
   upload: string | undefined;
   access: string | undefined;
   queued: number;
@@ -625,6 +629,8 @@ export class DeltaSession {
   private readonly reply: ReplyStream;
   /** What `/delta share` and `/delta unshare` use (`share.ts`). */
   private readonly sharing: ShareHost;
+  /** The visibility of a `thread create` asked for and not yet answered. */
+  private creating: 'private' | 'organization' | undefined;
   private readonly announced = new Set<string>();
   private sessionName: string | undefined;
   private readonly notified = new Set<string>();
@@ -812,7 +818,7 @@ export class DeltaSession {
       signal: this.halt.signal,
       mode: () => this.mode?.mode,
       offline: () => this.shownConn() === 'offline',
-      connecting: () => this.conn === 'connecting',
+      creating: () => this.creating,
       newThreadVisibility: () => this.newThreadVisibility(),
     };
 
@@ -1626,7 +1632,8 @@ export class DeltaSession {
       this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs * 10;
       return;
     }
-    const shown = {message: `${step}: ${error.message}`, code: error.code};
+    const {code, retryable} = error;
+    const shown = {message: `${step}: ${error.message}`, code, retryable};
     if (error.retryable) {
       this.setConn('offline', shown);
       this.scheduleReconnect(this.reconnectDelay());
@@ -1764,9 +1771,12 @@ export class DeltaSession {
       }
       const externalId = this.externalId();
       const visibility = this.newThreadVisibility();
+      this.creating = visibility;
       const created = await this.call(() =>
         this.cli.threadCreate({externalId, organization, visibility}),
-      );
+      ).finally(() => {
+        this.creating = undefined;
+      });
       if (!created.ok) {
         this.failConnect(created.error, 'thread create');
         return false;
@@ -3313,6 +3323,7 @@ export class DeltaSession {
       url: state.url,
       visibility: state.visibility,
       visibilityChoice: state.visibilityChoice,
+      creating: this.creating,
       upload: this.upload,
       access: this.access,
       queued: this.store.queued,

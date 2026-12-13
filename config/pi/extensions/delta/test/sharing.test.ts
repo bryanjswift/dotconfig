@@ -424,8 +424,8 @@ describe('sharing while Delta cannot be reached', () => {
         assert.match(
           result.message,
           target.kind === 'organization'
-            ? /^Delta can't be reached, so the thread wasn't shared with your organization \(.+\)\. Run \/delta share again/
-            : /^Delta can't be reached, so the invitation wasn't sent \(.+\)\. Run \/delta share again/,
+            ? /^Delta can't be reached \(.+\)\. Sharing the thread with your organization wasn't confirmed\. Run \/delta share again/
+            : /^Delta can't be reached \(.+\)\. The invitation wasn't confirmed\. Run \/delta share again/,
         );
         assert.match(result.message, /\/delta status says who can see/);
       }

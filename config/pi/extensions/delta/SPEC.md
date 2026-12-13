@@ -255,7 +255,7 @@ When requirements conflict, the earlier one wins.
   invited and who wasn't, with Delta's reason. If nobody was invited, the
   command is reported as failed.
 - **S8.7** Unsharing doesn't stop syncing and doesn't remove invited people.
-  The command's message says both.
+  When the session has a thread, the command's message says both.
 - **S8.8** `/delta status` shows the thread's link and who can see it, as
   Delta reports it at that moment.
 - **S8.9** `/delta share` and `/delta unshare` are about the thread the
@@ -274,30 +274,23 @@ When requirements conflict, the earlier one wins.
   invitation to run `/delta share` again to invite the same people to the
   new thread, and that `/delta status` says who can see the new thread.
   This holds also when pi is shutting down meanwhile.
-- **S8.10** Before the session has a thread, `/delta share` with the
-  organization or privately, and `/delta unshare`, keep that choice for each
-  thread the session asks Delta to create from then on; `/delta share` with
-  people's addresses leaves the choice as it was. `/delta share` tries to
-  create the thread then (S8.4). When it can't, as while Delta can't be
-  reached, it reports failure, but the choice stays, and so does the request
-  to sync, so a thread the session makes later, without the command being run
-  again, is created with the chosen visibility. Unless pi is shutting down,
-  the failure's message says that the session makes the thread when it can
-  connect to Delta, without the command being run again, and with which
-  visibility; with the organization or privately, that the choice is kept;
-  with addresses, that nobody was invited. `/delta unshare` then asks Delta
-  nothing and reports success, saying that the thread the session makes will
-  be private or, in a `manual` session that hasn't been asked to sync, that
-  none is made until `/delta share`; it doesn't say that Delta confirmed
-  anything, since S8.5 is about a thread that exists. While the session is
-  connecting and, before the command, would have made the thread visible to
-  the organization, `/delta unshare` instead reports failure and says that the
-  thread may still be visible to the organization. `/delta status` says when
-  the thread is private by the user's choice in a session whose mode is
-  `organization`. While there is no thread and the session isn't shown as
-  connecting, it also says when the thread will be private by that choice
-  there, or visible to the organization by the user's choice in a session
-  whose mode isn't `organization`.
+- **S8.10** Before the session has a thread, `/delta unshare` saves private as
+  the visibility of threads the session creates from then on, asks Delta
+  nothing, and reports success, saying what it saved and not that Delta
+  confirmed anything, since S8.5 is about a thread that exists. It reports
+  failure instead while a thread creation asked for with the organization's
+  visibility is outstanding; the choice is saved all the same, and that
+  creation isn't changed. `/delta share` with the organization or privately
+  saves that visibility the same way, and with people's addresses leaves the
+  saved visibility as it was; it then tries to create the thread (S8.4). A
+  `/delta share` that ends with no thread reports failure and keeps the saved
+  visibility and the request to sync, so the session may create the thread
+  later without the command being run again; its message says which visibility
+  a thread the session creates from then on will have. `/delta status` shows
+  the visibility saved for new threads when the mode is known and that
+  visibility differs from the one the mode gives, and, while the session has
+  no thread, a thread creation that is outstanding, with the visibility it was
+  asked for with.
 
 ## 9. Pausing
 

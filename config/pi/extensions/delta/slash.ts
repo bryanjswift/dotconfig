@@ -275,31 +275,30 @@ function describeMode(s: StatusSnapshot): string {
   return `${s.mode} (${s.modeReason})`;
 }
 
+const AUDIENCE = {
+  private: 'private',
+  organization: 'visible to your organization',
+};
+
 /**
- * Who can see the thread. A thread that is, or will be, private by the
- * user's own choice (`/delta unshare`, `/delta share private`) in a session
- * whose mode shares with the organization says so, and so does one that
- * will be visible to the organization by the user's choice (`/delta share`)
- * in a session whose mode doesn't (S8.10). Not "will be" while connecting:
- * a thread being created then may have been asked for before the choice.
+ * The visibility saved for new threads, when the user chose one other than
+ * the mode's (S8.10): what was chosen, not what any thread is.
  */
-function describeVisibility(s: StatusSnapshot): string {
-  const org = s.mode === 'organization';
-  const chosen =
-    org && s.visibilityChoice === 'private' ? ', by your choice' : '';
-  if (!s.threadId) {
-    const will =
-      s.visibilityChoice === 'organization' && !org
-        ? 'visible to your organization'
-        : chosen
-          ? 'private'
-          : undefined;
-    return will && s.connection !== 'connecting'
-      ? `no thread yet (it will be ${will}, by your choice)`
-      : 'no thread yet';
+function newThreads(s: StatusSnapshot): string | undefined {
+  const chosen = s.visibilityChoice;
+  if (!s.mode || !chosen) return undefined;
+  const byMode = s.mode === 'organization' ? 'organization' : 'private';
+  return chosen === byMode
+    ? undefined
+    : `New threads: ${AUDIENCE[chosen]}, by your choice`;
+}
+
+/** The thread's link, or that a creation is outstanding (S8.10). */
+function describeThread(s: StatusSnapshot): string {
+  if (!s.threadId && s.creating) {
+    return `none yet (creating a thread, asked for as ${AUDIENCE[s.creating]})`;
   }
-  if (s.visibility === 'private') return `private${chosen}`;
-  return s.visibility ?? 'unknown';
+  return s.url ?? (s.threadId ? 'created, no link yet' : 'none yet');
 }
 
 export function formatStatus(s: StatusSnapshot): string {
@@ -308,12 +307,14 @@ export function formatStatus(s: StatusSnapshot): string {
     return "Delta is not active in this session: this is a subagent's session, so it isn't recorded on its own. A subagent is recorded only as part of the session that started it, when that session syncs.";
   }
   const unknown = (without: string) => (s.threadId ? 'unknown' : without);
+  const chosen = newThreads(s);
   const lines = [
     'Delta',
     `Mode: ${describeMode(s)}`,
     `Syncing: ${describeSyncing(s)}`,
-    `Thread: ${s.url ?? (s.threadId ? 'created, no link yet' : 'none yet')}`,
-    `Visibility: ${describeVisibility(s)}`,
+    `Thread: ${describeThread(s)}`,
+    `Visibility: ${s.visibility ?? unknown('no thread yet')}`,
+    ...(chosen ? [chosen] : []),
     `Upload: ${s.upload ?? unknown('nothing uploaded')}`,
     `Queued records: ${describeQueued(s)}`,
     `File sync: ${describeFileSync(s)}`,

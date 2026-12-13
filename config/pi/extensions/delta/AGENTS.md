@@ -28,7 +28,7 @@ tool's own `--help` output are fine to use.
 | `role-subagent.ts`      | That difference for a recorded subagent's controller: its child thread and its setup.      |
 | `reply.ts`              | Recording the model's reply: streaming it while it is written, then the finished message.  |
 | `footer.ts`             | The footer's text, from a plain description of the session's state.                        |
-| `share.ts`              | `/delta share` and `/delta unshare` once the thread exists, and what they report.          |
+| `share.ts`              | `/delta share` and `/delta unshare`, and what they report, with or without a thread.       |
 | `store.ts`              | A session's state file and journal.                                                        |
 | `lock.ts`               | The session lock: which pi process owns a session.                                         |
 | `files.ts`              | Writing files in the state directory.                                                      |
