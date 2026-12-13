@@ -22,6 +22,7 @@ import {
   type Loaded,
   load,
   run,
+  statusShows,
   withAgentDir,
 } from './entry-point.ts';
 import {
@@ -913,6 +914,12 @@ describe('pi replacing the session', () => {
               const first = await start('sess-a', 'startup');
               await first.loaded.fire('session_shutdown', {reason}, first.ctx);
               const then = await start(next, reason);
+              // The next session says its checkout is mounted.
+              await statusShows(
+                then.loaded,
+                then.ctx,
+                /File sync: on \(two-way\)/,
+              );
               // The control: the next session's own set is running (`start`
               // waited for it), so a set left over would be running beside it.
               const live = liveChildren(fake);
@@ -921,10 +928,9 @@ describe('pi replacing the session', () => {
                 ['append', 'mount', 'watch'],
                 text(live),
               );
-              assert.deepEqual(
-                live.map((c) => c.pid).sort(),
-                then.set.map((c) => c.pid).sort(),
-              );
+              for (const c of live) {
+                assert.ok(belongs(c, next, root), text(c));
+              }
               for (const c of first.set) {
                 assert.equal(
                   alive(c.pid),
