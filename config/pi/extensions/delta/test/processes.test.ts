@@ -513,9 +513,46 @@ exit 0
     return {cli, started, finished, childPid, cleanup};
   }
 
+  /**
+   * Until the function it returns is called, a timer set for `ms` runs its
+   * callback once it is due and `ready()` is true, checking every 5 ms
+   * after it is due; clearing it before then stops it. Other timers are
+   * left as they are.
+   */
+  function holdTimers(ms: number, ready: () => boolean): () => void {
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const cleared = new WeakSet<object>();
+    const set = (
+      callback: (...args: unknown[]) => void,
+      delay?: number,
+      ...args: unknown[]
+    ) => {
+      if (delay !== ms) return realSet(callback, delay, ...args);
+      const handle = realSet(function due() {
+        if (cleared.has(handle)) return;
+        if (ready()) callback(...args);
+        else realSet(due, 5);
+      }, delay);
+      return handle;
+    };
+    globalThis.setTimeout = set as unknown as typeof setTimeout;
+    globalThis.clearTimeout = ((handle) => {
+      if (handle && typeof handle === 'object') cleared.add(handle);
+      realClear(handle);
+    }) as typeof clearTimeout;
+    return () => {
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+    };
+  }
+
   it('leaves no child of it running after a capture start times out (S13.3)', () =>
     withFake(async (fake) => {
       const w = wrapper(fake, 'start');
+      // The start's time limit runs out once the child has started, however
+      // long `sh` and Node take to start it.
+      const release = holdTimers(300, () => existsSync(w.started));
       try {
         const capture = new EditCapture({
           cli: w.cli,
@@ -535,9 +572,10 @@ exit 0
         await capture.close();
         assert.ok(existsSync(w.started), 'the child ran');
         await waitFor(() => !alive(w.childPid() as number), 'the child killed');
-        await sleep(1400);
+        // Gone, so it can't write `finished` later.
         assert.ok(!existsSync(w.finished), 'the child went on running');
       } finally {
+        release();
         w.cleanup();
       }
     }));
