@@ -12,3 +12,7 @@
 *.ipr
 **/.claude/settings.local.json
 **/.claude/.cc-writes/
+
+# A developer's own preferences for agents.
+AGENTS.local.md
+CLAUDE.local.md
