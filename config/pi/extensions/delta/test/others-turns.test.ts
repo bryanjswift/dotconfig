@@ -458,11 +458,14 @@ describe('what a failed append was handed waits for a teammate', () => {
       // Handing them over is done before the append reads them: until the
       // stand-in has failed one, clearing the switch could let it answer.
       // Until sending has given up, an append started again within the
-      // connection could send them before the resume connects again.
+      // connection could send them before the resume connects again. The
+      // session is offline only between its tries to reconnect, briefly at
+      // first, so the wait allows for many of them.
       const s = inside(session);
       await waitFor(
         () => failedLines(fake) > 0 && s.conn === 'offline',
         'an append failed, and sending given up',
+        60_000,
       );
       const watches = watchStarts(fake);
 
