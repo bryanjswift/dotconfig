@@ -64,11 +64,14 @@ const backoff = (attempt: number, max = FAST_TIMING.retryMaxMs) =>
  */
 type Ending = 'gone' | 'other' | 'unknown' | 'term' | 'kill' | 'never';
 
+/** The killed pi of `killedWith`, and of `cutShort`'s. */
+const KILLED_PIS = new Set([3_999_990, 3_999_950]);
+
 /**
  * The system's process operations, except for the made-up PIDs of
- * `children`, which end as given: no real process is involved, so how each
- * ends doesn't depend on how fast the machine is. A `delta` child's command
- * line names `target`.
+ * `children`, which end as given, and of `KILLED_PIS`, never alive: no real
+ * process is involved, so how each ends doesn't depend on how fast the
+ * machine is. A `delta` child's command line names `target`.
  */
 function forcedOps(children: Map<number, Ending>, target = 'T'): ProcessOps {
   const alive = new Set(
@@ -76,8 +79,10 @@ function forcedOps(children: Map<number, Ending>, target = 'T'): ProcessOps {
   );
   return {
     ...realProcessOps,
-    isAlive: (pid) =>
-      children.has(pid) ? alive.has(pid) : realProcessOps.isAlive(pid),
+    isAlive: (pid) => {
+      if (KILLED_PIS.has(pid)) return false;
+      return children.has(pid) ? alive.has(pid) : realProcessOps.isAlive(pid);
+    },
     commandLine: async (pid) => {
       const ending = children.get(pid);
       if (ending === undefined) return realProcessOps.commandLine(pid);
@@ -304,6 +309,67 @@ describe('waiting for somebody else’s turn', () => {
     }));
 });
 
+describe('records recorded again', () => {
+  it('notes nothing when rewriting the journal failed (S12.8)', () =>
+    withFake(async (fake, sessions) => {
+      await cutShort(fake);
+      const {from} = cutShortRerecord(fake);
+      fake.teammateTurn(fake.threadOf('session-1') as string, 'running');
+      const bus = recordingBus();
+      const {session} = privateSession(fake, sessions, {events: bus});
+      let tried = 0;
+      inside(session).store.rewriteTail = () => {
+        tried++;
+        throw new Error('the journal can’t be written');
+      };
+      // The wait is set just before the rewrite.
+      await waitFor(() => of(bus.got, 'turn_wait').length > 0, 'the wait');
+      await session.shutdown();
+      assert.ok(tried > 0, 'the rewrite tried');
+      assert.deepEqual(of(bus.got, 'turn_wait'), [{event: 'set', from}]);
+      assert.deepEqual(of(bus.got, 'rerecord'), []);
+    }));
+
+  it('counts a record marked as a precaution, which Delta had stored, among those marked (S12.8)', () =>
+    withFake(async (fake, sessions) => {
+      // As in `rerecord.test.ts`: Delta stored pi's whole turn, but its
+      // receipts were lost and pi was killed.
+      const a = newSession(fake, {
+        checkout: REPO_CHECKOUT(fake.root),
+        pid: 3_999_953,
+      });
+      simpleRun(a.session, a.host, 'hello', 'hi');
+      await allSent(a.session);
+      fake.script({silentReceipts: true});
+      simpleRun(a.session, a.host, 'a question', 'the reply');
+      const s = inside(a.session);
+      await waitFor(
+        () =>
+          fake.producer('session-1')?.turn?.status === 'finished' &&
+          (fake.producer('session-1')?.records.length ?? 0) >=
+            s.store.state.sentThrough,
+        'the turn stored without receipts',
+      );
+      const from = s.store.state.sentThrough + 1;
+      s.store.freeze();
+      s.journalBroken = true;
+      s.markStopped();
+      fake.crash();
+      fake.script({});
+      const bus = recordingBus();
+      const {session} = privateSession(fake, sessions, {events: bus});
+      await allSent(session);
+      await session.shutdown();
+      // Delta answered `duplicate` to each: it refused none. The reply was
+      // marked as a precaution, and is recorded again between a new
+      // `running` and `idle`.
+      assert.deepEqual(of(bus.got, 'refused'), []);
+      assert.deepEqual(of(bus.got, 'rerecord'), [
+        {from, records: 3, marked: 1},
+      ]);
+    }));
+});
+
 describe('a turn taken over', () => {
   it('notes a run of pi’s own taking over the turn Delta last reported running, and none when it reported none (S12.8)', () =>
     withFake(async (fake, sessions) => {
@@ -322,6 +388,8 @@ describe('a turn taken over', () => {
       assert.deepEqual(of(bus.got, 'takeover'), [{by: 'self', turn}]);
       endRun(session, host);
       await allSent(session);
+      await session.shutdown();
+      assert.deepEqual(of(bus.got, 'takeover'), [{by: 'self', turn}]);
     }));
 
   it('notes pi’s turn taken over by somebody else (S12.8)', () =>
@@ -474,9 +542,10 @@ describe('/delta pause and /delta resume', () => {
       const unanswered = session.status().queued;
       assert.equal(session.pause().ok, true);
       await waitFor(() => session.status().connection === 'paused', 'paused');
+      await given();
       assert.deepEqual(
-        of(bus.got, 'pause').find((e) => e.event === 'sending_stopped'),
-        {event: 'sending_stopped', left: unanswered},
+        of(bus.got, 'pause').filter((e) => e.event === 'sending_stopped'),
+        [{event: 'sending_stopped', left: unanswered}],
       );
       fake.script({});
     }));
@@ -496,12 +565,13 @@ describe('the children of a killed pi', () => {
       ]);
       await killedWith(fake, 'session-1', [...children.keys()]);
       const bus = recordingBus();
-      privateSession(fake, sessions, {
+      const {session} = privateSession(fake, sessions, {
         events: bus,
         processOps: forcedOps(children),
       });
       // `running` only once the session has waited for SIGKILL to work.
       await waitFor(() => of(bus.got, 'orphans').length > 0, 'noted');
+      await session.shutdown();
       assert.deepEqual(of(bus.got, 'orphans'), [
         {
           of: 'own',
@@ -511,6 +581,54 @@ describe('the children of a killed pi', () => {
           unknown: 1,
           stopped: 1,
           killed: 1,
+          running: 1,
+        },
+      ]);
+    }));
+
+  it('counts a child still running when pi’s exit ends the wait, and signals it no more (S12.8)', () =>
+    withFake(async (fake) => {
+      const child = 3_999_809;
+      const children = new Map<number, Ending>([[child, 'never']]);
+      await killedWith(fake, 'session-1', [child]);
+      const forced = forcedOps(children);
+      const signals: string[] = [];
+      const realNow = Date.now;
+      let exiting: Promise<void> | undefined;
+      const bus = recordingBus();
+      const {session} = newSession(fake, {
+        events: bus,
+        processOps: {
+          ...forced,
+          kill: (pid, signal) => {
+            if (pid === child) signals.push(signal);
+            forced.kill(pid, signal);
+            if (pid !== child || signal !== 'SIGTERM') return;
+            // pi exits once the child is signalled, and the clock stands
+            // still until then: the wait for SIGTERM to work can't run out
+            // before pi's exit ends it, however slow the machine.
+            const now = realNow();
+            Date.now = () => now;
+            exiting = session.shutdown();
+          },
+        },
+      });
+      try {
+        await waitFor(() => exiting !== undefined, 'the child signalled');
+        await exiting;
+      } finally {
+        Date.now = realNow;
+      }
+      assert.deepEqual(signals, ['SIGTERM']);
+      assert.deepEqual(of(bus.got, 'orphans'), [
+        {
+          of: 'own',
+          found: 1,
+          exited: 0,
+          notDelta: 0,
+          unknown: 0,
+          stopped: 0,
+          killed: 0,
           running: 1,
         },
       ]);
@@ -573,7 +691,7 @@ describe('what the entries of S12.8 hold', () => {
       const statePath = path.join(fake.stateDir, 'session-1.json');
       const state = JSON.parse(readFileSync(statePath, 'utf8'));
       state.owner = {
-        pid: 3_999_950,
+        pid: 3_999_950, // `cutShort`'s
         children: [{pid: 3_999_808, kind: 'watch', target: MARK}],
       };
       writeFileSync(statePath, JSON.stringify(state));
@@ -617,7 +735,10 @@ describe('what the entries of S12.8 hold', () => {
       );
       const newThread = session.status().threadId as string;
       fake.teammateTurn(newThread, 'running');
-      await waitFor(() => of(bus.got, 'takeover').length === 2, 'taken');
+      await waitFor(
+        () => of(bus.got, 'takeover').some((e) => e.by === 'other'),
+        'pi’s turn taken over',
+      );
       endRun(session, host);
       fake.teammateTurn(newThread, 'idle');
       await allSent(session, 'the run sent');
