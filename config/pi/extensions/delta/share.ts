@@ -71,7 +71,8 @@ function reason(message: string | undefined): string {
 
 /** `text`, ending with a full stop unless it ends a sentence already. */
 function sentence(text: string): string {
-  return /[.!?]$/.test(text) ? text : `${text}.`;
+  const trimmed = text.trimEnd();
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
 /** The thread a command is about, as the command has learned it. */
@@ -255,7 +256,9 @@ export function noThreadMade(
     ? 'Could not create the Delta thread.'
     : host.offline() && error.retryable
       ? `Delta can't be reached (${reason(error.message)}). This session still has no thread.`
-      : sentence(`${error.message}${error.fix ? `. ${error.fix}` : ''}`);
+      : [error.message, ...(error.fix ? [error.fix] : [])]
+          .map(sentence)
+          .join(' ');
   const org = host.newThreadVisibility() === 'organization';
   const saved = `A thread this session creates from now on will be ${org ? 'visible to your organization' : 'private'}; it may create one without /delta share being run again.${org ? ' /delta unshare chooses private instead.' : ''}`;
   if (target.kind !== 'emails') return {ok: false, message: `${why} ${saved}`};

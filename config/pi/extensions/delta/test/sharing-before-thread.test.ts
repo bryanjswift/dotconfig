@@ -364,6 +364,19 @@ describe('/delta share before the session has a thread', () => {
         `Delta can't be reached (thread create: disconnected). This session still has no thread. ${saved('private')}`,
       );
     }));
+
+  it("that Delta refuses gives delta's reason as it ends, without a full stop added after other punctuation (S8.10)", () =>
+    withFake(async (fake, sessions) => {
+      const {session} = await start(fake, sessions, 'private');
+      await waitFor(() => session.status().connection === 'idle', 'idle');
+      failing(session, 'threadCreate', 'Not allowed! ', false);
+      const result = await slash(session, 'share private');
+      assert.equal(result.ok, false);
+      assert.equal(
+        result.message,
+        `thread create: Not allowed! ${saved('private')}`,
+      );
+    }));
 });
 
 /** The session's `delta` command `name` fails with `message`. */
