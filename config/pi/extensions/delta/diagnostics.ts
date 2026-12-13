@@ -668,8 +668,8 @@ export class DiagnosticLog {
   }
 
   /**
-   * A turn taken over: this session's run `turn`, when `when` holds, or
-   * this session's turn `turn`, taken by somebody else (S12.8).
+   * This session's run `turn` starting, when `when` holds, or this
+   * session's turn `turn`, taken over by somebody else (S12.8).
    */
   takeover(by: 'self' | 'other', turn: number, when = () => true): void {
     quietly(() => {
@@ -679,7 +679,7 @@ export class DiagnosticLog {
 
   /**
    * Records recorded again in a new turn: the journal holds `records` from
-   * `from` on, and `marked` records were marked to be recorded again.
+   * `from` on; it took up `marked` records marked to be recorded again.
    */
   rerecord(from: number, records: unknown[], marked: number): void {
     quietly(() => {

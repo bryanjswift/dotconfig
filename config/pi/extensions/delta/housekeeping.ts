@@ -181,12 +181,12 @@ async function waitGone(
 /**
  * How the children of dead owners that `stopOrphans` was given ended: how
  * many it was given (`found`); how many had already exited or had this
- * process's PID (`exited`), were another program by then (`notDelta`) or
- * couldn't be checked (`unknown`); and of those it signalled, how many
- * exited after SIGTERM (`stopped`), after SIGKILL (`killed`), or not while
- * it waited (`running`), also when shutdown ended the wait. One it hadn't
- * checked or signalled before shutdown is in `found` alone. What a child
- * started itself (a wrapper script's `delta`) isn't counted.
+ * process's PID (`exited`), were no longer the `delta` process the session
+ * had started (`notDelta`) or couldn't be checked (`unknown`); and of those
+ * it signalled, how many exited after SIGTERM (`stopped`), after SIGKILL
+ * (`killed`), or not while it waited (`running`). When shutdown ends it
+ * early, every count but `found` covers only the children it got to. What a
+ * child started itself (a wrapper script's `delta`) isn't counted.
  */
 export interface OrphanEnds {
   found: number;

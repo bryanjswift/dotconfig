@@ -455,17 +455,16 @@ When requirements conflict, the earlier one wins.
   handles where it happens in another way isn't noted. Nor is one noted by
   where it was caught when that is before the log begins, which is once the
   session holds its lock and has read its journal and saved state, before
-  it closes a turn that a crashed process left open. When opening the
-  session fails after that, the log isn't closed: it keeps listening for
-  pi's exit until then, as the session's lock stays held. A change in the
-  number of records alone isn't noted; the numbers are given with each
-  change that is. A recorded subagent's entries are in the log of the
-  session that started it, marked as its, until that session's controller
-  shuts down. Only the pi process that holds the session (S3.4) writes its
-  log, and nothing is written to it once that process has released the
-  session. `/delta status` says where the log is, or that it is off. An
-  entry is written a moment after what it describes, so the entries of the
-  last moment can be missing when pi is killed.
+  it closes a turn that a crashed process left open. When opening the session
+  fails after that, that failure doesn't close the log: it goes on listening
+  for pi's exit. A change in the number of records alone isn't noted; the
+  numbers are given with each change that is. A recorded subagent's entries
+  are in the log of the session that started it, marked as its, until that
+  session's controller shuts down. Only the pi process that holds the session
+  (S3.4) writes its log, and nothing is written to it once that process has
+  released the session. `/delta status` says where the log is, or that it is
+  off. An entry is written a moment after what it describes, so the entries of
+  the last moment can be missing when pi is killed.
 - **S12.6** The diagnostic log holds nothing said in the session or the
   thread, and nothing of the checkout: no prompt, reply, thinking, tool call
   or result, title, session name, file content, file path in the checkout,
@@ -501,12 +500,17 @@ When requirements conflict, the earlier one wins.
     `thread append` kept failing in such a way (S6.2). Its count is of these
     failures since a watch last stayed up for `stableMs`, or since
     `/delta resume`. The wait before starting `thread watch` again (`watch`)
-    is noted after a watch exited, and after starting a new one failed, while
-    the session tries again rather than going offline or showing an error. Its
-    count is kept the same way. The wait before starting `thread append` again
-    (`send`) is noted when it exited and is started again after a wait. Its
-    count is of the exits since its last receipt. When Delta gave a time to
-    wait, that is the wait noted, as Delta gave it, also when it is longer
+    is noted when the session tries again after a watch exited, or after
+    starting a watch to replace one failed, rather than going offline or
+    showing an error. Its count is of the watches that exited while the
+    session was connected and using them, and of the failed starts of a watch
+    to replace one, since a watch last stayed up for `stableMs`, or since
+    `/delta resume`, whether or not the session tried again after each. The
+    wait before starting `thread append` again (`send`) is noted when, after
+    it exited, the session sets a wait longer than none before starting it
+    again. Its count is of the exits since the last receipt, or since the
+    session last connected if that is later. An entry that follows a time to
+    wait Delta gave has that time, as Delta gave it, also when it is longer
     than Node's timers can wait and the session waits only a moment. The mount
     notes each wait before it tries again by itself (`mount`). That follows
     `worktree mount` exiting, or a step before it starts, such as
@@ -514,7 +518,8 @@ When requirements conflict, the earlier one wins.
     failures since the session started that mount, or since it last stayed up
     for `stableMs`. The wait before the session starts file sync again after
     the mount gave up (`mount_restart`, S5.6) is noted too. Its count is of
-    the mounts that gave up since one was mounted, or since `/delta resume`.
+    the mounts that gave up in a way that can pass, since one was mounted, or
+    since `/delta resume`.
   - Waits that aren't noted: between the tries of a one-shot `delta` command;
     between the tries to start a watch when connecting and when a watch is
     replaced (its `process` entries show each start); before trying again to
@@ -529,54 +534,53 @@ When requirements conflict, the earlier one wins.
     to a new thread (`new_thread`). A wait still set when pi exits has no end
     in that process's entries. The `start` entry of the next controller to
     hold the session gives the sequence of the wait it finds saved.
-  - A turn taken over, by the sequence of pi's turn. One is noted as a run of
-    pi's starts (`self`), when the run isn't held by a pause and the latest
-    report of the thread's turn was of a turn running. A report counts only
-    while the watch that gave it runs, and not once that watch is being
-    replaced after a refusal. The session can't tell whose turn was running:
-    it may be pi's own last turn, which Delta hasn't reported ended yet. A run
-    a pause would have held is noted the same way when writing its start to
-    the journal failed. One is noted when somebody else takes over pi's run
-    (`other`), as the watch reports it or Delta refuses a record of it, while
-    the run is still going in pi. A turn of pi's taken over after its run
-    ended in pi isn't noted.
-  - Records recorded again in a new turn (S6.6), once the journal has been
-    rewritten and the state saved with it. The entry gives the sequence the
-    records now start from and how many records the journal holds from there.
-    It also gives how many records were marked to be recorded again. Those are
-    the records Delta refused, and the records handed to an earlier
-    `thread append` without a receipt in a turn Delta had ended, which Delta
-    may have stored. A rewrite that starts no new turn, such as one that only
-    drops the end of a turn that had ended, isn't noted. Nor is a rewrite when
-    saving the state with it failed.
+  - A run of pi's that may have taken over a turn, and a turn of pi's that
+    somebody else took over, by the sequence of pi's turn. A run of pi's is
+    noted (`self`) when it starts while the latest report of the thread's turn
+    was of a turn running, and the run isn't held by a pause. A report counts
+    until the session has seen the watch that gave it end, and not once that
+    watch is being replaced after a refusal. The session can't tell whose turn
+    was running: it may be pi's own last turn, which Delta hasn't reported
+    ended yet. A run a pause would have held is noted the same way when
+    writing its start to the journal failed. One is noted when somebody else
+    takes over pi's run (`other`), as the watch reports it or Delta refuses a
+    record of it, while the run is still going in pi. A turn of pi's taken
+    over after its run ended in pi isn't noted.
+  - Records recorded again in a new turn (S6.6), noted once the journal has
+    been rewritten. A rewrite that failed isn't noted. The entry gives the
+    sequence the records now start from and how many records the journal holds
+    from there. It also gives how many of the records marked to be recorded
+    again the rewrite took up. Records are marked when Delta refuses them, and
+    some as a precaution when they were handed to an earlier `thread append`
+    without a receipt in a turn Delta had ended.
   - Each move to a new thread (S6.7), with the new generation's number and
     why: records were missing from the journal (`journal_lost`), Delta has
     more of the session than its saved state says was sent (`state_lost`), or
     Delta reported a sequence gap (`sequence_gap`).
   - `/delta pause` when it pauses the session (`asked`). A pause asked for and
-    not yet in effect when pi exits is saved, and the next controller's
-    `start` entry shows the session `paused`. The pause taking effect
-    (`takes_effect`, S9.3), at once or when pi's run ends. Sending stopped by
-    the pause (`sending_stopped`), also when sending had already stopped for
-    another reason, such as a journal that can't be written. It gives how many
-    records that could be sent were left unsent, as the pause last counted
-    them: as it began, or at the last receipt while it waited. That is more
-    than none only when its time limit ran out or no connection could send
-    them. A pause ended by `/delta resume` or pi's exit before it stopped
-    sending has no `sending_stopped`. `/delta resume` in a session that holds
-    its lock (`resumed`), with whether a pause had been asked for, whether or
-    not it had taken effect.
+    not yet in effect when pi exits is in the state the session saves, and the
+    next controller's `start` entry shows `paused` when it loads that state.
+    The pause taking effect (`takes_effect`, S9.3), at once or when pi's run
+    ends. Sending stopped by the pause (`sending_stopped`), also when sending
+    had already stopped for another reason, such as a journal that can't be
+    written. It gives how many records that could be sent were left unsent, as
+    the pause last counted them. That is more than none only when its time
+    limit ran out or no connection could send them. A pause ended by
+    `/delta resume` or pi's exit before it stopped sending has no
+    `sending_stopped`. `/delta resume` in a session that holds its lock
+    (`resumed`), with whether a pause had been asked for, whether or not it
+    had taken effect.
   - The children a pi process that ended left running (S13.3), as the session
     looks for them when it starts. It notes those of this session and those of
     the other sessions in the state directory, in one entry each when it found
     at least one. The entry gives how many it found and how many had already
-    exited or now had this pi's process ID. It gives how many were another
-    program by then, and how many couldn't be checked. Of those it signalled,
-    it gives how many exited after `SIGTERM`, how many after `SIGKILL`, and
-    how many it didn't see exit before it stopped waiting, also when pi's exit
-    ended the wait. One it hadn't checked or signalled when pi began to exit
-    counts as found alone. When pi exits while the session is still looking,
-    nothing is noted.
+    exited or now had this pi's process ID. It gives how many were no longer
+    the `delta` process the session had started, and how many couldn't be
+    checked. Of those it signalled, it gives how many exited after `SIGTERM`,
+    how many after `SIGKILL`, and how many it didn't see exit while it waited.
+    When pi exits while the session is still looking, an entry may or may not
+    be noted, and one that is noted counts under anything but `found` only the
+    children the session got to.
 
 ## 13. Not getting in the way
 
