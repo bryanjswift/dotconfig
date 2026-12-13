@@ -264,7 +264,7 @@ describe('a subagent’s records are not lost', () => {
       await childDone(parent);
       const childThread = fake.threadOf('child-gen');
       // biome-ignore lint/suspicious/noExplicitAny: forcing a new generation
-      (parent.session as any).restartInNewGeneration('a test asks for it');
+      (parent.session as any).restartInNewGeneration('sequence_gap');
       await waitFor(() => {
         const st = parent.session.status();
         return (
@@ -317,7 +317,7 @@ describe('a subagent’s records are not lost', () => {
       // biome-ignore lint/suspicious/noExplicitAny: a crash right after the generation starts
       const session = entryOf(parent, 'child-1')?.session as any;
       await session.teardownNow();
-      session.startGenerationNow('a test asks for it');
+      session.startGenerationNow('sequence_gap');
       const saved = stateFile(fake, 'child-1') as {
         generation: number;
         child: {id?: string; worktree?: string; parentThread?: string};

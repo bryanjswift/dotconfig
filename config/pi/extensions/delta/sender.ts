@@ -51,6 +51,11 @@ export interface SenderHooks {
    * after any of the hooks above. Not called after `stop()`.
    */
   onHalted(): void;
+  /**
+   * A restart of `thread append` waits `delayMs`, after `attempt` failures
+   * in a row. Not called for a restart without a wait.
+   */
+  onRetry?(delayMs: number, attempt: number): void;
 }
 
 export interface SenderTiming {
@@ -290,6 +295,7 @@ export class Sender {
 
   private scheduleRestart(delayMs: number): void {
     if (this.stopping) return;
+    if (delayMs > 0) this.hooks.onRetry?.(delayMs, this.failures);
     clearTimeout(this.restartTimer);
     this.restartTimer = setTimeout(() => {
       this.restartTimer = undefined;
