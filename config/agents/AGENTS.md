@@ -21,6 +21,10 @@ reader needs in order to act. Take extra care with decisions marked as open
 to revisiting. Commit messages are the exception: they explain their own
 reasons, because they're read alone in the log.
 
+## Tickets
+
+Before writing or changing a ticket, read `~/.agents/guidance/tickets.md`.
+
 ## Work plans
 
 A work plan is an outline of steps toward its objective, ordered so each step
