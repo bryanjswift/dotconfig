@@ -48,7 +48,7 @@ export function holdCli(
  */
 export async function moveToNewThread(session: DeltaSession): Promise<string> {
   const before = session.status();
-  inside(session).restartInNewGeneration('a test moved it');
+  inside(session).restartInNewGeneration('sequence_gap');
   await waitFor(() => {
     const now = session.status();
     return (
