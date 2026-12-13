@@ -44,6 +44,11 @@ message, read `~/.agents/guidance/commits.md`.
 Before writing or changing tests, or reading test results, read
 `~/.agents/guidance/testing.md`.
 
+## moon
+
+Before running or changing a task in a project with a `.moon/` folder, read
+`~/.agents/guidance/moon.md`.
+
 ## Agent guidance
 
 Before writing or changing agent guidance (an `AGENTS.md`, `CLAUDE.md` or
