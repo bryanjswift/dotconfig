@@ -13,5 +13,18 @@
       "S14.5",
       "S14.8"
     ]
+  },
+  "ack": {
+    "config/pi/extensions/delta/test/fake-delta.mjs": "8046058380dd0338",
+    "config/pi/extensions/delta/test/other-people.test.ts": "dbdf95a8084e0b63",
+    "config/pi/extensions/delta/test/processes.test.ts": "1f65d17c8554bea7",
+    "config/pi/extensions/delta/test/recording.test.ts": "499645ee441f4236",
+    "config/pi/extensions/delta/test/switches.ts": "88025895de3fc2a1",
+    "config/pi/extensions/delta/test/unshare.test.ts": "b09293017af19493"
+  },
+  "review": {
+    "head": "ffe27a84b2dc962a3ec1eb69b2066512d37d9617",
+    "by": "GPT 6.2 Sol, three times, reading without running: at high reasoning effort on the whole change, then at medium effort on the commits made after it, then at medium effort on the last commit, which is this head. The author was Claude Opus 5.5. The integrator, Claude Fable 5.2, read every change to the stand-in and its switches, checked that the four existing test files only gained tests, and wrote the last commit.",
+    "summary": "The first review found no existing test changed and the new entry-point helper driving the real code, and found tests that could pass without checking what their titles say: a control for S7.7 that looked somewhere other than where the absence was asserted, an absence in S14.6 sampled before anything could have been sent, a pause in S14.8 whose work the resume cancelled, an earlier history in S14.4 created after the extension loaded, and smaller gaps in S5.7, S7.2, S13.4, S14.1 and S14.2. The author changed each, added a second stand-in switch that shows a producer its own records so that S7.7's control and case differ only in that switch, and ran each changed test against a deliberate break. The second review confirmed those changes and found four smaller gaps, which the integrator closed: the order of S14.1's control prompts, the outer call's output in the records for S14.2, a pause barrier in S14.6 and S14.8 that waits for the pause's teardown, and relative paths without a leading dot in S5.7. The third review confirmed all four and found nothing weakened. The reviews also faulted wording in the description, which is corrected, and in commit messages, which the merge commit corrects. Accepted as they are and listed in the description under what each test doesn't cover: S5.7 searches the records the stand-in kept, not the bytes written; S7.6 has no idle case; S8.7 checks the message the controller returns; S13.4 identifies a mount by its checkout and does not compare process IDs across the next session's own restarts; S14.4 has no break that only the new order catches; S14.6 cannot rule out a session that marks records held and still sends them; and the finer cases listed for S14.3, S14.5 and S14.8. Not verified by the reviews: the author's runs against deliberate breaks, which were made in scratch copies."
   }
 }
