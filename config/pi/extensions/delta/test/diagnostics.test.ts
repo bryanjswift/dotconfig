@@ -22,18 +22,14 @@ import path from 'node:path';
 import {after, describe, it} from 'node:test';
 import {createEventBus} from '@earendil-works/pi-coding-agent';
 import {defaultConfig, loadConfig} from '../config.ts';
-import {
-  CHANNEL,
-  DiagnosticLog,
-  type Entry,
-  type EventSink,
-} from '../diagnostics.ts';
+import {DiagnosticLog, type Entry, type EventSink} from '../diagnostics.ts';
 import {detectCheckout} from '../git.ts';
 import {removeStaleJournals} from '../housekeeping.ts';
 import type {DeltaSession} from '../session.ts';
 import {runDeltaCommand, type SlashUI} from '../slash.ts';
 import {SessionStore} from '../store.ts';
 import {
+  CHANNEL,
   entries,
   label,
   listing,

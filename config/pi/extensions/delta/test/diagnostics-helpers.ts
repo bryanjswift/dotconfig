@@ -4,8 +4,15 @@
 
 import {readFileSync} from 'node:fs';
 import path from 'node:path';
-import {CHANNEL, type Entry, type EventSink} from '../diagnostics.ts';
+import type {Entry, EventSink} from '../diagnostics.ts';
 import type {FakeDelta} from './helpers.ts';
+
+/**
+ * The event bus channel of the log's entries (S12.7). Written out here
+ * rather than imported, so that the tests of a whole session can run, and
+ * fail, against code that has no diagnostic log.
+ */
+export const CHANNEL = 'delta:diagnostics';
 
 /** The log's file, and the part before it. */
 export function logFiles(fake: FakeDelta, sessionId = 'session-1') {
