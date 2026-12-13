@@ -488,9 +488,11 @@ say that they exist.
   shows nothing new.
 - **L15.2** A streamed update that was sent just before a crash stays in the
   thread although pi never stored that message.
-- **L15.3** Delta has no way to start a turn only if none is running. A
-  teammate who starts a turn in the instant after the extension saw the thread
-  idle can have it taken over by whatever was waiting under S6.6.
+- **L15.3** Delta has no way to start a turn only if none is running. The
+  extension hands over whatever was waiting under S6.6 when the last report
+  it has says that no turn is running. A turn that a teammate starts before
+  Delta has processed what was handed over, and that Delta hadn't reported
+  to the extension when it handed it over, is taken over.
 - **L15.4** If a later turn had already been handed to Delta before pi
   exited, content recorded again under S6.5 appears after it, out of order.
 - **L15.5** Delta credits an edit to every tool call that was running when it
@@ -604,12 +606,24 @@ Kept current until empty. As of 2026-12-12:
   start from half a second when the session hasn't had to reconnect in
   that time. Seen only with a stand-in whose watch exits that way.
 - **S6.6** What waits for a teammate's turn can take over a turn that
-  Delta had already reported. A report that no turn is running ends the
-  wait. While the session is still waiting for the receipts of what it
-  handed to Delta before, what waited isn't handed yet, and a report in
-  that time that somebody else's turn is running doesn't make it wait
-  again: once the receipts arrive it is handed and takes that turn over.
-  Seen only with a stand-in that holds a receipt back.
+  Delta had already reported to the session. At times the session hands
+  nothing more to Delta until what it handed before has its receipts, so
+  that what Delta refused can be recorded again ahead of the rest (S6.5).
+  If the wait for a teammate's turn ends in that time, because Delta
+  reports that no turn is running or had last reported so, what waited
+  still isn't handed, and a report that somebody else's turn is running
+  doesn't make it wait again. Unless a new wait is set when the receipts
+  arrive, it is then handed and takes that turn over. Seen only with a
+  stand-in that holds a receipt back.
+- **S6.6** The session can wait for a turn of its own. When Delta rejects
+  the record that ends a turn, the session puts another such record after
+  everything recorded since. If a later turn that has ended in pi is among
+  that, and Delta's report that the first turn is running has reached the
+  session when `thread append` starts again, the later turn waits under
+  S6.6 for the first to end, and the record that would end it waits behind
+  the later turn. Nothing more is sent until a new run in pi takes the
+  thread over, or somebody else's turn does and then ends. Found by
+  reading the code; no test shows it.
 - **S12.1** When `thread watch` keeps exiting right after it becomes
   ready, the footer can show the session as syncing for a moment each time
   the watch comes back, between showing it not connected: when the session
