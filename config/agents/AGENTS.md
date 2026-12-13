@@ -21,6 +21,15 @@ reader needs in order to act. Take extra care with decisions marked as open
 to revisiting. Commit messages are the exception: they explain their own
 reasons, because they're read alone in the log.
 
+## Work plans
+
+A work plan is an outline of steps toward its objective, ordered so each step
+depends only on the steps before it, never on a later one. When the work
+produces commits, each step is one logical change, committed on its own. The
+outline guides the work: when the work shows a better order or split, change
+it and tell me what changed. Ask first when the change would add or drop work
+toward the objective, or when the plan, or where it's recorded, says to ask.
+
 ## Agent guidance
 
 Before writing or changing agent guidance (an `AGENTS.md`, `CLAUDE.md` or
