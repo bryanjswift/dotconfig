@@ -5,5 +5,10 @@
   "require": {
     "failsOnBase": true,
     "covers": ["S12.8"]
+  },
+  "waive": {
+    "spec": {
+      "S12.5": "The sentence on where the log begins is reworded because the log now begins earlier: once the session holds its lock and has read its journal and saved state, before it closes a turn that a crashed process left open, where it began after that. An error caught while that turn is being closed is now noted by where it was caught. The requirement promises more than before, not less."
+    }
   }
 }
