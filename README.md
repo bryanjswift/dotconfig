@@ -103,8 +103,9 @@ if `.bash_login` doesn't already exist.
     echo "[include]" > ~/.gitconfig
     # Source the gitconfig file from dotfiles
     echo "  path = Documents/code/dotconfig/config/gitconfig" >> ~/.gitconfig
-    # Copy a global gitignore file into place
-    cp ~/Documents/code/dotconfig/config/gitignore ~/.gitignore
+    # Link the global gitignore file to where git reads it
+    mkdir -p ~/.config/git
+    ln -s ~/Documents/code/dotconfig/config/gitignore ~/.config/git/ignore
 
 ## coding agents
 
