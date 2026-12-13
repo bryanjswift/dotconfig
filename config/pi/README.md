@@ -32,9 +32,11 @@ The examples below assume this repository is checked out at
   agento11y-pi's, under the same rules for whether metrics are sent at all,
   with a request time of its own and tags worked out when its pipeline is
   made; in a pi where no entry arrives it starts nothing. Its header
-  comment explains what it records and when it sends, and its `METRICS`
-  table lists the metrics. It sends through the shared agento11y code
-  described under [Telemetry](#telemetry).
+  comment explains what it records and when it sends, its `METRICS` table
+  lists the metrics, and `check-delta-telemetry.mjs` in the
+  `pi-subagent-telemetry` skill checks what it sends against a receiver on
+  this machine. It sends through the shared agento11y code described under
+  [Telemetry](#telemetry).
 - `lmstudio.ts` adds the `lmstudio` provider for LM Studio on
   `ncase.home.arpa:1234`, listing the models currently loaded there. Its
   header comment explains the host name and the request settings it relies
