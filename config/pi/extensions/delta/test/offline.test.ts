@@ -147,7 +147,7 @@ interface Decision {
   /**
    * The wait it decided on: for a restart, the one its timing gives the
    * failure's count, `retryBaseMs` doubling up to `retryMaxMs`; for a
-   * reconnect, the one it set as `nextConnectAt`, read on its own clock.
+   * reconnect, the one it set as its schedule's `at`, read on its own clock.
    */
   wait: number;
   /** The `setTimeout` call whose handle it kept for that wait. */
@@ -187,11 +187,12 @@ function sessionClock() {
 const FIELDS = [
   'watchFailures',
   'watchRestartTimer',
-  'nextConnectAt',
-  'reconnectTimer',
   'connectQueued',
   'opChain',
 ];
+
+/** Its reconnect schedule's fields it reads (`reconnect.ts`), checked too. */
+const RECONNECT_FIELDS = ['at', 'timer'];
 
 /** How long `followWatchExits` waits for the last try and its watch. */
 const LAST_TRY_MS = 30_000;
@@ -205,7 +206,7 @@ const LAST_TRY_MS = 30_000;
  * start:
  *
  * - Each decision is the handle the session keeps of the timer for its
- *   wait (`watchRestartTimer`, `reconnectTimer`), with the `setTimeout`
+ *   wait (`watchRestartTimer`, its schedule's `timer`), with the `setTimeout`
  *   call that made it (`recordTimers`).
  * - Its `delta` is a `cli` that sees each `auth status`, by which the
  *   helper knows a try to reconnect has got as far as sign-in, and each
@@ -310,6 +311,12 @@ async function followWatchExits(
     for (const name of FIELDS) {
       assert.ok(Object.hasOwn(s, name), `the session has no ${name}`);
     }
+    for (const name of RECONNECT_FIELDS) {
+      assert.ok(
+        Object.hasOwn(s.reconnect, name),
+        `the schedule has no ${name}`,
+      );
+    }
     const count = {restart: 0, reconnect: 0};
     const decided = (kind: Decision['kind'], handle: unknown) => {
       const n = s.watchFailures as number;
@@ -320,7 +327,7 @@ async function followWatchExits(
         wait:
           kind === 'restart'
             ? Math.min(timing.retryMaxMs, timing.retryBaseMs * 2 ** (n - 1))
-            : (s.nextConnectAt as number) - clock.last,
+            : (s.reconnect.at as number) - clock.last,
         timer,
         shown: session.status().connection,
         queued: undefined,
@@ -339,12 +346,12 @@ async function followWatchExits(
           kind === 'reconnect' ? s.connectQueued === true : s.opChain !== chain;
       };
     };
-    for (const [name, kind] of [
-      ['watchRestartTimer', 'restart'],
-      ['reconnectTimer', 'reconnect'],
+    for (const [owner, name, kind] of [
+      [s, 'watchRestartTimer', 'restart'],
+      [s.reconnect, 'timer', 'reconnect'],
     ] as const) {
-      let value: unknown = s[name];
-      Object.defineProperty(s, name, {
+      let value: unknown = owner[name];
+      Object.defineProperty(owner, name, {
         configurable: true,
         enumerable: true,
         get: () => value,
@@ -661,7 +668,11 @@ describe('a failure that can pass by itself never needs the user', () => {
           timing: {...FAST_TIMING, reconnectMaxMs: 60_000, retryMaxMs: 60_000},
         });
         const s = inside(session);
-        for (const name of ['reconnectTimer', 'connectQueued']) {
+        assert.ok(
+          Object.hasOwn(s.reconnect, 'timer'),
+          'the schedule has no timer',
+        );
+        for (const name of ['connectQueued']) {
           assert.ok(Object.hasOwn(s, name), `the session has no ${name}`);
         }
         await connected(session);
@@ -672,12 +683,12 @@ describe('a failure that can pass by itself never needs the user', () => {
           () =>
             session.status().connection === 'offline' &&
             !s.store.drained &&
-            s.reconnectTimer !== undefined &&
+            s.reconnect.timer !== undefined &&
             !s.connectQueued,
           'a try to reconnect waiting for its timer',
           MANY_STARTS_MS,
         );
-        const waiting = calls.get(s.reconnectTimer);
+        const waiting = calls.get(s.reconnect.timer);
         // Each `connect()` the resume makes, which queues a try to connect.
         let connects = 0;
         const connect = session.connect.bind(session);
