@@ -1,0 +1,15 @@
+{
+  "issue": 13,
+  "title": "Make the connection state explicit",
+  "note": "This is the contract for the first step, which the proposal on the issue calls step A: the rules that combine the session's state fields move into pure functions in a new connection.ts, and nothing the extension does changes. Every field, write, refresh and callback stays where it is in session.ts. Section 16 of SPEC.md gains entries for three divergences the description of the state found; none is fixed here. The integrator's rulings on the proposal are a comment on the issue.",
+  "require": {
+    "maxLines": {
+      "session.ts": 3633
+    }
+  },
+  "waive": {
+    "spec": {
+      "16:added": "Describing the connection state as the code has it found three places where what the session shows disagrees with a requirement: a journal failure whose error is cleared when a paused session starts, the same error cleared while the session connects, and a paused share that fails and leaves the status saying pi keeps trying. Each is from reading the code, is unlikely in real use and has its own issue (88 for the first two, 89 for the third). Section 16 lists what the code doesn't yet do, so they are added; this step fixes none of them."
+    }
+  }
+}
