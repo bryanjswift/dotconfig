@@ -365,8 +365,10 @@ describe('what else is sent', () => {
       }
       // No argument that is a path names a place outside the checkout, once
       // `..` is resolved (a relative one from the checkout, where `delta`
-      // runs).
-      const paths = (a: string) => path.isAbsolute(a) || a.startsWith('.');
+      // runs). Taken as a path: an absolute one, one that starts with a dot,
+      // and any other that has a separator in it.
+      const paths = (a: string) =>
+        path.isAbsolute(a) || a.startsWith('.') || a.includes(path.sep);
       for (const arg of calls.flat().filter(paths)) {
         const at = path.resolve(root, arg);
         assert.ok(at === root || at.startsWith(`${root}${path.sep}`), arg);

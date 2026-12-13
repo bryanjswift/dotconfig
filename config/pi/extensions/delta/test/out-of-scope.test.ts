@@ -49,7 +49,8 @@ function runFake(fake: FakeDelta, args: string[]): void {
 
 /**
  * The records after the user message `first` and before the user message
- * `last`; it fails if either isn't there.
+ * `last`; it fails if either isn't there, or if `last` doesn't come after
+ * `first`.
  */
 function between(list: DeltaRecord[], first: string, last: string) {
   const at = (said: string) => {
@@ -61,18 +62,24 @@ function between(list: DeltaRecord[], first: string, last: string) {
     assert.ok(i >= 0, `${said} is not recorded: ${text(list)}`);
     return i;
   };
-  return list.slice(at(first) + 1, at(last));
+  const from = at(first);
+  const to = at(last);
+  assert.ok(from < to, `${last} is not after ${first}: ${text(list)}`);
+  return list.slice(from + 1, to);
 }
 
 /**
- * Waits until the pause has taken effect: the session says it is paused,
- * with nothing of the pause still to do, and no `thread append` runs.
+ * Waits until the pause has taken effect and its work is done: the session
+ * says it is paused and not waiting for a run, shows its connection as
+ * paused, which it does once the pause's teardown has returned, and no
+ * `thread append` runs.
  */
 const pausedNow = (fake: FakeDelta, session: DeltaSession) =>
   waitFor(
     () =>
       session.status().paused &&
       !session.status().pausePending &&
+      session.status().connection === 'paused' &&
       !fake.state().pids.append.some(alive),
     'the pause in effect',
   );
@@ -188,6 +195,7 @@ describe('what pi gives the extension that it leaves out', () => {
         .map((r) => (r.update as {toolCallId?: string}).toolCallId);
       assert.ok(called.length > 0, text(records(fake)));
       assert.deepEqual([...new Set(called)], ['outer']);
+      assert.match(text(records(fake)), /outer-output-14-2/);
       const calls = fake.shown().filter((i) => i.kind === 'tool_call');
       assert.deepEqual(
         calls.map((i) => [i.id, i.status, i.output]),
