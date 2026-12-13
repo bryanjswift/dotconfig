@@ -617,13 +617,14 @@ Kept current until empty. As of 2026-12-12:
   receipt back.
 - **S6.6** The session can wait for a turn of its own. The first time
   Delta rejects the record that ends a turn, the session puts another such
-  record after everything recorded since. If a later turn that has ended in pi is among
-  that, and Delta's report that the first turn is running has reached the
-  session when `thread append` starts again, the later turn waits under
-  S6.6 for the first to end, and the record that would end it waits behind
-  the later turn. Neither the later turn nor anything after it is sent
-  until a new run in pi takes the thread over, or somebody else's turn
-  does and then ends. Found by reading the code; no test shows it.
+  record after everything recorded since. If a later turn that has ended
+  in pi is among that, and Delta's report that the first turn is running
+  has reached the session when `thread append` starts again, the later
+  turn waits under S6.6 for the first to end, and the record that would
+  end it waits behind the later turn. Neither the later turn nor anything
+  after it is sent until a new run in pi takes the thread over, or
+  somebody else's turn does and then ends. Found by reading the code; no
+  test shows it.
 - **S12.1** When `thread watch` keeps exiting right after it becomes
   ready, the footer can show the session as syncing for a moment each time
   the watch comes back, between showing it not connected: when the session
