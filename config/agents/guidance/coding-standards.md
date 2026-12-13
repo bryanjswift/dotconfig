@@ -29,6 +29,10 @@ the one place they can't drift from.
 - When a helper resembles a library function but accepts more, say so in its
   name.
 - Name a fixed value with its unit when it has one: `REQUEST_TIMEOUT_MS`.
+- When the project has a glossary, name its domain concepts with the
+  glossary's terms, in identifiers, test names, error messages and docs. A
+  synonym the glossary lists to avoid is avoided only for that concept. When
+  a concept has no term in the glossary, raise it rather than inventing one.
 - Choose words whose usual meaning matches the behaviour. `withTimeout`
   usually rejects when time runs out; `yield` means generators or giving the
   event loop a turn; `with…` and `apply…` suggest the work itself changes;
