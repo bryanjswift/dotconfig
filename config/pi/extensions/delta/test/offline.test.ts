@@ -655,18 +655,54 @@ describe('a failure that can pass by itself never needs the user', () => {
     }));
 
   it('tries again at once on /delta resume (S9.4)', () =>
-    withFake(async (fake, sessions) => {
-      const {session, host} = privateSession(fake, sessions, {
-        timing: {...FAST_TIMING, reconnectMaxMs: 60_000, retryMaxMs: 60_000},
-      });
-      await connected(session);
-      fake.script({offline: true});
-      simpleRun(session, host, 'a question', 'offline answer');
-      await sleep(2500);
-      fake.script({});
-      const asked = Date.now();
-      session.resume();
-      await drained(session);
-      assert.ok(Date.now() - asked < 2000, `${Date.now() - asked} ms`);
-    }));
+    withFake((fake, sessions) =>
+      recordTimers(async (calls) => {
+        const {session, host} = privateSession(fake, sessions, {
+          timing: {...FAST_TIMING, reconnectMaxMs: 60_000, retryMaxMs: 60_000},
+        });
+        const s = inside(session);
+        for (const name of ['reconnectTimer', 'connectQueued']) {
+          assert.ok(Object.hasOwn(s, name), `the session has no ${name}`);
+        }
+        await connected(session);
+        fake.script({offline: true});
+        simpleRun(session, host, 'a question', 'offline answer');
+        // Offline with the run unsent, and the next try waiting for its timer.
+        await waitFor(
+          () =>
+            session.status().connection === 'offline' &&
+            !s.store.drained &&
+            s.reconnectTimer !== undefined &&
+            !s.connectQueued,
+          'a try to reconnect waiting for its timer',
+          MANY_STARTS_MS,
+        );
+        const waiting = calls.get(s.reconnectTimer);
+        // Each `connect()` the resume makes, which queues a try to connect.
+        let connects = 0;
+        const connect = session.connect.bind(session);
+        s.connect = () => {
+          connects++;
+          return connect();
+        };
+        fake.script({});
+        session.resume();
+        // Read as `resume()` returns, before anything else can run: the try
+        // that was waiting for its timer is called off, and a try to
+        // connect is queued, by `connect()` or as `maybeConnect` queues one.
+        assert.ok(waiting, 'the waiting try has no recorded timer');
+        assert.equal(waiting.cleared, true, 'the waiting try was not cleared');
+        assert.ok(
+          connects > 0 || s.connectQueued === true,
+          'no try to connect queued by the resume',
+        );
+        // And the session then sends what waited, whether or not that first
+        // try succeeds; a try that fails rightly leads to another.
+        await waitFor(
+          () => session.status().connection === 'connected' && s.store.drained,
+          'drained',
+          MANY_STARTS_MS,
+        );
+      }),
+    ));
 });

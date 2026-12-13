@@ -1161,6 +1161,18 @@ function show(t, k, u) {
   }
 }
 
+/** Whether Delta recorded an update to tool call `id` from this producer. */
+function callRecorded(source, externalId, id) {
+  if (id === undefined) return false;
+  const p = norm(readState()).producers[key(source, externalId)];
+  return (p?.records ?? []).some(
+    (r) =>
+      r.disposition === 'recorded' &&
+      r.update?.sessionUpdate === 'tool_call_update' &&
+      r.update.toolCallId === id,
+  );
+}
+
 async function append() {
   const source = flag('--source');
   const externalId = flag('--external-id');
@@ -1201,6 +1213,9 @@ async function append() {
     await whileHeld('receiptsHeld');
     if (answered >= (script().receiptsHeldAfter ?? Infinity)) {
       await whileHeld('receiptsHeldAfter');
+    }
+    if (callRecorded(source, externalId, script().receiptsHeldAfterCall)) {
+      await whileHeld('receiptsHeldAfterCall');
     }
     const result = appendOne(line, source, externalId, threadId);
     if (result.error) fail(result.error);

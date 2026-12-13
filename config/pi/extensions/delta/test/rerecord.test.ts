@@ -10,6 +10,7 @@ import path from 'node:path';
 import {describe, it} from 'node:test';
 import type {DeltaSession} from '../session.ts';
 import {
+  alive,
   allSent,
   answer,
   assertComplete,
@@ -160,7 +161,7 @@ describe('a reply in flight when pi exited', () => {
     // any later turn (L15.1): the result can't be recorded, and trying stops.
     await withFake(async (fake, sessions) => {
       await cutShort(fake);
-      fake.script({receiptDelayMs: 30});
+      fake.script({receiptsHeldAfterCall: 'call-1'});
       const b = newSession(fake, {
         checkout: REPO_CHECKOUT(fake.root),
         pid: 3_999_952,
@@ -184,12 +185,25 @@ describe('a reply in flight when pi exited', () => {
         return result;
       };
       await waitFor(() => crashed, 'the crash after the call was stored');
-      await sleep(100);
+      // Every process the stand-in had registered, earlier sessions'
+      // included, gone before the script below lets go of the held result.
+      const {pids} = fake.state();
+      await waitFor(
+        () =>
+          [...pids.watch, ...pids.append, ...pids.mount].every(
+            (pid) => !alive(pid),
+          ),
+        'the crashed session’s delta processes gone',
+      );
       const turn = fake.producer('session-1')?.turn?.sequence as number;
       fake.supersede('session-1', turn);
       fake.script({});
       const {session} = privateSession(fake, sessions);
       await allSent(session, 'drained after the crash');
+      // Trying stops. This wait can't fail a right session: it gives a wrong
+      // one that keeps the refused result outside its queue and journal, and
+      // records it a moment later (the session has timers that try again),
+      // time to show it before the checks below.
       await sleep(300);
       assert.equal(session.status().queued, 0);
       const shown = fake.shown().map((i) => `${i.id}:${i.status ?? i.text}`);

@@ -513,9 +513,56 @@ exit 0
     return {cli, started, finished, childPid, cleanup};
   }
 
+  /**
+   * About how long `holdTimers` holds a timer while `ready()` stays false.
+   * A child that takes longer than that to start can fail the test.
+   */
+  const HOLD_MS = 120_000;
+
+  /**
+   * Until the function it returns is called, a timer set for `ms` runs its
+   * callback once it is due and either `ready()` is true or `HOLD_MS` has
+   * passed since it was set, checking every 5 ms after it is due; clearing
+   * it before then stops it. Other timers are left as they are.
+   */
+  function holdTimers(ms: number, ready: () => boolean): () => void {
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const cleared = new WeakSet<object>();
+    const set = (
+      callback: (...args: unknown[]) => void,
+      delay?: number,
+      ...args: unknown[]
+    ) => {
+      if (delay !== ms) return realSet(callback, delay, ...args);
+      const until = Date.now() + HOLD_MS;
+      const handle = realSet(function due() {
+        if (cleared.has(handle)) return;
+        if (ready() || Date.now() >= until) callback(...args);
+        else realSet(due, 5);
+      }, delay);
+      return handle;
+    };
+    globalThis.setTimeout = set as unknown as typeof setTimeout;
+    globalThis.clearTimeout = ((handle) => {
+      if (handle && typeof handle === 'object') cleared.add(handle);
+      realClear(handle);
+    }) as typeof clearTimeout;
+    return () => {
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+    };
+  }
+
   it('leaves no child of it running after a capture start times out (S13.3)', () =>
     withFake(async (fake) => {
       const w = wrapper(fake, 'start');
+      // The extension's code is unchanged; the test decides when the timers
+      // of its 300 ms limits may run: once they are due and the child has
+      // written its process id, which waits for `sh` and Node to start the
+      // child. After about `HOLD_MS` they run anyway, so that a child that
+      // never starts ends the test and doesn't hang it.
+      const release = holdTimers(300, () => (w.childPid() ?? 0) > 0);
       try {
         const capture = new EditCapture({
           cli: w.cli,
@@ -535,9 +582,10 @@ exit 0
         await capture.close();
         assert.ok(existsSync(w.started), 'the child ran');
         await waitFor(() => !alive(w.childPid() as number), 'the child killed');
-        await sleep(1400);
+        // Gone, so it can't write `finished` later.
         assert.ok(!existsSync(w.finished), 'the child went on running');
       } finally {
+        release();
         w.cleanup();
       }
     }));
