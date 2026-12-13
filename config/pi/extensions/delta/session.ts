@@ -2688,6 +2688,7 @@ export class DeltaSession {
     try {
       this.store.markFenced(sequence);
     } catch (err) {
+      this.log.caught('fence mark', err);
       this.unmarked.add(sequence);
       this.notifyOnce(
         'fence-mark',

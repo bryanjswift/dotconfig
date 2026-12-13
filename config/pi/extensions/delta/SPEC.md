@@ -442,8 +442,10 @@ When requirements conflict, the earlier one wins.
   refused because somebody else took over the turn, by its sequence and
   turn, and each record Delta rejected, by the error's code on
   `thread append`'s output; the steps of pi's exit and how long each took;
-  and each error the extension caught (S13.5), either where it was caught
-  or, when it becomes the error shown, with the state it caused. A change in
+  and the errors the extension caught (S13.5): where it reports an error of
+  its own or a failed write of its journal, by where that was, and when an
+  error becomes the error shown, with the state it caused. An error the
+  extension handles where it happens in another way isn't noted. A change in
   the number of records alone isn't noted; the numbers are given with each
   change that is. A recorded subagent's entries are in the log of the
   session that started it, marked as its, until that session's controller
