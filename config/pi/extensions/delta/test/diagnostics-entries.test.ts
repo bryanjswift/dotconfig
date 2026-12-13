@@ -64,8 +64,31 @@ const backoff = (attempt: number, max = FAST_TIMING.retryMaxMs) =>
  */
 type Ending = 'gone' | 'other' | 'unknown' | 'term' | 'kill' | 'never';
 
-/** The killed pi of `killedWith`, and of `cutShort`'s. */
-const KILLED_PIS = new Set([3_999_990, 3_999_950]);
+/** The killed pis of `killedWith`, of `cutShort` and of the precaution test. */
+const KILLED_PIS = new Set([3_999_990, 3_999_950, 3_999_953]);
+
+/** How long, on the timers' clock, a test waits for pi's exit to end. */
+const EXIT_BOUND_MS = 10_000;
+
+/**
+ * Settles as `p` does, or with `undefined` once `ms` have passed. Timers
+ * don't read `Date.now`, so this holds while a test stops that clock.
+ */
+function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(undefined), ms);
+    p.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
 
 /**
  * The system's process operations, except for the made-up PIDs of
@@ -357,7 +380,10 @@ describe('records recorded again', () => {
       fake.crash();
       fake.script({});
       const bus = recordingBus();
-      const {session} = privateSession(fake, sessions, {events: bus});
+      const {session} = privateSession(fake, sessions, {
+        events: bus,
+        processOps: forcedOps(new Map()),
+      });
       await allSent(session);
       await session.shutdown();
       // Delta answered `duplicate` to each: it refused none. The reply was
@@ -542,12 +568,12 @@ describe('/delta pause and /delta resume', () => {
       const unanswered = session.status().queued;
       assert.equal(session.pause().ok, true);
       await waitFor(() => session.status().connection === 'paused', 'paused');
-      await given();
+      fake.script({});
+      await session.shutdown();
       assert.deepEqual(
         of(bus.got, 'pause').filter((e) => e.event === 'sending_stopped'),
         [{event: 'sending_stopped', left: unanswered}],
       );
-      fake.script({});
     }));
 });
 
@@ -560,6 +586,7 @@ describe('the children of a killed pi', () => {
         [3_999_802, 'other'],
         [3_999_803, 'unknown'],
         [3_999_804, 'term'],
+        [3_999_810, 'term'],
         [3_999_805, 'kill'],
         [3_999_806, 'never'],
       ]);
@@ -575,11 +602,11 @@ describe('the children of a killed pi', () => {
       assert.deepEqual(of(bus.got, 'orphans'), [
         {
           of: 'own',
-          found: 7,
+          found: 8,
           exited: 2,
           notDelta: 1,
           unknown: 1,
-          stopped: 1,
+          stopped: 2,
           killed: 1,
           running: 1,
         },
@@ -594,7 +621,7 @@ describe('the children of a killed pi', () => {
       const forced = forcedOps(children);
       const signals: string[] = [];
       const realNow = Date.now;
-      let exiting: Promise<void> | undefined;
+      let exiting: Promise<{error?: unknown}> | undefined;
       const bus = recordingBus();
       const {session} = newSession(fake, {
         events: bus,
@@ -605,20 +632,36 @@ describe('the children of a killed pi', () => {
             forced.kill(pid, signal);
             if (pid !== child || signal !== 'SIGTERM') return;
             // pi exits once the child is signalled, and the clock stands
-            // still until then: the wait for SIGTERM to work can't run out
-            // before pi's exit ends it, however slow the machine.
+            // still until then, so the wait for SIGTERM to work can't run
+            // out first. A shutdown that ended the wait before it began
+            // would pass too.
             const now = realNow();
             Date.now = () => now;
-            exiting = session.shutdown();
+            exiting = session.shutdown().then(
+              () => ({}),
+              (error: unknown) => ({error}),
+            );
           },
         },
       });
+      let ended: {error?: unknown} | undefined;
       try {
         await waitFor(() => exiting !== undefined, 'the child signalled');
-        await exiting;
+        ended = await within(
+          exiting as Promise<{error?: unknown}>,
+          EXIT_BOUND_MS,
+        );
       } finally {
         Date.now = realNow;
       }
+      if (ended === undefined) {
+        // With the clock going again, the wait runs out by itself.
+        await within(exiting as Promise<{error?: unknown}>, EXIT_BOUND_MS);
+        assert.fail(
+          `pi’s exit didn’t end within ${EXIT_BOUND_MS} ms of the child’s SIGTERM`,
+        );
+      }
+      if (ended.error !== undefined) throw ended.error;
       assert.deepEqual(signals, ['SIGTERM']);
       assert.deepEqual(of(bus.got, 'orphans'), [
         {
@@ -728,16 +771,22 @@ describe('what the entries of S12.8 hold', () => {
       host.idle = false;
       session.onAgentStart();
       session.onMessageEnd({role: 'user', content: `${MARK} prompt`});
+      const run = s.store.state.openTurn?.sequence;
       const externalId = session.status().externalId as string;
       await waitFor(
         () => fake.producer(externalId)?.turn?.status === 'running',
         'pi’s turn running in Delta',
       );
+      await given();
+      const before = bus.got.length;
       const newThread = session.status().threadId as string;
       fake.teammateTurn(newThread, 'running');
       await waitFor(
-        () => of(bus.got, 'takeover').some((e) => e.by === 'other'),
-        'pi’s turn taken over',
+        () =>
+          of(bus.got.slice(before), 'takeover').some(
+            (e) => e.by === 'other' && e.turn === run,
+          ),
+        'this run taken over',
       );
       endRun(session, host);
       fake.teammateTurn(newThread, 'idle');
