@@ -574,12 +574,12 @@ When requirements conflict, the earlier one wins.
     exited or now had this pi's process ID. It gives how many had a command line
     that didn't match the `delta` binary now configured and the kind and target
     recorded for the child, and how many couldn't be checked. For the rest it
-    tries `SIGTERM` and then `SIGKILL`, and gives how many it saw gone after the
-    first, how many only after the second, and how many it didn't see exit
-    while it waited; one seen gone may have exited by itself. When pi exits
-    while the session is still looking, an entry may or may not be noted, and
-    one that is noted counts under anything but `found` only the children the
-    session got to.
+    tries `SIGTERM`, and for one it doesn't see gone in time it may then try
+    `SIGKILL`. It gives how many it saw gone after the first, how many only
+    after the second, and how many it didn't see exit while it waited; one
+    seen gone may have exited by itself. When pi exits while the session is
+    still looking, an entry may or may not be noted, and one that is noted
+    counts under anything but `found` only the children the session got to.
 
 ## 13. Not getting in the way
 
