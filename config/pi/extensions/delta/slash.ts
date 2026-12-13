@@ -276,20 +276,26 @@ function describeMode(s: StatusSnapshot): string {
 }
 
 /**
- * Who can see the thread. In a session whose mode shares with the
- * organization, a thread that is, or will be, private by the user's own
- * choice (`/delta unshare`, `/delta share private`) says so (S8.10). Not
- * "will be" while connecting: a thread being created then may have been
- * asked for before the choice.
+ * Who can see the thread. A thread that is, or will be, private by the
+ * user's own choice (`/delta unshare`, `/delta share private`) in a session
+ * whose mode shares with the organization says so, and so does one that
+ * will be visible to the organization by the user's choice (`/delta share`)
+ * in a session whose mode doesn't (S8.10). Not "will be" while connecting:
+ * a thread being created then may have been asked for before the choice.
  */
 function describeVisibility(s: StatusSnapshot): string {
+  const org = s.mode === 'organization';
   const chosen =
-    s.mode === 'organization' && s.visibilityChoice === 'private'
-      ? ', by your choice'
-      : '';
+    org && s.visibilityChoice === 'private' ? ', by your choice' : '';
   if (!s.threadId) {
-    return chosen && s.connection !== 'connecting'
-      ? `no thread yet (it will be private${chosen})`
+    const will =
+      s.visibilityChoice === 'organization' && !org
+        ? 'visible to your organization'
+        : chosen
+          ? 'private'
+          : undefined;
+    return will && s.connection !== 'connecting'
+      ? `no thread yet (it will be ${will}, by your choice)`
       : 'no thread yet';
   }
   if (s.visibility === 'private') return `private${chosen}`;

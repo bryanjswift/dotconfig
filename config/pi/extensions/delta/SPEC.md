@@ -295,8 +295,9 @@ When requirements conflict, the earlier one wins.
   thread may still be visible to the organization. `/delta status` says when
   the thread is private by the user's choice in a session whose mode is
   `organization`. While there is no thread and the session isn't shown as
-  connecting, it also says there when the thread will be private by that
-  choice.
+  connecting, it also says when the thread will be private by that choice
+  there, or visible to the organization by the user's choice in a session
+  whose mode isn't `organization`.
 
 ## 9. Pausing
 

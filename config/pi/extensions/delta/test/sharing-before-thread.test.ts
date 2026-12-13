@@ -295,6 +295,40 @@ describe('/delta share before the session has a thread', () => {
       }));
   }
 
+  for (const mode of ['manual', 'private'] as const) {
+    it(`with the organization, in ${article(mode)} session with Delta out of reach, makes /delta status say the thread will be visible to the organization (S8.10, S12.2)`, () =>
+      withFake(async (fake, sessions) => {
+        const {session, host} = await start(fake, sessions, mode);
+        await unreachable(fake, session, host, mode);
+        await session.share({kind: 'organization'});
+        // Between tries to connect: the session is shown offline.
+        await waitFor(() => inside(session).conn === 'offline', 'offline');
+        assert.match(
+          formatStatus(session.status()),
+          /^Visibility: no thread yet \(it will be visible to your organization, by your choice\)$/m,
+        );
+        reachable(fake, session);
+        assert.equal(await threadVisibility(fake, session), 'organization');
+      }));
+  }
+
+  it('with the organization, while the thread is being created, makes /delta status say nothing of what it will be (S8.10, S12.2)', () =>
+    withFake(async (fake, sessions) => {
+      const {session} = await start(fake, sessions, 'private');
+      await waitFor(() => session.status().connection === 'idle', 'idle');
+      const create = holdCli(session, 'threadCreate', () => true);
+      const sharing = session.share({kind: 'organization'});
+      await waitFor(() => create.holding, 'the thread being created');
+      assert.equal(session.status().connection, 'connecting');
+      assert.match(
+        formatStatus(session.status()),
+        /^Visibility: no thread yet$/m,
+      );
+      create.release();
+      const result = await sharing;
+      assert.equal(result.ok, true, result.message);
+    }));
+
   it('in a manual session asked to sync by a share that failed, lets /delta unshare answer as a private session does (S8.10)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = await start(fake, sessions, 'manual');
