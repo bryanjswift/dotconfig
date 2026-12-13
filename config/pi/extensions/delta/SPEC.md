@@ -549,10 +549,11 @@ When requirements conflict, the earlier one wins.
   - Records recorded again in a new turn (S6.6), noted once the journal has
     been rewritten. A rewrite that failed isn't noted. The entry gives the
     sequence the records now start from and how many records the journal holds
-    from there. It also gives how many of the records marked to be recorded
-    again the rewrite took up. Records are marked when Delta refuses them, and
-    some as a precaution when they were handed to an earlier `thread append`
-    without a receipt in a turn Delta had ended.
+    from there. It also gives how many records marked to be recorded again
+    the rewrite read. Not every marked record is read, and not every one read
+    is recorded again. Records are marked when Delta refuses them, and some as
+    a precaution when they were handed to an earlier `thread append` without a
+    receipt in a turn Delta had ended.
   - Each move to a new thread (S6.7), with the new generation's number and
     why: records were missing from the journal (`journal_lost`), Delta has
     more of the session than its saved state says was sent (`state_lost`), or
