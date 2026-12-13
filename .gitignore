@@ -6,6 +6,10 @@
 # The skills CLI links those skills here for Claude Code.
 /.claude/skills/
 
+# A developer's own preferences for agents working in this repository.
+/AGENTS.local.md
+/CLAUDE.local.md
+
 # pi's MCP servers for this project, which name a personal Grafana stack.
 /.pi/mcp.json
 
