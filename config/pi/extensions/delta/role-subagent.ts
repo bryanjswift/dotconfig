@@ -10,6 +10,7 @@ import type {Role} from './role.ts';
 import type {
   ConnectionState,
   DeltaSession,
+  NewThreadReason,
   StatusError,
   Timing,
   ToolCallEvent,
@@ -68,7 +69,7 @@ export interface SubagentRoleHost {
   /** Delta has records this state never handed to it. */
   serverAhead(serverNext: number): boolean;
   /** Stops everything, then moves the backlog to a new generation. */
-  newGenerationNow(reason: string): Promise<void>;
+  newGenerationNow(reason: NewThreadReason): Promise<void>;
   maybeConnect(): void;
   refreshStatusLine(): void;
   save(): void;
@@ -238,7 +239,7 @@ export class SubagentRole implements Role, LinkedChild {
         host.applyThreadStatus(target, status.value);
         const serverNext = status.value.producer?.nextSequence;
         if (serverNext !== undefined && host.serverAhead(serverNext)) {
-          await host.newGenerationNow('its saved sequence state was lost');
+          await host.newGenerationNow('state_lost');
           continue;
         }
       }

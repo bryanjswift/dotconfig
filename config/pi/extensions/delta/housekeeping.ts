@@ -179,9 +179,36 @@ async function waitGone(
 }
 
 /**
- * Stops recorded children of dead owners. Returns the PIDs signalled and the
- * PIDs verified gone: exited, stopped here, or reused by another program.
- * A child whose command line can't be read is neither killed nor gone.
+ * How the children of dead owners that `stopOrphans` was given ended: how
+ * many it was given (`found`); how many had already exited or had this
+ * process's PID (`exited`), were another program by then (`notDelta`) or
+ * couldn't be checked (`unknown`); and of those it signalled, how many
+ * exited after SIGTERM (`stopped`), after SIGKILL (`killed`), or not in the
+ * time it waited (`running`). One it didn't reach or finish with before
+ * shutdown is in `found` alone. What a child started itself (a wrapper
+ * script's `delta`) isn't counted.
+ */
+export interface OrphanEnds {
+  found: number;
+  exited: number;
+  notDelta: number;
+  unknown: number;
+  stopped: number;
+  killed: number;
+  running: number;
+}
+
+/** No children found yet. */
+export function noOrphans(): OrphanEnds {
+  const n = {found: 0, exited: 0, notDelta: 0, unknown: 0};
+  return {...n, stopped: 0, killed: 0, running: 0};
+}
+
+/**
+ * Stops recorded children of dead owners. Returns the PIDs signalled, the
+ * PIDs verified gone (exited, stopped here, or reused by another program),
+ * and how each ended, also added to `ended` when given. A child whose
+ * command line can't be read is neither killed nor gone.
  */
 export async function stopOrphans(
   children: readonly ChildRecord[],
@@ -189,19 +216,26 @@ export async function stopOrphans(
   binary: string,
   ops: ProcessOps,
   signal?: AbortSignal,
-): Promise<{killed: number[]; gone: Set<number>}> {
+  ended: OrphanEnds = noOrphans(),
+): Promise<{killed: number[]; gone: Set<number>; ended: OrphanEnds}> {
   const killed: number[] = [];
   const gone = new Set<number>();
+  ended.found += children.length;
   for (const child of children) {
     if (signal?.aborted) break;
     if (child.pid === selfPid || !ops.isAlive(child.pid)) {
       gone.add(child.pid);
+      ended.exited++;
       continue;
     }
     const command = await ops.commandLine(child.pid);
-    if (command === undefined) continue; // can't verify
+    if (command === undefined) {
+      ended.unknown++;
+      continue; // can't verify
+    }
     if (!isDeltaChild(command, binary, child)) {
       gone.add(child.pid);
+      ended.notDelta++;
       continue;
     }
     // What it started (a wrapper script's `delta`), listed before it is
@@ -212,11 +246,14 @@ export async function stopOrphans(
     killed.push(child.pid);
     const deadline = Date.now() + 1000;
     let stopped = await waitGone(child.pid, ops, 1000, signal);
+    let by: 'stopped' | 'killed' = 'stopped';
     if (!stopped) {
       if (signal?.aborted) break;
       ops.kill(child.pid, 'SIGKILL');
       stopped = await waitGone(child.pid, ops, 500, signal);
+      by = 'killed';
     }
+    ended[stopped ? by : 'running']++;
     for (const s of started) {
       if (signal?.aborted) break;
       const left = Math.max(0, deadline - Date.now());
@@ -228,7 +265,7 @@ export async function stopOrphans(
     }
     if (stopped) gone.add(child.pid);
   }
-  return {killed, gone};
+  return {killed, gone, ended};
 }
 
 function readState(file: string): PersistedState | undefined {
@@ -259,7 +296,7 @@ function orphanCandidates(
  * dead and stops their leftover children. The processes are stopped without
  * the session's lock (each is verified first); the session's file is only
  * rewritten while holding its lock, and is left alone when the lock can't
- * be taken.
+ * be taken. How each child ended is added to `ended`.
  */
 export async function cleanupOrphans(
   dir: string,
@@ -268,6 +305,7 @@ export async function cleanupOrphans(
   binary: string,
   ops: ProcessOps,
   signal?: AbortSignal,
+  ended: OrphanEnds = noOrphans(),
 ): Promise<number[]> {
   let names: string[];
   try {
@@ -287,7 +325,14 @@ export async function cleanupOrphans(
     if (!state) continue;
     const candidates = orphanCandidates(state, selfPid, ops);
     if (candidates.length === 0) continue;
-    const result = await stopOrphans(candidates, selfPid, binary, ops, signal);
+    const result = await stopOrphans(
+      candidates,
+      selfPid,
+      binary,
+      ops,
+      signal,
+      ended,
+    );
     if (signal?.aborted) break;
     killed.push(...result.killed);
     if (result.gone.size === 0) continue;

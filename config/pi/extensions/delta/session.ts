@@ -97,6 +97,7 @@ import {footerText} from './footer.ts';
 import {type CheckoutInfo, detectCheckout} from './git.ts';
 import {
   cleanupOrphans,
+  noOrphans,
   type ProcessOps,
   realProcessOps,
   removeStaleJournals,
@@ -428,6 +429,14 @@ const GIVE_UP_STATES = new Set<ConnectionState>([
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // ---------------------------------------------------------------------------
+
+/** Why the session continues in a new thread, as its notice says it. */
+const NEW_THREAD = {
+  journal_lost: 'records were missing from its journal',
+  state_lost: 'its saved sequence state was lost',
+  sequence_gap: 'Delta reported a sequence gap',
+};
+export type NewThreadReason = keyof typeof NEW_THREAD;
 
 export class DeltaSession {
   private readonly config: DeltaConfig;
@@ -854,9 +863,7 @@ export class DeltaSession {
     state.owner = {pid: this.pid, children: []};
 
     this.log.start(this.store, !!state.openTurn);
-    if (loaded.lost) {
-      this.startGenerationNow('records were missing from its journal');
-    }
+    if (loaded.lost) this.startGenerationNow('journal_lost');
     this.inbox.setDelivered(this.store.state.delivered);
 
     // A turn still open from a crashed process: close it before anything new.
@@ -934,6 +941,7 @@ export class DeltaSession {
     try {
       await this.ownOrphansStopped;
       if (this.stopped) return;
+      const ended = noOrphans();
       await cleanupOrphans(
         this.config.stateDir,
         this.store.sessionId,
@@ -941,7 +949,9 @@ export class DeltaSession {
         this.config.deltaBinary,
         this.ops,
         this.halt.signal,
+        ended,
       );
+      this.log.orphans('others', ended);
       if (this.stopped) return;
       removeStaleJournals(
         this.config.stateDir,
@@ -960,13 +970,14 @@ export class DeltaSession {
     try {
       const orphans = this.store.state.orphans ?? [];
       if (orphans.length > 0) {
-        const {gone} = await stopOrphans(
+        const {gone, ended} = await stopOrphans(
           orphans,
           this.pid,
           this.config.deltaBinary,
           this.ops,
           this.halt.signal,
         );
+        this.log.orphans('own', ended);
         if (!this.stopped && gone.size > 0) {
           this.store.state.orphans = (this.store.state.orphans ?? []).filter(
             (c) => !gone.has(c.pid),
@@ -989,6 +1000,14 @@ export class DeltaSession {
       if (this.store.state.openTurn) return; // a retry or queued message in the same run
       const sequence = this.journal(runningUpdate(), 'self');
       this.store.state.openTurn = {sequence, superseded: false};
+      this.log.takeover(
+        'self',
+        sequence,
+        () =>
+          this.threadSeen &&
+          !this.threadIdle &&
+          this.sendableRun() === sequence,
+      );
       this.announced.clear();
       this.save();
       if (this.runAfterSettle()) this.runWhileSettling = true;
@@ -1508,7 +1527,7 @@ export class DeltaSession {
           return false;
         }
         if (this.serverAhead(serverNext)) {
-          await this.newGenerationNow('its saved sequence state was lost');
+          await this.newGenerationNow('state_lost');
           continue;
         }
         this.prepareSending();
@@ -1614,6 +1633,7 @@ export class DeltaSession {
   private scheduleReconnect(delayMs: number): void {
     if (this.closing || this.stopped) return;
     this.nextConnectAt = this.nowFn() + delayMs;
+    this.log.retry('connect', delayMs, this.reconnectFailures);
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined;
@@ -1759,7 +1779,7 @@ export class DeltaSession {
         this.applyThreadStatus(created.value.threadId, status.value);
         const serverNext = status.value.producer?.nextSequence;
         if (serverNext !== undefined && this.serverAhead(serverNext)) {
-          await this.newGenerationNow('its saved sequence state was lost');
+          await this.newGenerationNow('state_lost');
           continue;
         }
       }
@@ -1809,13 +1829,13 @@ export class DeltaSession {
   }
 
   /** Stops everything, then moves the backlog to a new generation. */
-  private async newGenerationNow(reason: string): Promise<void> {
+  private async newGenerationNow(reason: NewThreadReason): Promise<void> {
     await this.teardownNow();
     this.startGenerationNow(reason);
   }
 
   /** Renumbers the backlog into a new generation. Nothing may be running. */
-  private startGenerationNow(reason: string): void {
+  private startGenerationNow(reason: NewThreadReason): void {
     const state = this.store.state;
     const wasSuperseded = state.openTurn?.superseded === true;
     const oldTurn = state.openTurn?.sequence;
@@ -1836,6 +1856,7 @@ export class DeltaSession {
       renumbered.records,
       renumbered.openTurn,
     );
+    this.log.generation(reason);
     if (wasSuperseded && this.runActive) {
       // Still settling: late messages carry the old turn's new number (0
       // when none of its records were carried, and they are dropped).
@@ -1858,7 +1879,7 @@ export class DeltaSession {
     this.inbox.setDelivered(this.store.state.delivered);
     this.notifyOnce(
       `generation-${this.store.state.generation}`,
-      `Delta: this session continues in a new thread, because ${reason}.`,
+      `Delta: this session continues in a new thread, because ${NEW_THREAD[reason]}.`,
       'warning',
     );
     this.refreshStatusLine();
@@ -1963,6 +1984,7 @@ export class DeltaSession {
     if (!first) return;
     if (state.guardFrom === undefined || first.sequence < state.guardFrom) {
       state.guardFrom = first.sequence;
+      this.log.turnWait('set', first.sequence);
       this.save();
     }
     this.checkGuard();
@@ -2123,7 +2145,10 @@ export class DeltaSession {
     );
     if (restarted) {
       // Saved before the rewrite, so the fresh turn is never sent unguarded.
-      state.guardFrom = Math.min(state.guardFrom ?? from, from);
+      if ((state.guardFrom ?? Infinity) > from) {
+        state.guardFrom = from;
+        this.log.turnWait('set', from);
+      }
       this.store.saveState();
     }
     this.store.rewriteTail(
@@ -2137,6 +2162,7 @@ export class DeltaSession {
     this.save();
     // The sequences recorded again are new ones now.
     this.refusedSeen.clear();
+    this.log.rerecord(from, renumbered.records, refused.length, restarted);
     if (restarted) {
       this.notifyOnce(
         `reopened-${from}`,
@@ -2194,6 +2220,7 @@ export class DeltaSession {
       if (!this.threadIdle) return;
     }
     state.guardFrom = undefined;
+    this.log.turnWait('end', from, ownRun ? 'own_run' : 'idle');
     this.save();
     this.sender?.pump();
     this.refreshStatusLine();
@@ -2360,24 +2387,23 @@ export class DeltaSession {
       );
       return;
     }
+    const delay = backoff(this.watchFailures, this.timing);
+    this.log.retry('watch', delay, this.watchFailures);
     clearTimeout(this.watchRestartTimer);
-    this.watchRestartTimer = setTimeout(
-      () => {
-        this.watchRestartTimer = undefined;
-        void this.serial(
-          'Delta watch failed',
-          async () => {
-            if (this.stopped || this.conn !== 'connected' || this.watch) return;
-            const r = await this.startWatch(1);
-            if (!r.ok && !this.stopped && this.conn === 'connected') {
-              this.scheduleWatchRestart(r.error);
-            }
-          },
-          undefined,
-        );
-      },
-      backoff(this.watchFailures, this.timing),
-    );
+    this.watchRestartTimer = setTimeout(() => {
+      this.watchRestartTimer = undefined;
+      void this.serial(
+        'Delta watch failed',
+        async () => {
+          if (this.stopped || this.conn !== 'connected' || this.watch) return;
+          const r = await this.startWatch(1);
+          if (!r.ok && !this.stopped && this.conn === 'connected') {
+            this.scheduleWatchRestart(r.error);
+          }
+        },
+        undefined,
+      );
+    }, delay);
     this.watchRestartTimer.unref?.();
   }
 
@@ -2476,7 +2502,7 @@ export class DeltaSession {
         onSequenceGap: () =>
           this.guard(() => {
             if (this.sender !== sender) return;
-            this.restartInNewGeneration('Delta reported a sequence gap');
+            this.restartInNewGeneration('sequence_gap');
           }),
         onHalted: () =>
           this.guard(() => {
@@ -2510,6 +2536,7 @@ export class DeltaSession {
             this.recordChildren();
             this.refreshStatusLine();
           }),
+        onRetry: (ms, attempt) => this.log.retry('send', ms, attempt),
       },
     });
     this.sender = sender;
@@ -2517,7 +2544,7 @@ export class DeltaSession {
     sender.start();
   }
 
-  private restartInNewGeneration(reason: string): void {
+  private restartInNewGeneration(reason: NewThreadReason): void {
     this.setConn('connecting');
     void this.serial(
       'Delta could not start a new thread',
@@ -2807,6 +2834,7 @@ export class DeltaSession {
         },
       },
       timing: this.timing,
+      onRetry: (ms, attempt) => this.log.retry('mount', ms, attempt),
       onChange: () =>
         this.guard(() => {
           if (this.mount !== mount) return;
@@ -2842,6 +2870,7 @@ export class DeltaSession {
       ...this.timing,
       retryMaxMs: this.timing.reconnectMaxMs,
     });
+    this.log.retry('mount_restart', delay, this.mountRestarts);
     clearTimeout(this.mountRestartTimer);
     // Cleared by `teardownNow`, `stopFileSync` and at shutdown.
     this.mountRestartTimer = setTimeout(() => {
@@ -3009,6 +3038,7 @@ export class DeltaSession {
     const open = this.store.state.openTurn;
     if (!open || open.superseded || open.sequence !== turnSequence) return;
     open.superseded = true;
+    this.log.takeover('other', turnSequence);
     // A tool may take a while to stop, and its edits are no longer this turn's.
     void this.capture.endAll();
     this.store.state.supersededTurns = [
@@ -3067,6 +3097,7 @@ export class DeltaSession {
     if (state.paused) return {ok: true, message: 'Delta is already paused.'};
     state.paused = true;
     this.save();
+    this.log.pause('asked');
     if (this.runActive && state.openTurn) {
       this.pausePending = true;
       this.refreshStatusLine();
@@ -3088,6 +3119,7 @@ export class DeltaSession {
    */
   private pauseTakesEffect(): void {
     this.pausePending = false;
+    this.log.pause('takes_effect');
     const resumes = this.resumes;
     void this.serial(
       'Delta pause failed',
@@ -3127,6 +3159,7 @@ export class DeltaSession {
       }
     }
     if (ended()) return;
+    this.log.pause('sending_stopped', () => ({left: this.flushable()}));
     await this.teardownNow();
     if (!ended()) this.setConn('paused');
   }
@@ -3139,6 +3172,7 @@ export class DeltaSession {
     this.resumes++;
     this.pausePending = false;
     this.save();
+    this.log.pause('resumed', () => ({wasPaused}));
     if (this.journalBroken) {
       return {
         ok: false,

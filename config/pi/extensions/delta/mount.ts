@@ -68,6 +68,8 @@ export interface MountOptions {
   onPid(pid: number | undefined, reference: string | undefined): void;
   /** The worktree was attached to the thread (`attached`). */
   onAttached?(): void;
+  /** A start of the mount again waits `delayMs`, the `attempt`th in a row. */
+  onRetry?(delayMs: number, attempt: number): void;
 }
 
 function describe(error: DeltaError): string {
@@ -307,6 +309,7 @@ export class MountManager {
       retryBaseMs * 2 ** Math.max(0, this.failures - 1),
     );
     clearTimeout(this.retryTimer);
+    this.options.onRetry?.(delay, this.failures);
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
       if (this.threadId && !this.stopped) {
