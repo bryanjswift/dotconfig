@@ -15,10 +15,12 @@ import {
 import path from 'node:path';
 import {describe, it} from 'node:test';
 import {loadConfig} from '../config.ts';
-import type {PiMessage} from '../records.ts';
+import type {DeltaRecord, PiMessage} from '../records.ts';
+import type {DeltaSession} from '../session.ts';
 import {parseDeltaArgs} from '../slash.ts';
 import {context, gitCheckout, load, run, withAgentDir} from './entry-point.ts';
 import {
+  alive,
   allSent,
   answer,
   type FakeDelta,
@@ -44,6 +46,36 @@ function runFake(fake: FakeDelta, args: string[]): void {
     // The stand-in refuses commands it doesn't know, after logging them.
   }
 }
+
+/**
+ * The records after the user message `first` and before the user message
+ * `last`; it fails if either isn't there.
+ */
+function between(list: DeltaRecord[], first: string, last: string) {
+  const at = (said: string) => {
+    const i = list.findIndex(
+      (r) =>
+        r.update.sessionUpdate === 'user_message' &&
+        text(r.update).includes(said),
+    );
+    assert.ok(i >= 0, `${said} is not recorded: ${text(list)}`);
+    return i;
+  };
+  return list.slice(at(first) + 1, at(last));
+}
+
+/**
+ * Waits until the pause has taken effect: the session says it is paused,
+ * with nothing of the pause still to do, and no `thread append` runs.
+ */
+const pausedNow = (fake: FakeDelta, session: DeltaSession) =>
+  waitFor(
+    () =>
+      session.status().paused &&
+      !session.status().pausePending &&
+      !fake.state().pids.append.some(alive),
+    'the pause in effect',
+  );
 
 /** Waits until the session's checkout is mounted. */
 const mountedNow = (session: ReturnType<typeof privateSession>['session']) =>
@@ -94,9 +126,13 @@ describe('what pi gives the extension that it leaves out', () => {
       session.onAgentSettled({aborted: false});
       await allSent(session);
       const sent = `${text(records(fake))}\n${text(journalLines(fake))}`;
-      // The control: the prompts on either side of them are recorded.
-      assert.match(sent, /before them/);
-      assert.match(sent, /after them/);
+      // The control: the prompts on either side of them are recorded, and
+      // nothing is recorded between the two.
+      assert.deepEqual(between(records(fake), 'before them', 'after them'), []);
+      assert.deepEqual(
+        between(journalLines(fake), 'before them', 'after them'),
+        [],
+      );
       for (const planted of [
         'shell-14-1',
         'shell-output-14-1',
@@ -108,7 +144,7 @@ describe('what pi gives the extension that it leaves out', () => {
       }
     }));
 
-  it('records a call that another tool makes only as part of that tool (S14.2)', () =>
+  it('doesn’t record a call another tool makes separately (S14.2)', () =>
     withFake(async (fake, sessions) => {
       const {session, host} = privateSession(fake, sessions);
       host.idle = false;
@@ -145,12 +181,18 @@ describe('what pi gives the extension that it leaves out', () => {
       host.idle = true;
       session.onAgentSettled({aborted: false});
       await allSent(session);
-      // The control: the outer call is recorded, with its output.
-      assert.ok(
-        fake.shown().some((i) => i.id === 'outer' && i.status === 'completed'),
-        text(fake.shown()),
+      // The control: the outer call is recorded, and shown completed, with
+      // its output; it is the only call in either.
+      const called = records(fake)
+        .filter((r) => r.update.sessionUpdate === 'tool_call_update')
+        .map((r) => (r.update as {toolCallId?: string}).toolCallId);
+      assert.ok(called.length > 0, text(records(fake)));
+      assert.deepEqual([...new Set(called)], ['outer']);
+      const calls = fake.shown().filter((i) => i.kind === 'tool_call');
+      assert.deepEqual(
+        calls.map((i) => [i.id, i.status, i.output]),
+        [['outer', 'completed', 'outer-output-14-2']],
       );
-      assert.match(text(records(fake)), /outer-output-14-2/);
       for (const planted of ['outer/1', 'nested-14-2', 'nested-output-14-2']) {
         assert.ok(!text(records(fake)).includes(planted), planted);
       }
@@ -249,13 +291,24 @@ describe('what the extension never asks of Delta or writes', () => {
       simpleRun(session, host, 'before the pause', 'sent');
       await allSent(session);
       assert.equal(session.pause().ok, true);
-      await waitFor(
-        () => session.status().paused && !session.status().pausePending,
-        'paused',
-      );
+      await pausedNow(fake, session);
+      const sent = records(fake).length;
+      const last = Math.max(...records(fake).map((r) => r.sequence));
       simpleRun(session, host, 'said while paused', 'answered while paused');
+      // The session reports the run as waiting and held back: it counts its
+      // records as unsent, and its journal marks each of them held.
+      const run = journalLines(fake).filter((r) => r.sequence > last);
+      assert.match(text(run), /said while paused/);
+      assert.match(text(run), /answered while paused/);
+      assert.ok(
+        run.every((r) => r.held === true),
+        text(run),
+      );
+      assert.equal(session.status().queued, run.length);
       // The control: the pause holds it back.
+      assert.equal(records(fake).length, sent, text(records(fake)));
       assert.ok(!shown(fake).includes('said while paused'));
+      assert.ok(!shown(fake).includes('answered while paused'));
       assert.equal(session.resume().ok, true);
       await allSent(session);
       assert.ok(shown(fake).includes('said while paused'), text(shown(fake)));
@@ -290,6 +343,7 @@ describe('what the extension never asks of Delta or writes', () => {
       simpleRun(session, host, 'second', 'in the second thread');
       await allSent(session);
       assert.equal(session.pause().ok, true);
+      await pausedNow(fake, session);
       assert.equal(session.resume().ok, true);
       await allSent(session);
       await session.shutdown();
@@ -316,9 +370,9 @@ describe('what came before the extension', () => {
     withFake((fake) =>
       withAgentDir(fake, {}, async () => {
         const root = gitCheckout(path.join(fake.root, 'checkout'));
-        const loaded = load();
         const ctx = context(fake, 'sess-144', root);
-        // The session as pi has it: said before the extension was loaded.
+        // The session as pi has it, in its file and its session manager:
+        // said before the extension is loaded.
         const earlier = [
           {role: 'user', content: 'asked-before-14-4'},
           {
@@ -345,6 +399,7 @@ describe('what came before the extension', () => {
           getEntries: () => entries,
           getBranch: () => entries,
         });
+        const loaded = load();
         try {
           await loaded.fire('session_start', {reason: 'startup'}, ctx);
           await run(loaded, ctx, 'asked-after-14-4', 'answered-after-14-4');
