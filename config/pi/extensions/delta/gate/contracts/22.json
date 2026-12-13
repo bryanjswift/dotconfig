@@ -1,22 +1,6 @@
 {
   "issue": 22,
   "title": "Tests that fail when the machine is busy",
-  "note": "This is the contract for the third part: three tests whose result may not mean what their titles say. One in test/others-turns.test.ts may pass without the failure it sets up having happened, two in test/others-turns-paused.test.ts sit under a group title that is untrue of them, and one in test/file-sync.test.ts failed under slowed starts and was never looked into. It changes test files only, and SPEC.md section 16 if the last one turns out to be the extension. The second part was merged by pull request 79; its contract and review record are this file as of commit 4894bf6.",
-  "require": {},
-  "waive": {
-    "tests": {
-      "a run made while paused, resumed while the pause still sends > without a run made while paused, the rest still waits once resumed (S6.6, S9.1)": "The test moves, its body unchanged, into a new group, `resumed while the pause still sends, with no run made while paused`, because it makes no run while paused and the old group's title says it does. The gate knows a test by its group's title and its own, so the old full title goes and the new one appears.",
-      "a run made while paused, resumed while the pause still sends > a refusal while paused, with no run made since, leaves the rest waiting once resumed (S6.5, S6.6, S9.1)": "The test moves, its body unchanged, into a new group, `resumed while the pause still sends, with no run made while paused`, because it makes no run while paused and the old group's title says it does. The gate knows a test by its group's title and its own, so the old full title goes and the new one appears."
-    }
-  },
-  "ack": {
-    "config/pi/extensions/delta/test/file-sync.test.ts": "380c79db61a77697",
-    "config/pi/extensions/delta/test/others-turns-paused.test.ts": "c7465221faa56d14",
-    "config/pi/extensions/delta/test/others-turns.test.ts": "258fd6b927f347b2"
-  },
-  "review": {
-    "head": "e629b068be0d39f8ada13081d5ceb707072f38a9",
-    "by": "GPT 6.2 Sol, twice, reading the code without running it: once at high reasoning effort on the whole change, and once at medium effort on the commit made since, which is this head. The author was Claude Opus 5.5. The integrator, Claude Fable 5.2, read every changed line of the three test files, compared the moved tests' lines with the lines before, and wrote the last commit.",
-    "summary": "This part changes three test files and no source file. The author showed, in an instrumented copy, that the own-turn S6.6 test passed without the failure it sets up in some runs and never with a reconnection; that the L15.9 test's failures under slowed starts were its own 600 ms window, with the sessions doing what L15.9 says; and ran each changed test against deliberate breaks of the extension. The first review found the two moved tests unchanged and both group titles true, and that the changed tests check what their titles say. It faulted the S6.6 test's default eight-second wait for a state that lasts only between tries to reconnect, which the integrator raised to a minute, and sentences of the description and commit messages, which the description now corrects. Accepted as they are, and listed in the description: the check that a watch started after the session was seen offline shows a new connection and not that the resume made it, which the S9.4 test covers; the L15.9 test counts mount commands that reached the hold and not sessions, and relies on the raised mount limit for the two to be one from each; that raised limit would pass a mount that became ready late, on which L15.9 sets no limit; the changed and the moved tests keep waits of their own that a slow enough machine can run out; and the path the old S6.6 test took, an append started again within one connection, has no test of its own. The second review answered yes on the commit made since."
-  }
+  "note": "This is the contract for the fourth part: the tests still listed on the issue whose result depends on the machine's speed, apart from the subagent tests, which stay deferred. They are the S6.4 partial test, the hung-mount test (S5.6), the streamed-block test (S5.3), the waits for a mount in test/file-sync.test.ts and in the attribution tests' helper, the test of a run going while paused, the wait in the helper that cuts a turn short, and the L15.6 test in test/stream.test.ts that clears a switch before the stand-in can have read it. For each, the cause is established first: the test's own wait, one of the extension's own limits, or the extension being wrong. It changes test files only; where the cause is the extension, SPEC.md section 16 gains an entry and the extension is not changed here. The third part was merged by pull request 92; its contract and review record are this file as of commit e8de5df.",
+  "require": {}
 }
