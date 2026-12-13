@@ -840,18 +840,21 @@ Kept current until empty. As of 2026-12-13:
   after it is sent until a new run in pi takes the thread over, or
   somebody else's turn does and then ends. Found by reading the code; no
   test shows it.
-- **S6.9, S12.1, S12.2** When the journal can't be written as pi opens a
-  session saved as paused, as when it records the end of a turn that a
-  crashed pi left open, the error is cleared once the session has examined
-  the checkout and sets itself paused. A pause that takes effect after the
-  journal has failed clears the error the same way, once it has stopped
-  sending. `/delta status` then shows no error, and `/delta resume` answers
-  only that the journal can't be written, without what to do about it.
-  That `/delta resume` clears the saved pause, but the session goes on
-  counting itself paused: `/delta status` says both that it isn't syncing
-  because it is paused and that it isn't paused, and the footer, once
-  something redraws it, shows nothing. Found by reading the code; no test
-  shows it.
+- **S6.9, S12.2** When the journal can't be written as pi opens a session
+  saved as paused, as when it records the end of a turn that a crashed pi
+  left open, the error is cleared once the session has examined the
+  checkout and sets itself paused. `/delta status` then shows no error, and
+  `/delta resume` answers only that the journal can't be written, without
+  what to do about it. Found by reading the code; no test shows it.
+- **S6.9, S12.1, S12.2** A pause that takes effect after the journal has
+  failed clears the journal's error once it has stopped sending.
+  `/delta status` then shows no error, and `/delta resume` answers only
+  that the journal can't be written, without what to do about it. There,
+  and where the error was cleared as pi opened a session saved as paused,
+  `/delta resume` clears the saved pause but the session goes on counting
+  itself paused: `/delta status` says both that it isn't syncing because
+  it is paused and that it isn't paused, and the footer, once something
+  redraws it, shows nothing. Found by reading the code; no test shows it.
 - **S6.9, S12.2** After the journal has failed, `/delta share` in a session
   that has no thread yet and whose pause is asked for or in effect still
   asks Delta to create the thread. When that fails, as when the user is
