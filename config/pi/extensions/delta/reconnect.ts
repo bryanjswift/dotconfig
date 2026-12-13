@@ -1,16 +1,19 @@
 // When the session's controller (`session.ts`) may connect again: the time
-// before which nothing starts a connection by itself, the timer that tries
-// again by itself after a failure that can pass, and the count of failed
-// tries that makes each wait longer than the last (S6.2).
+// before which no trigger starts a connection, the timer that asks for one
+// again after a failure that can pass, and the count of failed tries that
+// makes each wait longer than the last (S6.2).
 //
 // The controller changes these only through the operations here, each
 // named for what the session has decided: it may connect now; not before
-// a time, with nothing trying by itself; not until the user asks; new
+// a time, with nothing asking by itself; not until the user asks; new
 // triggers wait a time while a try already armed stays armed; or it tries
-// again by itself later. Deciding to wait for a time or for the user calls
-// off a try an earlier failure armed. `maybeConnect` reads the time; a
-// connection started any other way doesn't. Rules about the connection
-// that read nothing else stay in `connection.ts`; this holds a timer.
+// again by itself later. `notBefore` and `untilAsked` call off a try an
+// earlier failure armed; `mayConnectNow` and `triggersWait` leave it.
+// `maybeConnect` reads the time; a connection started any other way
+// doesn't. An armed try, when its wait ends, sets the time to zero and
+// asks `maybeConnect`, which can still decline. Rules about the
+// connection that read nothing else stay in `connection.ts`; this holds a
+// timer.
 
 import {backoff, type SenderTiming} from './sender.ts';
 import type {Timing} from './session-types.ts';
@@ -63,17 +66,17 @@ export class ReconnectSchedule {
   /**
    * Any trigger may start a connection: an earlier time no longer applies.
    * A try already armed stays armed: the connection that follows can end
-   * in an error that sets no time, and the armed try is then the only one
-   * left.
+   * in an error that sets no time, and the armed try is then all that
+   * asks again without a new trigger.
    */
   mayConnectNow(): void {
     this.at = 0;
   }
 
   /**
-   * Nothing tries by itself; a new trigger may connect from `waitMs` from
-   * now. A try an earlier failure armed is called off, so it can't undo
-   * this when it fires.
+   * A new trigger may connect from `waitMs` from now, and nothing asks by
+   * itself. A try an earlier failure armed is called off, so it can't undo
+   * this when its wait ends.
    */
   notBefore(waitMs: number): void {
     this.at = this.host.now() + waitMs;
@@ -84,16 +87,17 @@ export class ReconnectSchedule {
    * New triggers may connect from `waitMs` from now, and a try already
    * armed stays armed. For a failure that isn't known to need the user,
    * such as `delta` being missing while it is replaced: the armed try is
-   * then the only one that comes by itself.
+   * then all that asks again without a new trigger.
    */
   triggersWait(waitMs: number): void {
     this.at = this.host.now() + waitMs;
   }
 
   /**
-   * Only `/delta resume`, or `/delta share` without a thread, connects
-   * again. A try an earlier failure armed is called off, so it can't undo
-   * this when it fires.
+   * No trigger connects while this time stands; `/delta resume`, and
+   * `/delta share` without a thread, are what the user runs to replace
+   * it. A try an earlier failure armed is called off, so it can't undo
+   * this when its wait ends.
    */
   untilAsked(): void {
     this.at = Number.POSITIVE_INFINITY;
