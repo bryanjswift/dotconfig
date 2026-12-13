@@ -92,11 +92,10 @@ Work through the findings marked fix one at a time:
 2. Make the fix. When it changes behaviour, run the existing tests for that
    area first. Write a new test when none of them fails on the problem and
    the test would keep to the repository's testing guidance, such as which
-   kinds of test it rules out. Write tests through the `tdd` skill when it's
-   installed, with two changes: choose the seams under test yourself,
-   without confirming them with the user, and count as a valid red only a
-   test that fails on behaviour, with its imports resolving. Note each
-   behaviour change left without a test, and why.
+   kinds of test it rules out. When installed, use the `tdd` skill, choosing
+   the seams under test yourself without confirming them with the user.
+   Follow `~/.agents/guidance/testing.md` for what counts as red and how to
+   check each assertion. Note each behaviour change left untested and why.
 3. Run the checks the repository names for the files you changed, new tests
    included. All of them pass before you commit.
 4. Commit each finding's change to each target separately, so a commit

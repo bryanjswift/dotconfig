@@ -52,15 +52,10 @@ hiding behind a seam, then start without waiting.
 
 ## 4. Work through the plan
 
-If the `tdd` skill is installed, load it and follow it, with two changes:
-
-- Choose the seams under test yourself, without confirming them with the
-  user first.
-- A valid red fails on behaviour, with its imports resolving. A missing
-  function isn't a valid red; a stub with the needed signature that throws
-  is.
-
-Without `tdd`, test the way the repository's guidance says.
+Follow the project's testing guidance and `~/.agents/guidance/testing.md`.
+If the `tdd` skill is installed, load it and follow it, choosing the seams
+under test yourself without confirming them with the user. Use the testing
+guidance for what counts as red and how to check each assertion.
 
 Commit each work-plan item when it's done. Follow the project's commit
 guidance and `~/.agents/guidance/commits.md` for new commits and fixes.

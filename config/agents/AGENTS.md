@@ -39,6 +39,11 @@ toward the objective, or when the plan, or where it's recorded, says to ask.
 Before planning commits, fixing an earlier commit or writing a commit
 message, read `~/.agents/guidance/commits.md`.
 
+## Tests
+
+Before writing or changing tests, or reading test results, read
+`~/.agents/guidance/testing.md`.
+
 ## Agent guidance
 
 Before writing or changing agent guidance (an `AGENTS.md`, `CLAUDE.md` or
