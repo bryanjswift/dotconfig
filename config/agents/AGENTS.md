@@ -47,6 +47,8 @@ Before writing or changing code, its comments or its names, read
 Before writing or changing TypeScript, also read
 `~/.agents/guidance/typescript.md`.
 
+Before writing or changing Rust, also read `~/.agents/guidance/rust.md`.
+
 ## Tests
 
 Before writing or changing tests, or reading test results, read
