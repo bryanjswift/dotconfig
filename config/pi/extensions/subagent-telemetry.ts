@@ -43,11 +43,9 @@
 // without breaking anything here; the pi-subagent-telemetry skill
 // (.agents/skills/pi-subagent-telemetry) says how to match them again.
 //
-// The settings, tags, resource, scope and exporter are lib/agento11y-*.ts's
-// (lib/agento11y-pipeline.ts is the entry point): metrics are exported only
-// when agento11y-pi would export them, to where it exports them, under its
-// resource and scope, so queries over pi's metrics include these. This
-// extension owns its pipeline: it starts with the first child that records
+// The settings, tags, resource, scope and exporter come from
+// lib/agento11y-pipeline.ts, which sends when, where and how agento11y-pi
+// does. This extension owns its pipeline: it starts with the first child that records
 // something, is shared by every child, and shuts down with the parent
 // session. Children are disposed without `session_shutdown`, so each child
 // run ends with a flush.

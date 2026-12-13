@@ -39,7 +39,8 @@ The examples below assume this repository is checked out at
   agento11y-pi sends its own, and only when agento11y-pi would. Its header
   comment lists the metrics and attributes. The `pi-subagent-telemetry`
   skill in `../../.agents/skills` keeps it matched to agento11y-pi after
-  updates.
+  updates. It sends through the shared agento11y code described under
+  [Telemetry](#telemetry).
 - `subagents.ts` loads
   [`@nicknisi/pi-subagents`](https://github.com/nicknisi/pi-extensions/tree/main/packages/subagents),
   which adds the `dispatch` and `fleet` tools for running subagents, so that
@@ -51,6 +52,28 @@ The examples below assume this repository is checked out at
   each `dispatch` call inside `lib/dispatch-context.ts`, so that
   `subagent-telemetry.ts` can tell which task started each child. pi doesn't
   load `lib/` as an extension.
+
+## Shared code
+
+`extensions/lib/` holds code that more than one extension uses. pi doesn't
+load it as an extension, so it must never get an `index.ts` or a
+`package.json` with a `pi` field. pi loads each extension with its own module
+loader, so each extension that imports a `lib/` file gets its own copy of it,
+and a reload makes new copies: a variable in a `lib/` module isn't shared
+between extensions. What has to be shared, such as the current `dispatch`
+call in `lib/dispatch-context.ts`, goes on `globalThis` under a
+`Symbol.for` key.
+
+### Telemetry
+
+`lib/agento11y-settings.ts`, `lib/agento11y-tags.ts` and
+`lib/agento11y-pipeline.ts` copy how `@grafana/agento11y-pi` reads its
+settings, works out its tags and builds its exporter, so that an extension
+can send metrics of its own where agento11y-pi sends its, under the same
+conditions and with the same tags. `subagent-telemetry.ts` sends through
+them. The pipeline's header comment says how to use it, and why each
+extension gets its own pipeline. The `pi-subagent-telemetry` skill keeps
+these files matched to agento11y-pi after updates.
 
 ## Skills
 

@@ -1,10 +1,4 @@
-// agento11y-pi's tags, as agento11y.tag.* attributes: the tags AGENTO11Y_TAGS
-// sets, and the user, repo and git.branch tags that
-// AGENTO11Y_AUTO_CODING_AGENT_TAGS (narrowed by its _NAMES setting) adds for
-// any key AGENTO11Y_TAGS doesn't set to a value: a key set to an empty value
-// there is replaced by the automatic tag when it has one, and stays empty
-// when it doesn't. Like agento11y-pi, a caller works them out once, at its
-// `session_start`, from the process's working directory.
+// agento11y-pi's tags, as agento11y.tag.* attributes (resolveTags).
 //
 // These rules are copied from agento11y-pi 0.28.0 (and its SDK). An update
 // can change them without breaking anything here; the pi-subagent-telemetry
@@ -119,7 +113,32 @@ function enabledAutoTags(settings: Settings): AutoTag[] {
   return chosen.has('all') ? all : all.filter((tag) => chosen.has(tag));
 }
 
-/** AGENTO11Y_TAGS plus the automatic tags, as agento11y.tag.* attributes. */
+/**
+ * AGENTO11Y_TAGS plus the automatic tags, as `agento11y.tag.*` attributes.
+ * Like agento11y-pi, call it once, at `session_start`, with the process's
+ * working directory. Settings are named here by their `AGENTO11Y_*` names;
+ * the `SIGIL_*` ones also work (see Settings.get).
+ *
+ * AGENTO11Y_TAGS is a comma-separated list of `key=value` pairs, and a pair
+ * with an empty value is kept. AGENTO11Y_AUTO_CODING_AGENT_TAGS adds these
+ * automatic tags, or only those AGENTO11Y_AUTO_CODING_AGENT_TAGS_NAMES lists
+ * (`user`, `repo`, `branch` or `all`):
+ *
+ * - `user`: AGENTO11Y_USER_ID, or else the operating system's user name.
+ * - `repo`: the repository path in `remote.origin.url` without `.git`, such
+ *   as `owner/repo`, or else the name of the repository's folder.
+ * - `git.branch`: the current branch, or the 12-character commit when HEAD
+ *   is detached.
+ *
+ * An automatic tag fills any key AGENTO11Y_TAGS doesn't set to a value: a
+ * key set to an empty value there is replaced by the automatic tag when it
+ * has one, and stays empty when it doesn't. An automatic tag is cut to 128
+ * characters, and one without a value is left out.
+ *
+ * The `repo` and `git.branch` tags run `git` up to four times between them,
+ * synchronously, each with a 1 s timeout, so this can hold up the caller for
+ * that long.
+ */
 export function resolveTags(settings: Settings, cwd: string): Attributes {
   const tags: Record<string, string> = {};
   // Explicit tags: the SDK keeps a pair with an empty value; the automatic

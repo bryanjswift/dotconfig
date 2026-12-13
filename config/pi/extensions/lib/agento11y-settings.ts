@@ -1,21 +1,5 @@
-// agento11y's settings, read the way @grafana/agento11y-pi reads them, and
-// the places they say metrics go.
-//
-// A non-empty environment variable wins over
-// ~/.config/agento11y/config.env (or $XDG_CONFIG_HOME's), and AGENTO11Y_*
-// wins over the older SIGIL_*. Metrics are exported only when agento11y-pi
-// would export them:
-//
-// - In local mode (AGENTO11Y_LOCAL), to the local receiver that
-//   `agento11y local status --json` reports, at <receiver>/otlp.
-// - Otherwise only when AGENTO11Y_ENDPOINT is set, to
-//   AGENTO11Y_OTEL_EXPORTER_OTLP_ENDPOINT (or OTEL_EXPORTER_OTLP_ENDPOINT).
-//
-// The request headers are those OTEL_EXPORTER_OTLP_HEADERS lists, plus Basic
-// auth from the tenant id and token when both are set and the list has no
-// Authorization header of its own. Without both there is no Basic auth, and
-// the export goes ahead without it. In local mode the tenant id and token
-// default to `local`.
+// agento11y's settings, read the way @grafana/agento11y-pi reads them
+// (loadSettings), and whether and where they say metrics go (resolveOtlp).
 //
 // These rules are copied from agento11y-pi 0.28.0 (and its SDK). An update
 // can change them without breaking anything here; the pi-subagent-telemetry
@@ -61,11 +45,22 @@ function readConfigEnv(): Record<string, string> {
   return {};
 }
 
+/**
+ * agento11y's settings. A non-empty environment variable wins over
+ * config.env, and an empty value counts as unset.
+ */
 export type Settings = {
+  /** `AGENTO11Y_<suffix>`, or the older `SIGIL_<suffix>` when that's unset. */
   get(suffix: string): string | undefined;
+  /** The setting named exactly `key`, such as `OTEL_EXPORTER_OTLP_HEADERS`. */
   plain(key: string): string | undefined;
 };
 
+/**
+ * Reads `agento11y/config.env` in `$XDG_CONFIG_HOME` (when it's an absolute
+ * path) or `~/.config`, or `sigil/config.env` there when only that exists.
+ * The file is read now; the environment is read at each lookup.
+ */
 export function loadSettings(): Settings {
   const file = readConfigEnv();
   const lookup = (key: string) => {
@@ -80,6 +75,7 @@ export function loadSettings(): Settings {
   };
 }
 
+/** Whether a setting is on: `1`, `true`, `yes` or `on`, in any case. */
 export function isTrue(value: string | undefined): boolean {
   return ['1', 'true', 'yes', 'on'].includes(
     (value ?? '').trim().toLowerCase(),
@@ -126,6 +122,7 @@ function isLoopbackHttp(endpoint: string): boolean {
   }
 }
 
+/** The URL of the OTLP metrics endpoint, and the headers to send it. */
 type Otlp = {metricsUrl: string; headers: Record<string, string>};
 
 async function localReceiver(settings: Settings): Promise<string> {
@@ -147,7 +144,27 @@ async function localReceiver(settings: Settings): Promise<string> {
   return status.endpoint.replace(/\/+$/, '');
 }
 
-/** Where to send metrics, or undefined when agento11y-pi wouldn't send any. */
+/**
+ * Where to send metrics, or undefined when agento11y-pi wouldn't send any.
+ * Settings are named here by their `AGENTO11Y_*` names; the `SIGIL_*` ones
+ * also work (see Settings.get).
+ *
+ * - In local mode (AGENTO11Y_LOCAL on, see isTrue), to the receiver that
+ *   `agento11y local status --json` reports (AGENTO11Y_BIN names another
+ *   binary), at `<receiver>/otlp/v1/metrics`. It throws when the command
+ *   fails, takes over 5 s or doesn't print JSON, when no receiver is
+ *   running, or when the receiver isn't an `http:` loopback address.
+ * - Otherwise only when AGENTO11Y_ENDPOINT is set, to
+ *   AGENTO11Y_OTEL_EXPORTER_OTLP_ENDPOINT, or else the plain
+ *   OTEL_EXPORTER_OTLP_ENDPOINT, followed by `/v1/metrics`. With neither,
+ *   it returns undefined.
+ *
+ * The headers are those OTEL_EXPORTER_OTLP_HEADERS lists, plus Basic auth
+ * from AGENTO11Y_AUTH_TENANT_ID and AGENTO11Y_OTEL_AUTH_TOKEN (or else
+ * AGENTO11Y_AUTH_TOKEN) when both are set and the list has no Authorization
+ * header of its own. Without both, metrics are sent without Basic auth. In
+ * local mode the tenant id and token default to `local`.
+ */
 export async function resolveOtlp(
   settings: Settings,
 ): Promise<Otlp | undefined> {

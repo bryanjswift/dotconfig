@@ -1,20 +1,6 @@
 // A metrics pipeline that sends to the same place, under the same conditions
 // and with the same resource, scope and tags as @grafana/agento11y-pi's own,
-// which keeps its meter to itself.
-//
-//     const pipeline = createPipeline((meter, {identity, tags}) => ({...}));
-//     pi.on('session_start', () => pipeline.captureTags(process.cwd()));
-//     const m = await pipeline.instruments(); // undefined: record nothing
-//     pi.on('session_shutdown', () => pipeline.shutdown());
-//
-// The pipeline starts the first time `instruments()` is called, not when it
-// is created. It then reads the settings (lib/agento11y-settings.ts, which
-// also says when metrics are exported at all), builds a meter provider with
-// agento11y-pi's resource (`service.name` and meter scope `sigil-pi`, and a
-// random `service.instance.id` of its own) and a reader that exports every
-// 15 seconds, and calls `build` once with that meter. The resource and scope
-// are agento11y-pi's, so queries over pi's metrics include these. A pipeline
-// that failed to start doesn't try again.
+// which keeps its meter to itself. createPipeline says how to use one.
 //
 // One pipeline per extension, not one per process. pi loads each extension
 // with its own module loader, so each extension that imports this file gets
@@ -81,9 +67,11 @@ export interface PipelineAttributes {
   readonly tags: Attributes;
 }
 
+/** The pipeline one extension records through; see createPipeline. */
 export interface Pipeline<T> {
   /**
-   * Works out the `agento11y.tag.*` attributes from the settings and `cwd`.
+   * Works out the `agento11y.tag.*` attributes from the settings and `cwd`
+   * (see resolveTags).
    * Call it at `session_start`, as agento11y-pi does, before the first
    * `instruments()`: tags set after the pipeline started aren't used.
    */
@@ -94,15 +82,31 @@ export interface Pipeline<T> {
    * seconds in local mode, which asks agento11y where its receiver is.
    */
   instruments(): Promise<T | undefined>;
-  /** Exports what's recorded so far. A failure is swallowed. */
+  /**
+   * Exports what's recorded so far, if the pipeline has started. A failure is
+   * swallowed.
+   */
   flush(): Promise<void>;
   /** Exports what's left and stops; `instruments()` returns undefined after. */
   shutdown(): Promise<void>;
 }
 
 /**
- * `build` runs once, when the pipeline starts, and makes the instruments the
- * extension records into.
+ * A pipeline whose `build` makes the instruments the extension records into:
+ *
+ *     const pipeline = createPipeline((meter, {identity, tags}) => ({...}));
+ *     pi.on('session_start', () => pipeline.captureTags(process.cwd()));
+ *     const m = await pipeline.instruments(); // undefined: record nothing
+ *     pi.on('session_shutdown', () => pipeline.shutdown());
+ *
+ * Nothing starts until the first `instruments()` call. Starting reads the
+ * settings and, when resolveOtlp gives somewhere to send metrics, builds a
+ * meter provider with agento11y-pi's resource (`service.name` `sigil-pi`
+ * and a random `service.instance.id` of its own) and a reader that exports
+ * every 15 seconds, then calls `build` once with a meter of agento11y-pi's
+ * scope, `sigil-pi`. The resource and scope are agento11y-pi's, so queries
+ * over pi's metrics include these. A pipeline that didn't start, because
+ * there was nowhere to send or starting threw, doesn't try again.
  */
 export function createPipeline<T>(
   build: (meter: Meter, attributes: PipelineAttributes) => T,
