@@ -11,7 +11,7 @@ Before writing or changing code, its comments or its names, read
 # Adapted skills
 
 Before adapting a skill from another repository, read
-`config/agents/skill-adaptation-notes.md`. To update adapted skills from
+`docs/agents/skill-adaptation-notes.md`. To update adapted skills from
 upstream, ask the user to run `/skill:update-adapted-skills`.
 
 ---
