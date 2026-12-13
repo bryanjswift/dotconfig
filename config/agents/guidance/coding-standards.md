@@ -80,6 +80,9 @@ reading and where.
   so they rule the case out, such as by returning a list that can't be empty.
   Building a checked value without its check is the same trust in another
   form.
+- Error messages and logs never include personal data or secrets. Name the
+  field or ID involved, not its value: logs and error trackers are read by
+  more people than the data is meant for.
 
 ## Impossible states
 
@@ -93,6 +96,17 @@ This applies to return types, fields and parameters alike:
   or finished, hold its state in one type whose cases are those states, each
   carrying the data that state has. Several flags that together describe the
   state allow combinations no real state matches.
+- When a field describes something's condition, such as whether it's
+  connected or stopped, make it a set of named cases, such as a union or an
+  enum, even when it has only two today. A later case then joins the set, and
+  the code that chooses between the cases fails to compile until it handles
+  it. A boolean would need a second field that has to agree with the first.
+- When two things must agree, such as a type and a list, or a set of cases
+  and the code that handles each, derive one from the other so they can't
+  drift. Where they can't derive, use a construct that fails to compile at
+  the definition, such as an exhaustive `match` or a map keyed by every case.
+  Use a test only when the type system can't express the rule, and say in the
+  test why it can't.
 - A shape holding both a value and problems is for real partial success, such
   as an event that counts despite a missing property. When the value can also
   be missing, put that shape in a result whose failure is a non-empty list, so
