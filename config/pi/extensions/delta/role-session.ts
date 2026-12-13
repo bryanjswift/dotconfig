@@ -6,11 +6,7 @@ import type {EditCapture} from './capture.ts';
 import {SUBAGENT_TOOL} from './config.ts';
 import {savedChildState} from './housekeeping.ts';
 import type {Role} from './role.ts';
-import type {
-  ConnectionState,
-  SessionOptions,
-  ToolCallEvent,
-} from './session.ts';
+import type {SessionOptions, ToolCallEvent} from './session.ts';
 
 /** What a session's role needs of its controller. */
 export interface SessionRoleHost {
@@ -26,9 +22,8 @@ export interface SessionRoleHost {
   /** `recordSubagents` in `delta.json`. */
   recordSubagents(): boolean;
   capture(): EditCapture;
-  conn(): ConnectionState;
-  /** Connected, but Delta was lost and not yet heard from again. */
-  linkDown(): boolean;
+  /** Connected, and Delta not lost since (`connection.ts` `linkUsable`). */
+  linkUsable(): boolean;
   /** The checkout is mounted. */
   mounted(): boolean;
   /** A record journalled now is held back until resume. */
@@ -96,12 +91,7 @@ export class SessionRole implements Role {
   /** Edits reach the thread through this session's mount. */
   filesSyncing(): boolean {
     const host = this.host;
-    return (
-      host.conn() === 'connected' &&
-      !host.linkDown() &&
-      host.mounted() &&
-      !host.holding()
-    );
+    return host.linkUsable() && host.mounted() && !host.holding();
   }
 
   setupChanged(): void {

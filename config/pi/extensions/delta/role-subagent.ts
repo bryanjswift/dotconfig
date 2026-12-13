@@ -47,8 +47,8 @@ export interface SubagentRoleHost {
   /** Shutdown has begun. */
   closing(): boolean;
   conn(): ConnectionState;
-  /** Connected, but Delta was lost and not yet heard from again. */
-  linkDown(): boolean;
+  /** Connected, and Delta not lost since (`connection.ts` `linkUsable`). */
+  linkUsable(): boolean;
   /** A connection is queued to be made. */
   connectQueued(): boolean;
   /** The turn a record journalled now belongs to, if any. */
@@ -331,8 +331,7 @@ export class SubagentRole implements Role, LinkedChild {
     const host = this.host;
     const info = host.store().state.child;
     return (
-      host.conn() === 'connected' &&
-      !host.linkDown() &&
+      host.linkUsable() &&
       !!info?.shared &&
       info.worktree !== undefined &&
       this.link.filesSyncing()
