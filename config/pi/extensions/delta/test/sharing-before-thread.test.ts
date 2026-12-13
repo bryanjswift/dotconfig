@@ -207,6 +207,22 @@ async function shareByDialog(session: DeltaSession, choice: string) {
   return {ok: last.level === 'info', message: last.message};
 }
 
+/** What a `/delta share` that made no thread offline says, as a pattern. */
+function keptOffline(rest: string): RegExp {
+  const literal = (t: string) => t.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  return new RegExp(
+    `^Delta can't be reached, so no thread was made \\([^)]+\\)\\. ${literal(rest)}$`,
+  );
+}
+
+const LATER =
+  'this session makes its thread when it can connect to Delta, without /delta share being run again, and the thread will be';
+
+const KEPT = {
+  private: `Your choice is kept: ${LATER} private.`,
+  organization: `Your choice is kept: ${LATER} visible to your organization. /delta unshare chooses private instead.`,
+};
+
 const TARGETS = [
   {kind: 'private', choice: CHOOSE_PRIVATE},
   {kind: 'organization', choice: CHOOSE_ORGANIZATION},
@@ -243,6 +259,7 @@ describe('/delta share before the session has a thread', () => {
             await unreachable(fake, session, host, mode);
             const result = await run(session);
             assert.equal(result.ok, false);
+            assert.match(result.message, keptOffline(KEPT[target.kind]));
             assert.equal(session.status().threadId, undefined);
             assert.equal(stateFile(fake).visibilityChoice, target.kind);
             reachable(fake, session);
@@ -250,6 +267,32 @@ describe('/delta share before the session has a thread', () => {
           }));
       }
     }
+
+    // The visibility the session gives a thread by its mode.
+    const visibility = mode === 'organization' ? 'organization' : 'private';
+    it(`to people by address, in ${article(mode)} session with Delta out of reach, fails, invites nobody, and the thread made later is ${visibility} (S8.10)`, () =>
+      withFake(async (fake, sessions) => {
+        const {session, host} = await start(fake, sessions, mode);
+        await unreachable(fake, session, host, mode);
+        const result = await session.share({
+          kind: 'emails',
+          emails: ['a@example.com'],
+        });
+        assert.equal(result.ok, false);
+        const will =
+          visibility === 'organization'
+            ? 'visible to your organization'
+            : 'private';
+        assert.match(
+          result.message,
+          keptOffline(
+            `Nobody was invited. This session makes its thread when it can connect to Delta, without /delta share being run again, and the thread will be ${will}. Run /delta share again to invite a@example.com once the thread exists.`,
+          ),
+        );
+        reachable(fake, session);
+        assert.equal(await threadVisibility(fake, session), visibility);
+        assert.ok(!asked(fake, 'invite'));
+      }));
   }
 });
 

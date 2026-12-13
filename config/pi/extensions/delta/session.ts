@@ -140,7 +140,12 @@ import type {Role} from './role.ts';
 import {SessionRole} from './role-session.ts';
 import {type ChildOptions, SubagentRole} from './role-subagent.ts';
 import {backoff, type Receipt, Sender} from './sender.ts';
-import {type ShareHost, shareThread, unshareThread} from './share.ts';
+import {
+  noThreadMade,
+  type ShareHost,
+  shareThread,
+  unshareThread,
+} from './share.ts';
 import {Stopping} from './stopping.ts';
 import {type ChildRecord, SessionStore} from './store.ts';
 import {SubagentLink} from './subagent-link.ts';
@@ -3236,14 +3241,7 @@ export class DeltaSession {
       this.maybeConnect();
     }
     const threadId = this.store.state.threadId;
-    if (!threadId) {
-      return {
-        ok: false,
-        message: this.error
-          ? `${this.error.message}${this.error.fix ? `. ${this.error.fix}` : ''}`
-          : 'Could not create the Delta thread.',
-      };
-    }
+    if (!threadId) return noThreadMade(this.sharing, target, this.error);
     return shareThread(this.sharing, target, threadId);
   }
 

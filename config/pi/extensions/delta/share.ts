@@ -1,9 +1,9 @@
 // Sharing and unsharing a session's thread (SPEC section 8): `/delta share`
 // with the organization, with people by address or privately, and
-// `/delta unshare`, once the thread exists, and what `/delta unshare`
-// answers before it does (S8.10). Choosing the audience for new threads,
-// creating the thread and starting to sync stay with the connection, in
-// `session.ts`, which then hands over here.
+// `/delta unshare`, once the thread exists, and what they answer before it
+// does (S8.10). Choosing the audience for new threads, creating the thread
+// and starting to sync stay with the connection, in `session.ts`, which
+// then hands over here.
 //
 // A command is about the thread the session had when it started. If the
 // session continues in a new thread meanwhile (S6.7), the command sends
@@ -13,7 +13,12 @@
 
 import type {CliResult, DeltaCli, ThreadStatus} from './cli.ts';
 import {sleep} from './processes.ts';
-import type {ActionResult, ShareTarget, Timing} from './session.ts';
+import type {
+  ActionResult,
+  ShareTarget,
+  StatusError,
+  Timing,
+} from './session.ts';
 import type {PersistedState} from './store.ts';
 
 /** What sharing needs from the session's controller. */
@@ -225,6 +230,40 @@ export async function shareThread(
     visibility,
     details: result?.ok ? result.value : undefined,
   };
+}
+
+/**
+ * What `/delta share` answers when it ends without a thread (S8.10): why,
+ * then that the session, asked to sync all the same, makes the thread
+ * when it can connect, with the visibility it gives new threads.
+ */
+export function noThreadMade(
+  host: ShareHost,
+  target: ShareTarget,
+  error: StatusError | undefined,
+): ActionResult {
+  const why = !error
+    ? 'Could not create the Delta thread.'
+    : host.offline()
+      ? `Delta can't be reached, so no thread was made (${reason(error.message)}).`
+      : `${reason(error.message)}${error.fix ? `. ${reason(error.fix)}` : ''}.`;
+  if (host.stopped()) return {ok: false, message: why};
+  const visible =
+    host.newThreadVisibility() === 'organization'
+      ? 'visible to your organization'
+      : 'private';
+  const later = `makes its thread when it can connect to Delta, without /delta share being run again, and the thread will be ${visible}.`;
+  let message: string;
+  if (target.kind === 'emails') {
+    message = `${why} Nobody was invited. This session ${later} Run /delta share again to invite ${target.emails.join(', ')} once the thread exists.`;
+  } else {
+    const instead =
+      target.kind === 'organization'
+        ? ' /delta unshare chooses private instead.'
+        : '';
+    message = `${why} Your choice is kept: this session ${later}${instead}`;
+  }
+  return {ok: false, message};
 }
 
 /**
