@@ -931,6 +931,36 @@ Everything above is covered by tests that run against a stand-in for `delta`.
 Against the real service, through pi, as of 2026-12-13:
 
 - **Checked:**
+  - On pi 1.9.1, on 2026-12-13, in another run on one account: the same
+    short private session, each in its own clone, once on the code from
+    before the rules over a session's connection state moved into
+    `connection.ts`, and once on the code after that move, the moves of
+    types and file sync out of `session.ts`, and the reconnect schedule's
+    single owner. Each session made a turn, `/delta status`, a turn with a
+    tool call, `/delta pause`, a turn while paused, `/delta resume`,
+    `/delta status` and `/quit`. In both, the footer showed not connected
+    (`Δ○`) until the first turn, then connecting and, about two seconds
+    after the prompt, syncing; it showed paused, then the paused turn's
+    four records waiting, and syncing again about four seconds after the
+    resume; pi exited within 0.2 seconds, after each watch, `thread append`
+    and mount process the session had started was logged as stopped and
+    exited, and none of them was running when looked for after the run;
+    and the thread held each prompt and answer once, in order, with the
+    tool call finished and the paused turn last. The two diagnostic logs
+    had 73 entries each, of the same kinds. With identifiers, times and
+    durations removed, the entries were the same and in the same order
+    apart from three: one that differed in a value, and two that had
+    changed places. The sequence of connection states, the commands, the
+    pause entries and the requests to start and stop processes were the
+    same in both, and neither log had an error or a retry. The entry that
+    differed in a value was the state logged when the thread was created:
+    it counted 3 records queued in the session where the model's first
+    reply was written 9 ms after `thread create` returned, and 5 in the
+    session where the reply was written 144 ms before it. The two that
+    changed places were the exits of the watch and the mount, which were
+    stopped together at quit and exited 1 ms apart in both sessions.
+    Neither session met a failure, reconnected after one or ran a
+    subagent, so the run shows nothing about those.
   - On pi 1.9.1, on 2026-12-13, in one run on one account:
     - Again: the footer going from not connected through connecting to
       syncing in about two seconds; exiting with none of the session's
@@ -1008,7 +1038,7 @@ Against the real service, through pi, as of 2026-12-13:
     extensions, and the rest of the run, including the one subagent, had it
     loaded. The tool-call turn, the footer going to syncing and the first
     exit ran without it. No subagent was run without it. Everything else in
-    this list was checked on pi 1.8.0, and only the parts named in the two
+    this list was checked on pi 1.8.0, and only the parts named in the
     entries on pi 1.9.1 were done again on 1.9.1.
   - Recording, resume, crash recovery, takeover, others' activity, pause,
     the session lock, `/reload`, `/new`, file sync, and exit times with and
@@ -1084,10 +1114,10 @@ Against the real service, through pi, as of 2026-12-13:
   - On pi 1.9: takeover, others' activity, recording again after a refusal
     (S6.5), waiting for a teammate's turn (S6.6), continuing in a new
     thread (S6.7), invitations (S8.6), subagents beyond the one of
-    2026-12-11 (section 11), and whatever else neither entry on pi 1.9.1
-    names. None of these was checked in the run of 2026-12-13, which did
-    again on 1.9.1 only what its entry above names; the kill and resume
-    there met no refusal, so S6.5 wasn't reached.
+    2026-12-11 (section 11), and whatever else no entry on pi 1.9.1
+    names. None of these was checked in the two runs of 2026-12-13, which
+    did on 1.9.1 only what their entries above name; the kill and resume
+    in the earlier of them met no refusal, so S6.5 wasn't reached.
 - **Seen on 2026-12-13 and not described here:** `/delta unshare` in an
   organization-mode session that had no thread yet (it had started
   offline) said that the session had no thread, and the thread made once
