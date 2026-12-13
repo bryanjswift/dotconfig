@@ -1,0 +1,10 @@
+{
+  "issue": 93,
+  "title": "Move the public types and file sync out of session.ts",
+  "note": "Two moves and nothing else: the public types go to a new session-types.ts, and file sync (the mount's fields and the methods that start, restart, stop and announce it) goes to a new file-sync.ts as a class that owns those fields and reaches the session through a host interface. Nothing the extension does changes, no existing test changes, and SPEC.md doesn't change. The proposal and the integrator's rulings on it are comments on the issue.",
+  "require": {
+    "maxLines": {
+      "session.ts": 3330
+    }
+  }
+}
