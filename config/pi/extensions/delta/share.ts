@@ -1,8 +1,9 @@
 // Sharing and unsharing a session's thread (SPEC section 8): `/delta share`
 // with the organization, with people by address or privately, and
-// `/delta unshare`, once the thread exists. Choosing the audience for new
-// threads, creating the thread and starting to sync stay with the
-// connection, in `session.ts`, which then hands over here.
+// `/delta unshare`, once the thread exists, and what `/delta unshare`
+// answers before it does (S8.10). Choosing the audience for new threads,
+// creating the thread and starting to sync stay with the connection, in
+// `session.ts`, which then hands over here.
 //
 // A command is about the thread the session had when it started. If the
 // session continues in a new thread meanwhile (S6.7), the command sends
@@ -45,6 +46,12 @@ export interface ShareHost {
   stopped(): boolean;
   /** Aborted when the session stops, ending any wait. */
   signal: AbortSignal;
+  /** The session's mode, once it is worked out. */
+  mode(): 'manual' | 'private' | 'organization' | undefined;
+  /** A connection is being made, which may be creating the thread now. */
+  connecting(): boolean;
+  /** The visibility a thread this session creates now would have. */
+  newThreadVisibility(): 'private' | 'organization';
 }
 
 /** The thread a command is about, as the command has learned it. */
@@ -229,11 +236,11 @@ async function waitForLink(host: ShareHost, s: Subject): Promise<void> {
 
 /** `/delta unshare`, for a session that isn't inert. */
 export async function unshareThread(host: ShareHost): Promise<ActionResult> {
+  const before = host.newThreadVisibility();
   host.state().visibilityChoice = 'private';
   host.save();
   const threadId = host.state().threadId;
-  if (!threadId)
-    return {ok: false, message: 'This session has no Delta thread.'};
+  if (!threadId) return noThreadYet(host, before);
   const s = subjectOf(host, threadId);
   // Reported as `makePrivate` found it, with no read after.
   const made = await makePrivate(host, s, '/delta unshare');
@@ -252,6 +259,42 @@ export async function unshareThread(host: ShareHost): Promise<ActionResult> {
     url: host.state().url,
     visibility: host.state().visibility,
     details: made.details,
+  };
+}
+
+/**
+ * `/delta unshare` before the session has a thread (S8.10): the choice is
+ * kept for each thread the session asks Delta to create from then on. Delta
+ * is told nothing, so nothing is said to be confirmed (S8.5). A thread
+ * being created now was asked for with the visibility from `before` the
+ * choice, which may have been the organization's.
+ */
+function noThreadYet(
+  host: ShareHost,
+  before: 'private' | 'organization',
+): ActionResult {
+  if (before === 'organization' && host.connecting()) {
+    return {
+      ok: false,
+      message:
+        'This session may be creating its Delta thread now, so the thread may still be visible to your organization. Run /delta unshare again once /delta status shows the thread.',
+    };
+  }
+  const mode = host.mode();
+  if (mode === 'manual') {
+    return {
+      ok: true,
+      message:
+        'This session has no Delta thread yet, and makes none until /delta share. The thread made then is private unless you share it with your organization.',
+    };
+  }
+  const instead =
+    mode === 'organization'
+      ? ", although this repository's setting shares threads with your organization"
+      : '';
+  return {
+    ok: true,
+    message: `This session has no Delta thread yet. The thread it makes will be private${instead}.`,
   };
 }
 

@@ -274,6 +274,24 @@ When requirements conflict, the earlier one wins.
   invitation to run `/delta share` again to invite the same people to the
   new thread, and that `/delta status` says who can see the new thread.
   This holds also when pi is shutting down meanwhile.
+- **S8.10** Before the session has a thread, `/delta share` with the
+  organization or privately, and `/delta unshare`, keep that choice for
+  each thread the session asks Delta to create from then on; `/delta share`
+  with people's addresses leaves the choice as it was. `/delta share` tries to create the thread then
+  (S8.4). When it can't, as while Delta can't be reached, it reports
+  failure, but the choice stays, and so does the request to sync, so a
+  thread the session makes later, without the command being run again, is
+  created with the chosen visibility. `/delta unshare` then asks Delta
+  nothing and reports success, saying that the thread the session makes
+  will be private or, in a `manual` session, that none is made until
+  `/delta share`; it doesn't say that Delta confirmed anything, since S8.5
+  is about a thread that exists. While the session is connecting and,
+  before the command, would have made the thread visible to the
+  organization, `/delta unshare` instead reports failure and says that the
+  thread may still be visible to the organization. In a session whose mode
+  is `organization`, `/delta status` says when the thread is private by the
+  user's choice, and, while there is no thread and the session isn't
+  shown as connecting, when it will be.
 
 ## 9. Pausing
 

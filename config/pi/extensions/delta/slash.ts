@@ -275,6 +275,27 @@ function describeMode(s: StatusSnapshot): string {
   return `${s.mode} (${s.modeReason})`;
 }
 
+/**
+ * Who can see the thread. In a session whose mode shares with the
+ * organization, a thread that is, or will be, private by the user's own
+ * choice (`/delta unshare`, `/delta share private`) says so (S8.10). Not
+ * "will be" while connecting: a thread being created then may have been
+ * asked for before the choice.
+ */
+function describeVisibility(s: StatusSnapshot): string {
+  const chosen =
+    s.mode === 'organization' && s.visibilityChoice === 'private'
+      ? ', by your choice'
+      : '';
+  if (!s.threadId) {
+    return chosen && s.connection !== 'connecting'
+      ? `no thread yet (it will be private${chosen})`
+      : 'no thread yet';
+  }
+  if (s.visibility === 'private') return `private${chosen}`;
+  return s.visibility ?? 'unknown';
+}
+
 export function formatStatus(s: StatusSnapshot): string {
   if (s.ownedElsewhere) return ownedElsewhere(s);
   if (s.subagentSession) {
@@ -286,7 +307,7 @@ export function formatStatus(s: StatusSnapshot): string {
     `Mode: ${describeMode(s)}`,
     `Syncing: ${describeSyncing(s)}`,
     `Thread: ${s.url ?? (s.threadId ? 'created, no link yet' : 'none yet')}`,
-    `Visibility: ${s.visibility ?? unknown('no thread yet')}`,
+    `Visibility: ${describeVisibility(s)}`,
     `Upload: ${s.upload ?? unknown('nothing uploaded')}`,
     `Queued records: ${describeQueued(s)}`,
     `File sync: ${describeFileSync(s)}`,

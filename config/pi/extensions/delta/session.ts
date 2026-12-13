@@ -226,6 +226,8 @@ export interface StatusSnapshot {
   generation: number;
   url: string | undefined;
   visibility: string | undefined;
+  /** Who the user chose, by command, should see threads this session makes. */
+  visibilityChoice?: 'private' | 'organization';
   upload: string | undefined;
   access: string | undefined;
   queued: number;
@@ -794,6 +796,9 @@ export class DeltaSession {
       timing: this.timing,
       stopped: () => this.stopped,
       signal: this.halt.signal,
+      mode: () => this.mode?.mode,
+      connecting: () => this.conn === 'connecting',
+      newThreadVisibility: () => this.newThreadVisibility(),
     };
 
     for (const w of options.warnings ?? [])
@@ -3272,6 +3277,7 @@ export class DeltaSession {
       generation: state.generation,
       url: state.url,
       visibility: state.visibility,
+      visibilityChoice: state.visibilityChoice,
       upload: this.upload,
       access: this.access,
       queued: this.store.queued,
