@@ -209,6 +209,21 @@ export interface Switches {
   watchExitAfterReady?: boolean;
 
   /**
+   * Each message a producer gets recorded (`user_message` or
+   * `agent_message`, with the text the thread then shows) also reaches the
+   * thread's watches as an `item` event, and is among the items a watch
+   * started later begins with, except at a watch started with that
+   * producer's `--source` and `--external-id`.
+   *
+   * Observed: contract 4.3, live: a watch given `--source` and
+   * `--external-id` shows none of that producer's own records, its
+   * `user_message`s included, while a plain watch shows all of them. Delta
+   * does this always; the stand-in only with this switch, and only for
+   * messages, not for tool calls.
+   */
+  recordsAsItems?: boolean;
+
+  /**
    * `thread watch` ignores SIGTERM.
    *
    * Observed: not recorded.
@@ -473,6 +488,7 @@ const NAMES: Names<Switches> = {
   watchReadyDelayMs: true,
   watchTurnHeld: true,
   watchExitAfterReady: true,
+  recordsAsItems: true,
   watchIgnoreTerm: true,
   appendIgnoreTerm: true,
   noVisibility: true,

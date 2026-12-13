@@ -2,11 +2,14 @@
 // somebody taking over the turn (SPEC.md section 7).
 
 import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
 import path from 'node:path';
+import {createInterface} from 'node:readline';
 import {describe, it} from 'node:test';
 import {context, gitCheckout, load, run, withAgentDir} from './entry-point.ts';
 import {
   allSent,
+  type FakeDelta,
   journalLines,
   privateSession,
   records,
@@ -306,6 +309,45 @@ async function activityInARun(setting: 'context' | 'off') {
   return {pending, given: given.join('\n')};
 }
 
+/**
+ * Runs a watch of `thread` that names no producer, as someone else's would,
+ * until it has shown an item with each of the texts `wanted`, for at most
+ * as long as `waitFor` waits. Their texts, sorted.
+ */
+function plainWatch(
+  fake: FakeDelta,
+  thread: string,
+  wanted: string[],
+): Promise<string[]> {
+  const child = spawn(fake.binary, ['--json', 'thread', 'watch', thread], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  const seen = new Set<string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<string[]>((resolve, reject) => {
+    const missing = () => wanted.filter((w) => !seen.has(w)).join(', ');
+    timer = setTimeout(
+      () => reject(new Error(`timed out waiting for items: ${missing()}`)),
+      8000,
+    );
+    child.on('exit', () => reject(new Error(`the watch ended: ${missing()}`)));
+    createInterface({input: child.stdout}).on('line', (line) => {
+      const event = JSON.parse(line) as {
+        type: string;
+        item?: {content?: {text?: string}};
+      };
+      const said = event.item?.content?.text;
+      if (event.type === 'item' && said && wanted.includes(said)) {
+        seen.add(said);
+      }
+      if (seen.size === wanted.length) resolve([...seen].sort());
+    });
+  }).finally(() => {
+    clearTimeout(timer);
+    child.kill();
+  });
+}
+
 describe('others’ activity reaching pi', () => {
   it('never starts a run with it, whether pi is idle or running one (S7.2)', () =>
     withFake((fake) =>
@@ -371,4 +413,29 @@ describe('others’ activity reaching pi', () => {
     assert.equal(off.pending, 0);
     assert.equal(off.given, '');
   });
+
+  it('never gives the session its own records back as others’ activity (S7.7)', () =>
+    withFake(async (fake, sessions) => {
+      fake.script({recordsAsItems: true});
+      const {session, host} = privateSession(fake, sessions);
+      simpleRun(session, host, 'my own prompt', 'my own answer');
+      await allSent(session);
+      const thread = session.status().threadId as string;
+      // The control: Delta shows both as items to a watch that doesn't
+      // name this session's producer.
+      assert.deepEqual(
+        await plainWatch(fake, thread, ['my own prompt', 'my own answer']),
+        ['my own answer', 'my own prompt'],
+      );
+      // Someone else's message, then the thread idle: the session hands
+      // the agent everything it then holds.
+      fake.putItem(thread, message('r1', 'from alice'));
+      fake.event(thread, idle);
+      await waitFor(
+        () => host.contexts.some((c) => /from alice/.test(c.batch.content)),
+        'alice’s message',
+      );
+      const given = host.contexts.map((c) => c.batch.content).join('\n');
+      assert.doesNotMatch(given, /my own/);
+    }));
 });
