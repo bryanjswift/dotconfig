@@ -1,0 +1,17 @@
+{
+  "issue": 8,
+  "title": "Add tests for spec requirements that have none",
+  "note": "This is the contract for the first part: the requirements of sections 5, 7, 8, 13 and 14 that no test names and that can be shown against the stand-in. It adds tests only. A new test that fails is a defect of the extension: it is recorded in section 16 of SPEC.md with an issue of its own, and the extension is not changed here. The limits of section 15 that no test names, and anything about subagents, are not part of this part.",
+  "require": {
+    "covers": [
+      "S5.7",
+      "S7.2",
+      "S7.6",
+      "S7.7",
+      "S8.7",
+      "S13.4",
+      "S14.5",
+      "S14.8"
+    ]
+  }
+}
