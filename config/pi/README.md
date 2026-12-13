@@ -391,6 +391,37 @@ seconds after pi started waiting. What reaches Delta
 after someone else took over a turn while pi was running it isn't recorded,
 as Delta intends, and a notice says so; the pi session still has it.
 
+### Diagnostic log
+
+When the extension seems to have done something odd, its diagnostic log says
+what it did and when, one JSON object per line. `/delta status` gives the
+file's path. The log holds nothing said in the session, nothing of the
+checkout and no error's text: only IDs, counts, times and durations, flags,
+fixed words such as states, steps and roles, the names of `delta` commands,
+a file and line of the extension's code that a caught error's stack names,
+and codes, signal names and the thread's visibility as Delta, `delta`, Node
+or pi gave them, or `other` or nothing when one doesn't have the shape of
+one. A session's log takes at most 2 MiB and is deleted with the session's
+other files. Other extensions get the same entries on pi's event bus, on the
+channel `delta:diagnostics`. `extensions/delta/SPEC.md` (S12.5 to S12.7,
+S13.6, S13.7) has the details. For example:
+
+```sh
+# The latest log; /delta status names the current session's.
+log=$(ls -t ~/.pi/agent/delta/*.diagnostics.jsonl | head -n 1)
+# What did the connection do?
+jq -c 'select(.type == "state") | [.time, .shown, .conn, .files, .errorCode]' "$log"
+# Which delta commands failed, and with what code?
+jq -c 'select(.type == "command" and .ok == false) | [.time, .command, .code]' "$log"
+# Where did exiting pi spend its time?
+jq -c 'select(.type == "exit") | [.step, .ms, .left, .owed]' "$log"
+```
+
+A log that would pass 1 MiB begins a new file, and the part before it is
+kept beside it as `<session id>.diagnostics.1.jsonl`. With `stateDir` set
+in `delta.json`, the logs are in that folder instead, and `/delta status`
+gives the path.
+
 ### Settings
 
 `~/.pi/agent/delta.json` takes these keys, all optional:
@@ -404,6 +435,7 @@ as Delta intends, and a notice says so; the pi session still has it.
 | `footer`               | `"symbol"`  | `"words"` spells the footer's state out after the `Δ`.                                        |
 | `attributeEdits`       | `true`      | Lets `delta blame` name the tool call behind an edit. pi waits briefly before such calls.     |
 | `recordSubagents`      | `true`      | Records each subagent as a child thread of the session's thread. See [Subagents](#subagents). |
+| `diagnosticLog`        | `true`      | A log of what the extension did, not what was said. See [Diagnostic log](#diagnostic-log).    |
 | `streamIntervalMs`     | `1000`      | How often a reply is sent while it streams, at most. 0 sends it only when it ends.            |
 | `participateName`      | `"pi"`      | The name collaborators see for this session.                                                  |
 | `deltaBinary`          | `"delta"`   | The `delta` executable to run, or a wrapper script that runs it.                              |

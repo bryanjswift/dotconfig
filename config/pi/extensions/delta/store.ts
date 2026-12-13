@@ -13,6 +13,8 @@
 //                             is sent without the mark.
 //   <id>.lock                 the pi process that owns the session
 //   <id>.rejected.jsonl       records Delta rejected, kept for debugging
+//   <id>.diagnostics.jsonl    the diagnostic log, and the part before it as
+//   <id>.diagnostics.1.jsonl  `.1` (`diagnostics.ts`); never read here
 //
 // The journal is the source of truth for assigned sequence numbers: a record
 // is appended to it before it is sent, and the next number is derived from

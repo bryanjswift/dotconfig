@@ -409,7 +409,9 @@ export function removeStaleJournals(
   for (const name of names) {
     const base =
       journalBase(name) ??
-      /^(.+)\.(json|lock|rejected\.jsonl)$/.exec(name)?.[1];
+      /^(.+)\.(json|lock|rejected\.jsonl|diagnostics(?:\.1)?\.jsonl)$/.exec(
+        name,
+      )?.[1];
     if (!base) continue;
     files.set(base, [...(files.get(base) ?? []), path.join(dir, name)]);
   }
