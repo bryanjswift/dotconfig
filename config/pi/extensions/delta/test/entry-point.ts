@@ -14,6 +14,8 @@ type Handler = (event: unknown, ctx: unknown) => unknown;
 
 /** One loaded copy of the extension, and what it asked of pi. */
 export interface Loaded {
+  /** The `pi` the extension was given. */
+  pi: ExtensionAPI;
   handlers: Map<string, Handler>;
   commands: Map<string, {handler: (args: string, ctx: unknown) => unknown}>;
   /** Each `pi.sendMessage`, with its options. */
@@ -30,7 +32,7 @@ export interface Loaded {
  */
 export function load(): Loaded {
   const handlers = new Map<string, Handler>();
-  const loaded: Loaded = {
+  const loaded: Omit<Loaded, 'pi'> = {
     handlers,
     commands: new Map(),
     sent: [],
@@ -61,8 +63,9 @@ export function load(): Loaded {
     },
     events: {emit() {}, on: () => () => {}},
   };
-  extension(pi as unknown as ExtensionAPI);
-  return loaded;
+  const api = pi as unknown as ExtensionAPI;
+  extension(api);
+  return {...loaded, pi: api};
 }
 
 export interface Ctx {

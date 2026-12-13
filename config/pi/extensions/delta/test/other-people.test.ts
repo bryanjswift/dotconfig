@@ -349,10 +349,13 @@ describe('others’ activity reaching pi', () => {
               (s) => s.message.customType === 'delta-activity',
             );
 
+          const delivered = (said: string) =>
+            text(activity().map((s) => s.message.content)).includes(said);
+
           // pi idle: the activity reaches pi (the control).
           fake.putItem(thread, message('r1', 'while pi is idle'));
           fake.event(thread, idle);
-          await waitFor(() => activity().length === 1, 'the first batch');
+          await waitFor(() => delivered('while pi is idle'), 'the first');
 
           // pi running: held, then handed over when the run settles.
           ctx.idle = false;
@@ -370,10 +373,13 @@ describe('others’ activity reaching pi', () => {
           );
           ctx.idle = true;
           await loaded.fire('agent_settled', {aborted: false}, ctx);
-          await waitFor(() => activity().length === 2, 'the second batch');
+          await waitFor(() => delivered('while pi runs'), 'the second');
 
-          assert.match(text(activity()), /while pi is idle/);
-          assert.match(text(activity()), /while pi runs/);
+          // Each was handed over as a message pi adds to its transcript and
+          // context, with no options: none that starts or follows a run.
+          for (const {options} of activity()) {
+            assert.equal(options, undefined, text(activity()));
+          }
           for (const {options} of loaded.sent) {
             const o = options as
               | {triggerTurn?: boolean; deliverAs?: string}
@@ -382,6 +388,9 @@ describe('others’ activity reaching pi', () => {
             assert.notEqual(o?.deliverAs, 'followUp', text(loaded.sent));
           }
           assert.deepEqual(loaded.userMessages, []);
+          // The control: the stub records a user message when one is sent.
+          loaded.pi.sendUserMessage('a control');
+          assert.deepEqual(loaded.userMessages, ['a control']);
         } finally {
           await loaded.fire('session_shutdown', {reason: 'quit'}, ctx);
         }
