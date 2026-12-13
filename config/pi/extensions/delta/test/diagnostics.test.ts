@@ -625,6 +625,12 @@ describe('the size of a diagnostic log', () => {
     for (let j = 0; j < 60; j++) log.caught(`large ${j}`, new Error('x'));
     await nextTurn();
     log.close();
+    assert.deepEqual(
+      readdirSync(dir)
+        .filter((n) => n.includes('diagnostics'))
+        .sort(),
+      ['rot.diagnostics.1.jsonl', 'rot.diagnostics.jsonl'],
+    );
     for (const size of [...afterRoom, ...sizes()]) {
       assert.ok(size <= partBytes, `${size}`);
     }
@@ -644,6 +650,12 @@ describe('the size of a diagnostic log', () => {
       numbers,
       numbers.map((_, k) => (numbers[0] as number) + k),
       'one run of numbers',
+    );
+    assert.ok((numbers[0] as number) > 1, 'the first entries are gone');
+    assert.equal(
+      [...before, ...now].some((e) => e.type === 'start'),
+      false,
+      'the start entry is gone',
     );
     assert.equal(now.at(-1)?.where, 'large-59', 'the newest are kept');
     assert.equal(bus.got.at(-1)?.n, numbers.at(-1));

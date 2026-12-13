@@ -363,6 +363,39 @@ describe('exit, as the diagnostic log tells it', () => {
       assert.deepEqual([exit?.signal, exit?.asked], ['SIGKILL', true]);
       inOrder(log, ['process:watch:exit', 'exit:teardown', 'exit:end']);
     }));
+
+  it('a process that ignores SIGTERM: the SIGKILL the extension sends after the grace is noted (S12.5)', () =>
+    withFake(async (fake, sessions) => {
+      // The watch never exits on SIGTERM, so the extension sends SIGKILL
+      // once the grace has passed, however quick the machine; the grace
+      // only bounds how long the test takes.
+      const killGraceMs = 200;
+      fake.script({watchIgnoreTerm: true});
+      const {session, host} = privateSession(fake, sessions, {
+        timing: {...FAST_TIMING, killGraceMs},
+      });
+      simpleRun(session, host, 'one', 'two');
+      await allSent(session);
+      await session.shutdown();
+      fake.script({});
+      const log = entries(fake);
+      const stops = log
+        .filter((e) => label(e) === 'process:watch:stop')
+        .map((e) => e.how);
+      assert.deepEqual(stops, ['SIGTERM', 'SIGKILL'], listing(log));
+      const exit = log.find((e) => label(e) === 'process:watch:exit');
+      assert.deepEqual([exit?.signal, exit?.asked], ['SIGKILL', true]);
+      // Teardown waited at least the grace (a lower bound, which a slow
+      // machine only makes longer).
+      const teardown = log.find((e) => e.step === 'teardown');
+      assert.ok((teardown?.ms as number) >= killGraceMs - 50, listing(log));
+      inOrder(log, [
+        'process:watch:stop',
+        'process:watch:exit',
+        'exit:teardown',
+        'exit:end',
+      ]);
+    }));
 });
 
 /** A session that records subagents, its entries given to `bus`. */
