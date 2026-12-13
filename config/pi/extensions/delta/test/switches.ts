@@ -224,6 +224,16 @@ export interface Switches {
   recordsAsItems?: boolean;
 
   /**
+   * With `recordsAsItems`, a producer's own recorded messages reach its own
+   * watch too, as they reach everyone else's; nothing else about that watch
+   * changes.
+   *
+   * Observed: not observed from Delta, which hides them (contract 4.3).
+   * It exists to show what that hiding prevents.
+   */
+  ownRecordsShown?: boolean;
+
+  /**
    * `thread watch` ignores SIGTERM.
    *
    * Observed: not recorded.
@@ -489,6 +499,7 @@ const NAMES: Names<Switches> = {
   watchTurnHeld: true,
   watchExitAfterReady: true,
   recordsAsItems: true,
+  ownRecordsShown: true,
   watchIgnoreTerm: true,
   appendIgnoreTerm: true,
   noVisibility: true,

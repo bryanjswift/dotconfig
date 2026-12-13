@@ -1273,7 +1273,7 @@ async function watch() {
     return {
       producer: producerInfo(s.producers[key(source, externalId)]),
       items: t.items
-        .filter((item) => item.hiddenFrom !== self)
+        .filter((item) => item.hiddenFrom !== self || script().ownRecordsShown)
         .map(({hiddenFrom: _, ...item}) => item),
       running: threadRunning(s, threadId),
       cursor: s.events.length,
@@ -1311,7 +1311,7 @@ async function watch() {
       const e = s.events[cursor++];
       if (e.thread !== threadId) continue;
       if (e.producer !== undefined && e.producer !== self) continue;
-      if (e.hiddenFrom === self) continue;
+      if (e.hiddenFrom === self && !script().ownRecordsShown) continue;
       out(e.event);
     }
   }
