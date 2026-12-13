@@ -4,10 +4,12 @@
 // tries that makes each wait longer than the last (S6.2).
 //
 // The controller changes these only through the operations here, each
-// named for what the session has decided: it may connect now, not before
-// a time, not until the user asks, or it tries again by itself later.
-// `maybeConnect` reads the time; a connection started any other way
-// doesn't. Rules about the connection that read nothing else stay in
+// named for what the session has decided: it may connect now; not before
+// a time, with nothing trying by itself; not until the user asks; new
+// triggers wait a time while a try already armed stays armed; or it tries
+// again by itself later. Deciding to wait for a time or for the user calls
+// off a try an earlier failure armed. `maybeConnect` reads the time; a
+// connection started any other way doesn't. Rules about the connection that read nothing else stay in
 // `connection.ts`; this holds a timer.
 
 import {backoff, type SenderTiming} from './sender.ts';
@@ -38,7 +40,8 @@ export class ReconnectSchedule {
   at = 0;
   /**
    * The try to reconnect armed by `retryLater`. `notBefore` and
-   * `untilAsked` call it off and forget the handle; `resumed` and `cancel`
+   * `untilAsked` call it off and forget the handle, `mayConnectNow` and
+   * `triggersWait` leave it; `resumed` and `cancel`
    * clear it without forgetting the handle, so a handle here doesn't mean
    * a try is still to come.
    */
@@ -75,6 +78,16 @@ export class ReconnectSchedule {
   notBefore(waitMs: number): void {
     this.at = this.host.now() + waitMs;
     this.callOff();
+  }
+
+  /**
+   * New triggers may connect from `waitMs` from now, and a try already
+   * armed stays armed. For a failure that isn't known to need the user,
+   * such as `delta` being missing while it is replaced: the armed try is
+   * then the only one that comes by itself.
+   */
+  triggersWait(waitMs: number): void {
+    this.at = this.host.now() + waitMs;
   }
 
   /**
