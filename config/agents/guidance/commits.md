@@ -32,6 +32,9 @@ tense, say why the change is needed, how it addresses that (skip this for
 obvious patches), and what effects it has, including side effects. Describe
 the changes as a group, as tersely as that allows; the diff shows the details.
 
+Keep the subject to at most 80 characters, and hard-wrap the body at 72,
+including when passing the message with `git commit -m`.
+
 Draft from the diff as it stands (the staged diff, or the working copy if
 nothing is staged), then check the draft against it:
 
