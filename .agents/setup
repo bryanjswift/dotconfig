@@ -26,6 +26,7 @@
 #   global prefix isn't writable they go in ~/.local instead.
 # - config/pi's dependencies (`npm ci`, which also applies its patches), and
 #   config/pi registered as a pi package (`pi install`).
+# - Links into ~/.agents for the shared AGENTS.md and guidance directory.
 # - Links into ~/.pi/agent for pi's keybindings, APPEND_SYSTEM.md, subagent
 #   profiles and extension config files, and for the shared AGENTS.md
 #   through ~/.agents/AGENTS.md.
@@ -534,6 +535,7 @@ link_pi_config() {
   link "$pi_package/agents" "$pi_agent_dir/agents"
   link "$pi_package/claude-sdk.json" "$pi_agent_dir/claude-sdk.json"
   link "$pi_package/pi-exa.json" "$pi_agent_dir/pi-exa.json"
+  link "$repo/config/agents/guidance" "$HOME/.agents/guidance"
   link "$repo/config/agents/AGENTS.md" "$HOME/.agents/AGENTS.md"
   link "$HOME/.agents/AGENTS.md" "$pi_agent_dir/AGENTS.md"
 }

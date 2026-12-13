@@ -111,13 +111,17 @@ if `.bash_login` doesn't already exist.
 [config/agents/AGENTS.md](config/agents/AGENTS.md) holds instructions shared
 by every coding agent harness. `~/.agents/AGENTS.md` links to it, and each
 harness's global instructions file links to `~/.agents/AGENTS.md`, so moving
-dotconfig means fixing one link. Claude Code doesn't read a global
+dotconfig means fixing the links in `~/.agents`, not each harness's. The
+longer guidance it points to lives in
+[config/agents/guidance](config/agents/guidance), which `~/.agents/guidance`
+links to. Claude Code doesn't read a global
 `AGENTS.md`; `~/.claude/CLAUDE.md` imports it with `@~/.agents/AGENTS.md`
 and keeps Claude-specific instructions itself.
 
     # Link the shared agent instructions into ~/.agents
     mkdir -p ~/.agents
     ln -s ~/Documents/code/dotconfig/config/agents/AGENTS.md ~/.agents/AGENTS.md
+    ln -s ~/Documents/code/dotconfig/config/agents/guidance ~/.agents/guidance
     # Link each harness's global instructions to ~/.agents/AGENTS.md
     mkdir -p ~/.codex ~/.config/delta ~/.gemini ~/.pi/agent
     ln -s ~/.agents/AGENTS.md ~/.codex/AGENTS.md
