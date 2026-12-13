@@ -363,9 +363,13 @@ describe('what else is sent', () => {
       for (const value of Object.values(planted)) {
         assert.ok(!given.includes(value), `${value} was sent`);
       }
-      // No argument names a place outside the checkout.
-      for (const arg of calls.flat().filter((a) => a.startsWith('/'))) {
-        assert.ok(arg === root || arg.startsWith(`${root}/`), arg);
+      // No argument that is a path names a place outside the checkout, once
+      // `..` is resolved (a relative one from the checkout, where `delta`
+      // runs).
+      const paths = (a: string) => path.isAbsolute(a) || a.startsWith('.');
+      for (const arg of calls.flat().filter(paths)) {
+        const at = path.resolve(root, arg);
+        assert.ok(at === root || at.startsWith(`${root}${path.sep}`), arg);
       }
     }));
 });
