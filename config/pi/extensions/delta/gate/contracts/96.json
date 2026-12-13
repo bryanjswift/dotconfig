@@ -14,7 +14,7 @@
     }
   },
   "ack": {
-    "test/offline.test.ts": "65ee25e4ee806c87"
+    "config/pi/extensions/delta/test/offline.test.ts": "65ee25e4ee806c87"
   },
   "review": {
     "head": "398f207f2decfed9f12edc9322a41973d1cd7cac",
