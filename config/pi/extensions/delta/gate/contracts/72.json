@@ -1,0 +1,7 @@
+{
+  "issue": 72,
+  "title": "A record of what the extension did, for diagnosing problems in real use",
+  "require": {
+    "failsOnBase": true
+  }
+}
