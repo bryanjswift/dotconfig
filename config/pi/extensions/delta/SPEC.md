@@ -942,23 +942,24 @@ Against the real service, through pi, as of 2026-12-13:
     (`Δ○`) until the first turn, then connecting and, about two seconds
     after the prompt, syncing; it showed paused, then the paused turn's
     four records waiting, and syncing again about four seconds after the
-    resume; pi exited within 0.2 seconds, after every `delta` process the
-    session had started was logged as stopped and exited, and none of them
-    was running when looked for after the run; and the thread held each
-    prompt and answer once, in order, with the tool call finished and the
-    paused turn last. The two diagnostic logs had 73 entries each, of the
-    same kinds. With identifiers, times and durations removed, the entries
-    were the same and in the same order apart from three: one that differed
-    in a value, and two that had changed places. The sequence of connection
-    states, the commands, the pause entries and the requests to start and
-    stop processes were the same in both, and neither log had an error or a
-    retry. The entry that differed in a value was the state logged when the
-    thread was created: it counted 3 records queued in the session where
-    the model's first reply was written 9 ms after `thread create`
-    returned, and 5 in the session where the reply was written 145 ms
-    before it. The two that changed places were the exits of the watch and
-    the mount, which were stopped together at quit and exited 1 ms apart in
-    both sessions. Neither session met a failure, reconnected or ran a
+    resume; pi exited within 0.2 seconds, after each watch, `thread append`
+    and mount process the session had started was logged as stopped and
+    exited, and none of them was running when looked for after the run;
+    and the thread held each prompt and answer once, in order, with the
+    tool call finished and the paused turn last. The two diagnostic logs
+    had 73 entries each, of the same kinds. With identifiers, times and
+    durations removed, the entries were the same and in the same order
+    apart from three: one that differed in a value, and two that had
+    changed places. The sequence of connection states, the commands, the
+    pause entries and the requests to start and stop processes were the
+    same in both, and neither log had an error or a retry. The entry that
+    differed in a value was the state logged when the thread was created:
+    it counted 3 records queued in the session where the model's first
+    reply was written 9 ms after `thread create` returned, and 5 in the
+    session where the reply was written 144 ms before it. The two that
+    changed places were the exits of the watch and the mount, which were
+    stopped together at quit and exited 1 ms apart in both sessions.
+    Neither session met a failure, reconnected after one or ran a
     subagent, so the run shows nothing about those.
   - On pi 1.9.1, on 2026-12-13, in one run on one account:
     - Again: the footer going from not connected through connecting to
