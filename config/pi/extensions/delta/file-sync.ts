@@ -3,9 +3,9 @@
 // pass by itself, stopping it, and telling the user when file sync is off.
 //
 // File sync owns the mount and what is known about it. It reaches the rest
-// of the session's controller (`session.ts`) only through `FileSyncHost`,
-// which the controller builds from closures over its own state, so what it
-// reads is always read afresh.
+// of the session's controller (`session.ts`) only through `FileSyncHost`.
+// The host's functions read the controller's state when they are called;
+// `cli`, `timing`, `log` and `capture` are objects the controller sets once.
 
 import type {EditCapture} from './capture.ts';
 import type {DeltaCli} from './cli.ts';

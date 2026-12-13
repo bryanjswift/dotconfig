@@ -189,7 +189,7 @@ describe('a mount that fails', () => {
         timing: {...FAST_TIMING, mountReadyTimeoutMs: 150_000},
       });
       // What the session's current mount reports, each time it reports it
-      // (file sync's `lastMount`), with the mount that reported it and what the session
+      // (`lastMount`), with the mount that reported it and what the session
       // shows in its status once it has dealt with the report: the session
       // shows `failed` only until it starts a new mount, which a test
       // reading the status now and then can miss. The status is read in a
