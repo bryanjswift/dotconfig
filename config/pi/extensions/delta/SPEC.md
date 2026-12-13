@@ -825,14 +825,14 @@ Kept current until empty. As of 2026-12-13:
   checkout and sets itself paused. `/delta status` then shows no error, and
   `/delta resume` answers only that the journal can't be written, without
   what to do about it. Found by reading the code; no test shows it.
-- **S6.9, S12.1** When the session's saved state can't be written as it starts
-  `thread append`, before that process is handed what is queued, or its
-  journal can't be written just before, as it marks agent output to record
-  again, the session goes on to count itself connected, which clears the
-  error. When no pause made that connection, once the teardown that the
-  failure queued has run, the footer and `/delta status` show the session as
-  syncing, with no error, while its `thread append`, `thread watch` and
-  file-sync mount are stopped. Found by reading the code; no test shows it.
+- **S6.9, S12.1** When the session, as it starts `thread append`, can't save
+  which records it is about to hand that process, or can't write its journal
+  just before, as it marks agent output to record again, it goes on to count
+  itself connected, which clears the error. When no pause has been asked for,
+  once the teardown that the failure queued has run, the footer and `/delta
+  status` show the session as syncing, with no error, while its `thread
+  append`, `thread watch` and file-sync mount are stopped. Found by reading
+  the code; no test shows it.
 - **S8.5** Quitting pi interactively while `/delta unshare` waits for
   Delta shows no warning that the thread may still be visible to the
   organization. Seen once against Delta on pi 1.9.1, on a thread that was
