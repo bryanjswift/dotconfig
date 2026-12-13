@@ -160,6 +160,17 @@ export interface Switches {
   receiptsHeldAfter?: number;
 
   /**
+   * Once Delta has recorded an update to the tool call with this ID from
+   * the append's producer, `thread append` stores nothing more and prints no
+   * receipt while this is set, and goes on once a script without it
+   * replaces this one. An update it refuses doesn't count.
+   *
+   * Observed: not recorded. It lets a test stop Delta between a tool call
+   * and its result, however long the test takes to see the call.
+   */
+  receiptsHeldAfterCall?: string;
+
+  /**
    * `thread append` stores what it reads but prints no receipt.
    *
    * Observed: not recorded. It stands for receipts lost on the way.
@@ -451,6 +462,7 @@ const NAMES: Names<Switches> = {
   firstReceiptDelayMs: true,
   receiptsHeld: true,
   receiptsHeldAfter: true,
+  receiptsHeldAfterCall: true,
   silentReceipts: true,
   watchReadyDelayMs: true,
   watchTurnHeld: true,
