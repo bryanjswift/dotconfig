@@ -331,7 +331,8 @@ function noThreadYet(
     };
   }
   const mode = host.mode();
-  if (mode === 'manual') {
+  // A manual session asked to sync (S8.4) makes its thread as others do.
+  if (mode === 'manual' && !host.state().shared) {
     return {
       ok: true,
       message:

@@ -287,15 +287,16 @@ When requirements conflict, the earlier one wins.
   visibility; with the organization or privately, that the choice is kept;
   with addresses, that nobody was invited. `/delta unshare` then asks Delta
   nothing and reports success, saying that the thread the session makes will
-  be private or, in a `manual` session, that none is made until
-  `/delta share`; it doesn't say that Delta confirmed anything, since S8.5 is
-  about a thread that exists. While the session is connecting and, before the
-  command, would have made the thread visible to the organization,
-  `/delta unshare` instead reports failure and says that the thread may still
-  be visible to the organization. `/delta status` says when the thread is
-  private by the user's choice in a session whose mode is `organization`.
-  While there is no thread and the session isn't shown as connecting, it also
-  says there when the thread will be private by that choice.
+  be private or, in a `manual` session that hasn't been asked to sync, that
+  none is made until `/delta share`; it doesn't say that Delta confirmed
+  anything, since S8.5 is about a thread that exists. While the session is
+  connecting and, before the command, would have made the thread visible to
+  the organization, `/delta unshare` instead reports failure and says that the
+  thread may still be visible to the organization. `/delta status` says when
+  the thread is private by the user's choice in a session whose mode is
+  `organization`. While there is no thread and the session isn't shown as
+  connecting, it also says there when the thread will be private by that
+  choice.
 
 ## 9. Pausing
 

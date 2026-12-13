@@ -294,6 +294,21 @@ describe('/delta share before the session has a thread', () => {
         assert.ok(!asked(fake, 'invite'));
       }));
   }
+
+  it('in a manual session asked to sync by a share that failed, lets /delta unshare answer as a private session does (S8.10)', () =>
+    withFake(async (fake, sessions) => {
+      const {session, host} = await start(fake, sessions, 'manual');
+      await unreachable(fake, session, host, 'manual');
+      const shared = await session.share({kind: 'organization'});
+      assert.equal(shared.ok, false);
+      // Not connecting: no thread can be being created, whatever the choice.
+      await waitFor(() => inside(session).conn === 'offline', 'offline');
+      const result = await session.unshare();
+      assert.equal(result.ok, true, result.message);
+      assert.equal(result.message, NO_THREAD_YET.private);
+      reachable(fake, session);
+      assert.equal(await threadVisibility(fake, session), 'private');
+    }));
 });
 
 /** The session's `delta` command `name` fails with `message`. */
