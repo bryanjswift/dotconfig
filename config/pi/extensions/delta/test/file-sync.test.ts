@@ -189,7 +189,7 @@ describe('a mount that fails', () => {
         timing: {...FAST_TIMING, mountReadyTimeoutMs: 150_000},
       });
       // What the session's current mount reports, each time it reports it
-      // (`lastMount`), with the mount that reported it and what the session
+      // (file sync's `lastMount`), with the mount that reported it and what the session
       // shows in its status once it has dealt with the report: the session
       // shows `failed` only until it starts a new mount, which a test
       // reading the status now and then can miss. The status is read in a
@@ -198,10 +198,13 @@ describe('a mount that fails', () => {
       // a timer of at least `retryBaseMs`: anyone reading the status in
       // that time sees the same.
       const s = inside(session);
-      assert.ok(Object.hasOwn(s, 'lastMount'), 'the session has no lastMount');
+      assert.ok(
+        Object.hasOwn(s.fileSync, 'lastMount'),
+        'file sync has no lastMount',
+      );
       const reported: {state: string; mount: unknown; shown?: string}[] = [];
-      let last = s.lastMount;
-      Object.defineProperty(s, 'lastMount', {
+      let last = s.fileSync.lastMount;
+      Object.defineProperty(s.fileSync, 'lastMount', {
         configurable: true,
         enumerable: true,
         get: () => last,
