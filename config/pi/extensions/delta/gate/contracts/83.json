@@ -5,5 +5,21 @@
   "require": {
     "failsOnBase": true,
     "covers": ["S8.10"]
+  },
+  "waive": {
+    "tests": {
+      "sharing while Delta cannot be reached > says what failed when a share can’t reach Delta (S12.4)": "The test asserted the wording this issue replaces: \"Delta could not share the thread with your organization (…). Run /delta share again\". While the session counts itself offline and the failure is one that may pass by itself, the answer now leads with \"Delta can't be reached (…)\" and says the share or the invitation wasn't confirmed. The test keeps its two targets and its checks that the command fails and points to /delta status; it expects the new wording, and it waits for the session to count itself offline before it shares, because the wording now depends on that."
+    },
+    "spec": {
+      "S8.7": "The sentence \"The command's message says both.\" was untrue before this change for every answer of `/delta unshare` but one, and this change adds an answer for a session with no thread, where saying that syncing continues would be wrong for a manual session. The requirement now names the answer that says both: the report that the session's thread is private again. What the command does is unchanged."
+    }
+  },
+  "ack": {
+    "config/pi/extensions/delta/test/sharing.test.ts": "36658fa1259001b4"
+  },
+  "review": {
+    "head": "45e4a97dc53ea906dc0e8e44b7f36d8d209a8ad0",
+    "by": "GPT 6.2 Sol, four times, reading the code without running it: twice at high reasoning effort on the whole change, at two earlier heads, and twice at medium effort on what had changed since the review before, the last on this head. The author was Claude Opus 5.5. The integrator, Claude Fable 5.2, read the changed source, specification and existing test, and wrote the last five commits.",
+    "summary": "The first review found that `/delta unshare` could report success while a thread asked for as visible to the organization was being created, and that several answers promised what the session would do later or said Delta had not acted when its answer may only have been lost. The author then made the session record the visibility a thread creation asks for, made `/delta unshare` report failure while such a creation asks for the organization's, and reworded the answers, `/delta status` and S8.10 to say what was saved and seen. The second review found wording that called the creation one outstanding call, an S8.7 that overstated, a helper that added a full stop after other punctuation, and tests that could pass with part of their title missing; the third found one S8.10 sentence, one comment and one test that read the wrong thread. The integrator fixed those. The fourth review answered yes on the code, the specification, the test and the commit messages of this head, and faulted three sentences of the description, which were then reworded. Accepted without a fix, and listed in the description under \"Not covered\": the race tracked as issue 86; that \"Delta can't be reached\" is how the session classes any failure that may pass by itself; that an answer says \"saved\" when the state file could not be written, which the session reports as its own error; that a share ending with no thread takes its reason from the error the session holds when the answer is written; that an error ending in a closing quotation mark gets a full stop after it; and that the dialog and status tests stop short of the dialog's options and the command. Sentences of earlier commit messages that the final tree makes untrue are corrected in the description and in the merge commit. Not run against Delta."
   }
 }
