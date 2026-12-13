@@ -784,6 +784,24 @@ say that they exist.
 
 Kept current until empty. As of 2026-12-13:
 
+- **P3** After the session continues in a new thread (S6.7), the `Upload:`
+  line of `/delta status` goes on giving the earlier thread's upload state:
+  while the session has no thread yet, where it would say that nothing was
+  uploaded, and once it has one, until Delta reports an upload state for
+  the new thread. Found by reading the code; no test shows it.
+- **P3, S6.9, S12.2, S12.4** After the journal has failed, `/delta share`
+  in a session that has no thread yet and whose pause is asked for or in
+  effect still sets the thread up. When that succeeds, `/delta share
+  private` can answer that the session is syncing privately, although the
+  session's own records aren't sent to the thread while pi runs. When it
+  fails, its failure becomes the error the session shows, in place of the
+  journal's where that was still shown: the command, `/delta status` and a
+  later `/delta resume` give that failure and not that the journal can't
+  be written. Where the failure is that the user is signed out, the action
+  they give is to sign in and run `/delta resume`, which can't help, since
+  `/delta resume` doesn't connect again in a session whose journal has
+  failed; where it is that Delta can't be reached, they give no action.
+  Found by reading the code; no test shows it.
 - **S6.2, S12.1** When only `thread append` keeps failing while everything
   else about Delta works, the session reconnects, fails and starts over
   about every half minute: the tries don't spread out to one a minute, and
@@ -799,25 +817,29 @@ Kept current until empty. As of 2026-12-13:
   reconnect follow waits of their own, which double up to a minute and
   start from half a second when the session hasn't had to reconnect in
   that time. Seen only with a stand-in whose watch exits that way.
-- **S6.2** A try to reconnect that an earlier failure scheduled can still
-  run after the session has stopped for a failure that needs the user. The
-  wait before that try can end while `/delta share`, in a session without a
-  thread, is asking Delta for one; unless nothing waits to be sent or a
-  pause is in effect, the try is then queued behind the share's request.
-  If the share's request finds the user signed out, an unsuitable `delta`
+- **S6.2, S12.4** A try to reconnect that an earlier failure scheduled can
+  still run after the session has stopped for a failure that needs the
+  user. The wait before that try can end while `/delta share`, in a
+  session without a thread, is connecting or setting the thread up. If
+  records wait to be sent, or a recorded subagent waits for the session's
+  thread, and no pause is in effect, the try is then queued behind it. If
+  what the share started finds the user signed out, an unsuitable `delta`
   version or a refusal Delta marks as not retryable, the session shows
-  that and stops, and the queued try then tries to connect all the same,
-  without the user asking. When it fails in a way that can pass, the
-  session goes on trying to reconnect by itself. Found by reading the
+  that and stops, and the queued try can then try to connect all the
+  same, without the user asking. It can start before `/delta share` has
+  built its answer and clear the failure the session shows, so that the
+  command answers only that the thread couldn't be created, without what
+  to do about it. When the queued try fails in a way that can pass and the
+  session is still running, it schedules another try. Found by reading the
   code; no test shows it.
-- **S6.4, S11.1, S11.8** Once a try to connect has found that `delta`
-  can't be run, the session goes on treating it as unable to run until a
-  connection succeeds, also when `delta` has been installed since and a
-  later try runs it and ends another way, as when the user is signed out
-  or Delta can't be reached. Until then a subagent that starts isn't
-  recorded, and pi's exit says nothing about records of the session or of
-  its subagents that weren't sent. Found by reading the code; no test
-  shows it.
+- **S6.2, S6.4, S11.8** Once a try to connect has found that `delta` can't
+  be run, the session goes on treating it as unable to run until a
+  connection succeeds, also when `delta` can be run again and a later try
+  runs it and ends another way, as when the user is signed out or Delta
+  can't be reached. Meanwhile a subagent whose recording is decided isn't
+  recorded. When pi exits while this lasts, with records of the session or
+  of its subagents unsent, it says nothing about them. Found by reading
+  the code; no test shows it.
 - **S6.6** What waits for a teammate's turn can take over a turn that
   Delta had already reported to the session. At times the session hands
   nothing more to Delta until what it handed before has its receipts, so
@@ -846,22 +868,18 @@ Kept current until empty. As of 2026-12-13:
   checkout and sets itself paused. `/delta status` then shows no error, and
   `/delta resume` answers only that the journal can't be written, without
   what to do about it. Found by reading the code; no test shows it.
-- **S6.9, S12.1, S12.2** A pause that takes effect after the journal has
-  failed clears the journal's error once it has stopped sending.
-  `/delta status` then shows no error, and `/delta resume` answers only
-  that the journal can't be written, without what to do about it. There,
-  and where the error was cleared as pi opened a session saved as paused,
-  `/delta resume` clears the saved pause but the session goes on counting
-  itself paused: `/delta status` says both that it isn't syncing because
-  it is paused and that it isn't paused, and the footer, once something
-  redraws it, shows nothing. Found by reading the code; no test shows it.
-- **S6.9, S12.2** After the journal has failed, `/delta share` in a session
-  that has no thread yet and whose pause is asked for or in effect still
-  asks Delta to create the thread. When that fails, as when the user is
-  signed out or Delta can't be reached, its failure replaces the journal's
-  error: the command, `/delta status` and a later `/delta resume` give that
-  failure and what to do about it, not the journal's. Found by reading the
-  code; no test shows it.
+- **S6.9, S12.1, S12.2, S12.4** When a pause finishes stopping sending
+  after the journal has failed, it clears the error the session shows,
+  unless `/delta resume` or pi's exit ended the pause first. `/delta
+  status` then shows no error, and a `/delta resume` that follows with no
+  new error set in between answers only that the journal can't be written,
+  without what to do about it. Unless something has since changed the
+  connection, that `/delta resume` clears the saved pause but leaves the
+  session counting itself paused: `/delta status` says both that it isn't
+  syncing because it is paused and that it isn't paused, and the footer,
+  once something redraws it, shows nothing. The same can follow a `/delta
+  resume` after the error was cleared as pi opened a session saved as
+  paused. Found by reading the code; no test shows it.
 - **S6.9, S12.1** When the session, as it starts `thread append`, can't save
   which records it is about to hand that process, or can't write its journal
   just before, as it marks agent output to record again, it goes on to count
@@ -886,11 +904,12 @@ Kept current until empty. As of 2026-12-13:
   queued is sent when it reconnects, while the try to reconnect that the
   session schedules does nothing as long as the pause holds. Found by
   reading the code; no test shows it.
-- **S12.1** `/delta resume` in a session whose journal has failed clears a
-  pause that was asked for or in effect, and returns its failure without
-  redrawing the footer, which goes on showing the session as paused or
-  pausing until something else redraws it. Found by reading the code; no
-  test shows it.
+- **S9.2, S9.4, S12.1** `/delta resume` in a session whose journal has
+  failed clears the saved pause and returns an error, without sending what
+  was held back while paused or trying to connect again. Where a pause had
+  been asked for, it doesn't redraw the footer either, which goes on
+  showing the session as paused or pausing until something else redraws
+  it. Found by reading the code; no test shows it.
 - **S12.1** When `thread watch` keeps exiting right after it becomes
   ready, the footer can show the session as syncing for a moment each time
   the watch comes back, between showing it not connected: when the session
