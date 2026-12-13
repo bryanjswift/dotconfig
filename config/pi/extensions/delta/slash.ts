@@ -293,7 +293,7 @@ function newThreads(s: StatusSnapshot): string | undefined {
     : `New threads: ${AUDIENCE[chosen]}, by your choice`;
 }
 
-/** The thread's link, or that a creation is outstanding (S8.10). */
+/** The thread's link, or that a creation is under way (S8.10). */
 function describeThread(s: StatusSnapshot): string {
   if (!s.threadId && s.creating) {
     return `none yet (creating a thread, asked for as ${AUDIENCE[s.creating]})`;

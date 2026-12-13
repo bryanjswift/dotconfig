@@ -255,7 +255,8 @@ When requirements conflict, the earlier one wins.
   invited and who wasn't, with Delta's reason. If nobody was invited, the
   command is reported as failed.
 - **S8.7** Unsharing doesn't stop syncing and doesn't remove invited people.
-  When the session has a thread, the command's message says both.
+  When `/delta unshare` reports that the session's thread is private again,
+  its message says both.
 - **S8.8** `/delta status` shows the thread's link and who can see it, as
   Delta reports it at that moment.
 - **S8.9** `/delta share` and `/delta unshare` are about the thread the
@@ -278,19 +279,19 @@ When requirements conflict, the earlier one wins.
   the visibility of threads the session creates from then on, asks Delta
   nothing, and reports success, saying what it saved and not that Delta
   confirmed anything, since S8.5 is about a thread that exists. It reports
-  failure instead while a thread creation asked for with the organization's
-  visibility is outstanding; the choice is saved all the same, and that
-  creation isn't changed. `/delta share` with the organization or privately
-  saves that visibility the same way, and with people's addresses leaves the
-  saved visibility as it was; it then tries to create the thread (S8.4). A
-  `/delta share` that ends with no thread reports failure and keeps the saved
-  visibility and the request to sync, so the session may create the thread
-  later without the command being run again; its message says which visibility
-  a thread the session creates from then on will have. `/delta status` shows
-  the visibility saved for new threads when the mode is known and that
-  visibility differs from the one the mode gives, and, while the session has
-  no thread, a thread creation that is outstanding, with the visibility it was
-  asked for with.
+  failure instead while the session is creating a thread that it asked for with
+  the organization's visibility, the waits between its tries included; the
+  choice is saved all the same, and that creation isn't changed. `/delta share`
+  with the organization or privately saves that visibility the same way, and
+  with people's addresses leaves the saved visibility as it was; it then tries
+  to create the thread (S8.4). A `/delta share` that ends with no thread reports
+  failure and keeps the saved visibility and the request to sync, so the session
+  may create the thread later without the command being run again; its message
+  says which visibility a thread the session creates from then on will have.
+  `/delta status` shows the visibility saved for new threads when the mode is
+  known and that visibility differs from the one the mode gives, and, while the
+  session has no thread, a thread creation that is under way, with the
+  visibility it asks for.
 
 ## 9. Pausing
 

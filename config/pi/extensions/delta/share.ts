@@ -55,7 +55,7 @@ export interface ShareHost {
   mode(): 'manual' | 'private' | 'organization' | undefined;
   /** The session counts itself as not connected: Delta can't be reached. */
   offline(): boolean;
-  /** The visibility of a thread creation asked for and not yet answered. */
+  /** The visibility a thread creation under way asks for. */
   creating(): 'private' | 'organization' | undefined;
   /** The visibility a thread this session creates now would have. */
   newThreadVisibility(): 'private' | 'organization';
@@ -314,7 +314,7 @@ export async function unshareThread(host: ShareHost): Promise<ActionResult> {
  * `/delta unshare` before the session has a thread (S8.10): private is
  * saved for each thread the session asks Delta to create from then on, and
  * Delta is told nothing, so nothing is said to be confirmed (S8.5). A
- * creation already asked for with the organization's visibility isn't
+ * creation under way that asks for the organization's visibility isn't
  * changed by that (issue #86), so the command then reports failure.
  */
 function noThreadYet(host: ShareHost): ActionResult {

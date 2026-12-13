@@ -236,7 +236,7 @@ export interface StatusSnapshot {
   visibility: string | undefined;
   /** Who the user chose, by command, should see threads this session makes. */
   visibilityChoice?: 'private' | 'organization';
-  /** The visibility of a thread creation asked for and not yet answered. */
+  /** The visibility a thread creation under way asked for. */
   creating?: 'private' | 'organization';
   upload: string | undefined;
   access: string | undefined;
@@ -629,7 +629,11 @@ export class DeltaSession {
   private readonly reply: ReplyStream;
   /** What `/delta share` and `/delta unshare` use (`share.ts`). */
   private readonly sharing: ShareHost;
-  /** The visibility of a `thread create` asked for and not yet answered. */
+  /**
+   * The visibility a thread creation under way asks for: set from before
+   * its first `thread create` until its last has returned, so also during
+   * the waits between tries, which ask for the same visibility.
+   */
   private creating: 'private' | 'organization' | undefined;
   private readonly announced = new Set<string>();
   private sessionName: string | undefined;
