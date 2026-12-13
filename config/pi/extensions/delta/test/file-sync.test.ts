@@ -73,17 +73,30 @@ describe('mounting the checkout', () => {
 describe('binding the checkout to a worktree', () => {
   it('two sessions that list before either mounts end on the bound worktree (L15.9)', async () => {
     await withFake(async (fake, sessions) => {
-      fake.script({mountDelayMs: 600});
-      const a = privateSession(fake, sessions, {sessionId: 'a'});
-      const b = privateSession(fake, sessions, {sessionId: 'b'});
+      // No mount binds the checkout until both are waiting to: by then each
+      // session has listed the worktrees before either mounted, however
+      // long its `delta` commands took. The sessions' limit for a mount to
+      // become ready is longer than the test's waits together.
+      fake.script({held: {'worktree mount': true}});
+      const timing = {...FAST_TIMING, mountReadyTimeoutMs: 180_000};
+      const a = privateSession(fake, sessions, {sessionId: 'a', timing});
+      const b = privateSession(fake, sessions, {sessionId: 'b', timing});
       simpleRun(a.session, a.host, 'x', 'y');
       simpleRun(b.session, b.host, 'x', 'y');
+      await waitFor(
+        () =>
+          fake.oneshotPids().filter((p) => p.command === 'worktree mount')
+            .length >= 2,
+        'both mounts waiting',
+        60_000,
+      );
+      fake.script({});
       await waitFor(
         () =>
           a.session.status().mount.state === 'mounted' &&
           b.session.status().mount.state === 'mounted',
         'both mounted',
-        15_000,
+        60_000,
       );
       const state = fake.state();
       const creates = fake
