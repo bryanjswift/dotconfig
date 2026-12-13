@@ -666,7 +666,7 @@ export class DiagnosticLog {
       flushed: (counts) =>
         step('flush', () => {
           const [left, owed] = counts();
-          return {done: left === 0 && !owed, left, owed};
+          return {left, owed};
         }),
     };
   }

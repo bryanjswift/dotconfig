@@ -411,7 +411,7 @@ jq -c 'select(.type == "state") | [.time, .shown, .conn, .files, .errorCode]' "$
 # Which delta commands failed, and with what code?
 jq -c 'select(.type == "command" and .ok == false) | [.time, .command, .code]' "$log"
 # Where did exiting pi spend its time?
-jq -c 'select(.type == "exit") | [.step, .ms, .done]' "$log"
+jq -c 'select(.type == "exit") | [.step, .ms, .left, .owed]' "$log"
 ```
 
 ### Settings

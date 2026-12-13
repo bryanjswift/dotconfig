@@ -118,13 +118,34 @@ describe('a session’s diagnostic log', () => {
       });
       assert.equal(appendExit?.answeredThrough, sent);
       const end = log.at(-1);
+      // The flush step says what was left once the wait ended, and nothing
+      // about why it ended: the counts after it can't tell.
+      const {
+        time: _t,
+        ms,
+        ...flush
+      } = log.find((e) => e.step === 'flush') ?? {};
+      assert.equal(typeof ms, 'number');
       assert.deepEqual(
         {
-          flush: log.find((e) => e.step === 'flush')?.done,
+          flush,
           queued: end?.queued,
           waitMs: log.find((e) => e.step === 'begin')?.waitMs,
         },
-        {flush: true, queued: 0, waitMs: FAST_TIMING.shutdownFlushMs},
+        {
+          flush: {
+            v: 1,
+            n: log.findIndex((e) => e.step === 'flush') + 1,
+            pid: process.pid,
+            session: 'session-1',
+            type: 'exit',
+            step: 'flush',
+            left: 0,
+            owed: false,
+          },
+          queued: 0,
+          waitMs: FAST_TIMING.shutdownFlushMs,
+        },
       );
       assert.equal(typeof end?.totalMs, 'number');
       // Every entry is this process's, this session's, and numbered.
