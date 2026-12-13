@@ -190,3 +190,23 @@ export async function run(
   ctx.idle = true;
   await loaded.fire('agent_settled', {aborted: false}, ctx);
 }
+
+/**
+ * Runs `/delta status` until what it last showed matches `pattern`, for at
+ * most as long as `waitFor` waits.
+ */
+export async function statusShows(
+  loaded: Loaded,
+  ctx: Ctx,
+  pattern: RegExp,
+): Promise<void> {
+  const start = Date.now();
+  for (;;) {
+    await loaded.commands.get('delta')?.handler('status', ctx);
+    if (pattern.test(ctx.notes.at(-1) ?? '')) return;
+    if (Date.now() - start > 8000) {
+      throw new Error(`timed out waiting for /delta status to show ${pattern}`);
+    }
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}

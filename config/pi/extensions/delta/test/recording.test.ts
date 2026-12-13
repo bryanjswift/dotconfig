@@ -2,14 +2,23 @@
 // happens when Delta rejects one of the records.
 
 import assert from 'node:assert/strict';
-import {chmodSync, readFileSync} from 'node:fs';
+import {chmodSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, it} from 'node:test';
 import {
+  context,
+  gitCheckout,
+  load,
+  statusShows,
+  withAgentDir,
+} from './entry-point.ts';
+import {
   contiguous,
+  type FakeDelta,
   isIdle,
   privateSession,
   simpleRun,
+  text,
   waitFor,
   withFake,
 } from './helpers.ts';
@@ -289,3 +298,147 @@ describe('a record Delta rejects', () => {
     });
   });
 });
+
+describe('what else is sent', () => {
+  it('sends nothing of pi’s settings, credentials or environment, nor files outside the checkout (S5.7)', () =>
+    withFake(async (fake) => {
+      // Made-up values, planted where each could be picked up.
+      const planted = {
+        env: 'planted-env-5f7c',
+        key: 'planted-key-5f7c',
+        settings: 'planted-settings-5f7c',
+        auth: 'planted-auth-5f7c',
+        deltaJson: 'planted-delta-json-5f7c',
+        outside: 'planted-outside-5f7c',
+      };
+      const root = gitCheckout(path.join(fake.root, 'checkout'));
+      const outside = path.join(fake.root, 'outside');
+      mkdirSync(outside);
+      writeFileSync(path.join(outside, 'notes.txt'), planted.outside);
+      const was = {
+        env: process.env.PI_DELTA_TEST_PLANTED,
+        key: process.env.PI_DELTA_TEST_PLANTED_API_KEY,
+      };
+      process.env.PI_DELTA_TEST_PLANTED = planted.env;
+      process.env.PI_DELTA_TEST_PLANTED_API_KEY = planted.key;
+      try {
+        await withAgentDir(
+          fake,
+          {note: planted.deltaJson},
+          async (agentDir) => {
+            writeFileSync(
+              path.join(agentDir, 'settings.json'),
+              JSON.stringify({defaultModel: planted.settings}),
+            );
+            writeFileSync(
+              path.join(agentDir, 'auth.json'),
+              JSON.stringify({example: {type: 'api_key', key: planted.auth}}),
+            );
+            await editingRun(fake, root);
+          },
+        );
+      } finally {
+        for (const [name, value] of [
+          ['PI_DELTA_TEST_PLANTED', was.env],
+          ['PI_DELTA_TEST_PLANTED_API_KEY', was.key],
+        ] as const) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+      }
+
+      // Everything the stand-in was given: each command's arguments, and
+      // each line written to `thread append`, which it keeps as a record.
+      const calls = fake.calls();
+      const records = Object.values(fake.state().producers).flatMap(
+        (p) => p.records,
+      );
+      assert.ok(contiguous(records.map((r) => r.sequence)), 'every line kept');
+      const given = `${text(calls)}\n${text(records)}`;
+      // The control: what the session did send is there to be found.
+      assert.match(given, /the prompt 5f7c/);
+      assert.ok(captured(calls, 'start') && captured(calls, 'stop'));
+      const mount = calls.find((c) => c.includes('mount'));
+      assert.ok(mount?.includes(root), text(mount));
+      for (const value of Object.values(planted)) {
+        assert.ok(!given.includes(value), `${value} was sent`);
+      }
+      // No argument names a place outside the checkout.
+      for (const arg of calls.flat().filter((a) => a.startsWith('/'))) {
+        assert.ok(arg === root || arg.startsWith(`${root}/`), arg);
+      }
+    }));
+});
+
+/** Whether the stand-in was asked to `thread capture` `action`. */
+function captured(calls: string[][], action: string): boolean {
+  return calls.some((c) => c.includes('capture') && c.includes(action));
+}
+
+/**
+ * One run through the extension's entry point in the checkout at `root`,
+ * once its files sync, that writes a file with an attributed tool call,
+ * then pi quits once the stand-in has the run's end and the call's capture.
+ */
+async function editingRun(fake: FakeDelta, root: string): Promise<void> {
+  const loaded = load();
+  const ctx = context(fake, 'sess-57', root);
+  const input = {path: 'a.txt', content: 'edited'};
+  try {
+    await loaded.fire('session_start', {reason: 'startup'}, ctx);
+    ctx.idle = false;
+    await loaded.fire('agent_start', {}, ctx);
+    await loaded.fire(
+      'message_end',
+      {message: {role: 'user', content: 'the prompt 5f7c'}},
+      ctx,
+    );
+    await statusShows(loaded, ctx, /Edit attribution: on/);
+    await loaded.fire(
+      'message_end',
+      {
+        message: {
+          role: 'assistant',
+          stopReason: 'toolUse',
+          content: [
+            {type: 'toolCall', id: 'c1', name: 'write', arguments: input},
+          ],
+        },
+      },
+      ctx,
+    );
+    const call = {toolCallId: 'c1', toolName: 'write'};
+    await loaded.fire('tool_call', {...call, input}, ctx);
+    await loaded.fire('tool_execution_start', {...call, args: input}, ctx);
+    await loaded.fire(
+      'tool_execution_end',
+      {
+        ...call,
+        result: {content: [{type: 'text', text: 'wrote a.txt'}]},
+        isError: false,
+      },
+      ctx,
+    );
+    await loaded.fire(
+      'message_end',
+      {
+        message: {
+          role: 'assistant',
+          stopReason: 'stop',
+          content: [{type: 'text', text: 'done'}],
+        },
+      },
+      ctx,
+    );
+    ctx.idle = true;
+    await loaded.fire('agent_settled', {aborted: false}, ctx);
+    await waitFor(
+      () =>
+        isIdle(fake.producer('sess-57')?.records.at(-1)) &&
+        captured(fake.calls(), 'stop'),
+      'the run’s end and the capture’s',
+    );
+  } finally {
+    await loaded.fire('session_shutdown', {reason: 'quit'}, ctx);
+  }
+}
