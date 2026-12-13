@@ -5,12 +5,13 @@
 
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, realpathSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, it} from 'node:test';
-import type {Entry} from '../diagnostics.ts';
+import {DiagnosticLog, type Entry} from '../diagnostics.ts';
 import {detectCheckout} from '../git.ts';
 import type {DeltaSession} from '../session.ts';
+import {SessionStore} from '../store.ts';
 import {
   entries,
   listing,
@@ -26,6 +27,7 @@ import {
   privateSession,
   records,
   simpleRun,
+  testConfig,
   text,
   waitFor,
   withFake,
@@ -61,6 +63,14 @@ const CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /** The fields written in the shape of an error's code. */
 const CODE_FIELDS = new Set(['code', 'errorCode', 'name']);
 
+/** Fields with a shape of their own; the rest are IDs. */
+const SHAPES: Record<string, RegExp> = {
+  audience: /^(?:private|organization|other)$/,
+  signal: /^(?:SIG[A-Z0-9]{1,16}|other)$/,
+  how: /^(?:end_input|SIG[A-Z0-9]{1,16}|other)$/,
+  where: /^(?:[a-z0-9-]{1,64}|other)$/,
+};
+
 /**
  * The string values of `entry` that are neither its time, a command's name,
  * a place in this folder's files, nor of the shape their field allows.
@@ -78,7 +88,7 @@ function freeText(entry: Entry): string[] {
               ? /^[a-z0-9-]+\.ts:\d{1,6}$/.test(value)
               : CODE_FIELDS.has(key)
                 ? CODE.test(value)
-                : ID.test(value);
+                : (SHAPES[key] ?? ID).test(value);
       if (!fine) out.push(`${key}: ${value}`);
     } else if (value && typeof value === 'object') {
       for (const [k, v] of Object.entries(value)) walk(k, v);
@@ -425,5 +435,79 @@ describe('what the diagnostic log holds', () => {
       assert.equal(refused?.event, 'error');
       assert.equal(refused?.retryable, false);
       assert.equal(typeof refused?.childPid, 'number');
+    }));
+
+  it('writes of a damaged or edited saved state only what has its field’s shape (S12.6)', () =>
+    withFake(async (fake, sessions) => {
+      const damaged = {
+        audience: `${MARK}@example.com`,
+        paused: `${MARK}-paused`,
+        orphans: `${MARK}-orphans`,
+      };
+      // A session opened on a saved state file holding them.
+      mkdirSync(fake.stateDir, {recursive: true});
+      writeFileSync(
+        path.join(fake.stateDir, 'session-1.json'),
+        JSON.stringify({version: 1, sessionId: 'session-1', ...damaged}),
+      );
+      const bus = recordingBus();
+      const {session, host} = privateSession(fake, sessions, {events: bus});
+      simpleRun(session, host, 'one', 'two');
+      await allSent(session);
+      await session.shutdown();
+      const log = entries(fake);
+      const start = log.find((e) => e.type === 'start');
+      const first = log.find((e) => e.type === 'state');
+      assert.deepEqual(
+        [start?.paused, start?.orphans, first?.audience, first?.paused],
+        [false, 0, 'other', false],
+        listing(log),
+      );
+      // The same, as the log finds them however the store came by them.
+      const dir = path.join(fake.root, 'edited');
+      const store = new SessionStore(dir, 'edited');
+      store.load();
+      Object.assign(store.state, damaged, {
+        generation: `${MARK}-generation`,
+        sentThrough: `${MARK}-sent`,
+      });
+      const direct = DiagnosticLog.for({
+        config: testConfig(fake, {stateDir: dir}),
+        sessionId: 'edited',
+        events: bus,
+      });
+      direct.start(store, false);
+      direct.state({
+        shown: 'idle',
+        conn: 'idle',
+        pausing: false,
+        files: 'off',
+        error: undefined,
+      });
+      direct.close();
+      const file = path.join(dir, 'edited.diagnostics.jsonl');
+      const own = readFileSync(file, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as Entry);
+      const [s, t] = [own[0], own[1]];
+      assert.deepEqual(
+        [s?.type, s?.paused, s?.orphans, s?.handed],
+        ['start', false, 0, undefined],
+      );
+      assert.deepEqual(
+        [t?.type, t?.audience, t?.paused, t?.generation, t?.handed],
+        ['state', 'other', false, undefined, undefined],
+      );
+      for (const text of [
+        logText(logFiles(fake).file),
+        readFileSync(file, 'utf8'),
+      ]) {
+        assert.doesNotMatch(text, new RegExp(MARK));
+      }
+      for (const {data} of bus.everything) {
+        assert.doesNotMatch(JSON.stringify(data), new RegExp(MARK));
+      }
+      for (const e of [...log, ...own]) assert.deepEqual(freeText(e), []);
     }));
 });

@@ -92,6 +92,17 @@ export const asId = (value: unknown) =>
 export const asSignal = (value: unknown) =>
   shaped(/^SIG[A-Z0-9]{1,16}$/, value);
 
+/**
+ * Who can see the thread, as the saved state has it: one of its two values,
+ * or `other` for anything else a damaged or edited state file holds.
+ */
+const asAudience = (value: unknown) =>
+  shaped(/^(?:private|organization)$/, value);
+
+/** A number from the saved state, or nothing when it isn't one. */
+const asNumber = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
 /** The fields of a `state` entry that come from the controller itself. */
 export interface StateView {
   /** The connection as the footer and `/delta status` show it. */
@@ -515,9 +526,9 @@ export class DiagnosticLog {
       this.note('start', {
         role: this.subagent ? 'subagent' : 'session',
         thread: asId(state.threadId),
-        paused: state.paused,
+        paused: state.paused === true,
         recovered,
-        orphans: state.orphans?.length ?? 0,
+        orphans: Array.isArray(state.orphans) ? state.orphans.length : 0,
         ...this.counts(),
       });
     });
@@ -564,7 +575,9 @@ export class DiagnosticLog {
    * error) or in the controller's own connection state. The counts don't
    * make it differ: they are carried. The thread's ID and the error's code
    * and message are compared as they are, so two that are both written as
-   * `other` still differ; the message is never written.
+   * `other` still differ; the message is never written. Every field read
+   * from the saved state is checked here, since a damaged or edited state
+   * file can hold anything.
    */
   state(view: StateView): void {
     quietly(() => {
@@ -573,12 +586,12 @@ export class DiagnosticLog {
       const fields = {
         shown: view.shown,
         conn: view.conn,
-        paused: s.paused,
+        paused: s.paused === true,
         pausing: view.pausing,
         files: view.files,
-        audience: s.audience,
+        audience: asAudience(s.audience),
         thread: asId(s.threadId),
-        generation: s.generation,
+        generation: asNumber(s.generation),
         waitingForTurn: s.guardFrom !== undefined && view.shown === 'connected',
         error: view.error !== undefined,
         errorCode: asCode(view.error?.code),
@@ -833,13 +846,13 @@ export class DiagnosticLog {
     };
   }
 
-  private counts(): Record<string, number> {
+  private counts(): Record<string, number | undefined> {
     const store = this.store;
     if (!store) return {};
     return {
-      queued: store.queued,
-      acked: store.ackedThrough,
-      handed: store.state.sentThrough,
+      queued: asNumber(store.queued),
+      acked: asNumber(store.ackedThrough),
+      handed: asNumber(store.state.sentThrough),
     };
   }
 
