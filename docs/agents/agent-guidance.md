@@ -9,8 +9,7 @@ this says where each kind lives here.
   the README's [coding agents](../../README.md#coding-agents) section). Those
   links point at this working tree, so an edit there reaches every project's
   sessions as soon as it's saved, on whatever branch is checked out.
-- **This repository alone:** `AGENTS.md`, `CODING_STANDARDS.md` and
-  `docs/agents/`.
+- **This repository alone:** `AGENTS.md` and `docs/agents/`.
 
 ## Where a skill lives
 

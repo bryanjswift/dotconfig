@@ -7,7 +7,8 @@ reason for a choice, what was left out on purpose, and what the output means
 to whoever reads it. Control flow, lists, names and values stay in the code,
 the one place they can't drift from.
 
-- Name a constant, not its value: "waits at most `SHUTDOWN_LIMIT_MS`".
+- Name a constant, not its value: "waits at most `REQUEST_TIMEOUT_MS`", not
+  "waits at most 5 seconds".
 - Put a note beside what it's about (the entry, the constant, the branch),
   not in a list at the top of the file.
 - Point to a fact another file owns, by naming the file.
@@ -19,8 +20,8 @@ the one place they can't drift from.
 
 ## Names
 
-- Name a function for what it's for or what the caller gets: `allowedValues`
-  for the values an attribute may take, rather than `makeReadonlySet`;
+- Name a function for what it's for or what the caller gets: `allowedStatuses`
+  for the statuses an order may take, rather than `makeReadonlySet`;
   `waitAtMost`, which says the caller waits, rather than `within`, which
   reads as limiting the work.
 - Choose words whose usual meaning matches the behaviour. `withTimeout`
