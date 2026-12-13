@@ -442,10 +442,11 @@ When requirements conflict, the earlier one wins.
   refused because somebody else took over the turn, by its sequence and
   turn, and each record Delta rejected, by the error's code on
   `thread append`'s output; the steps of pi's exit and how long each took;
-  and the errors the extension caught (S13.5): where it reports an error of
-  its own or a failed write of its journal, by where that was, and when an
-  error becomes the error shown, with the state it caused. An error the
-  extension handles where it happens in another way isn't noted. A change in
+  and the errors the extension caught (S13.5): by where that was, when it
+  reports an error of its own, when its journal has become unwritable, and
+  when the mark of a refused record can't be written; and with the state it
+  caused, when an error becomes the error shown. An error the extension
+  handles where it happens in another way isn't noted. A change in
   the number of records alone isn't noted; the numbers are given with each
   change that is. A recorded subagent's entries are in the log of the
   session that started it, marked as its, until that session's controller
@@ -466,11 +467,11 @@ When requirements conflict, the earlier one wins.
   exit codes and signal names, the names of `delta` commands, the codes of
   errors, and the thread's visibility as Delta reports it. Codes and IDs
   are written as Delta, `delta`, Node or pi gave them when they have the
-  shape of one, and as `other` when they don't: an error's code or name, or
-  a visibility, is a letter followed by at most 63 letters, digits and
-  underscores, and an ID is one word of letters, digits and `_.:-`. That
-  the log holds no content therefore rests on Delta, `delta`, Node and pi
-  putting none in a code or an ID.
+  shape of one, and as `other`, or not at all, when they don't: an error's
+  code or name, or a visibility, is a letter followed by at most 63
+  letters, digits and underscores, and an ID is one word of letters, digits
+  and `_.:-`. That the log holds no content therefore rests on Delta,
+  `delta`, Node and pi putting none in a code or an ID.
 - **S12.7** Each entry of the diagnostic log is also given, as the same
   object, which can't be changed, to the event bus that pi shares among the
   extensions of a session, on the channel `delta:diagnostics`, also while
