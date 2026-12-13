@@ -67,9 +67,11 @@ List Python versions available with `pyenv install -l`.
 
 [.githooks/pre-commit](.githooks/pre-commit) checks staged files with
 [Biome](https://biomejs.dev), [ShellCheck](https://www.shellcheck.net) and
-[shfmt](https://github.com/mvdan/sh) before each commit. It only reports
-problems, and it skips a tool that isn't installed, with a message. Git
-runs it once this clone points at `.githooks`:
+[shfmt](https://github.com/mvdan/sh) before each commit, and type-checks
+`config/pi` when a staged change there adds, changes or deletes a TypeScript
+or JSON file. It only reports problems, and it skips a tool that isn't
+installed, with a message. Git runs it once this clone points at
+`.githooks`:
 
     brew install biome shellcheck shfmt
     cd ~/Documents/code/dotconfig
