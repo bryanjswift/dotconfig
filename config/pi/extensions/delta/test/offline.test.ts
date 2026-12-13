@@ -655,18 +655,56 @@ describe('a failure that can pass by itself never needs the user', () => {
     }));
 
   it('tries again at once on /delta resume (S9.4)', () =>
-    withFake(async (fake, sessions) => {
-      const {session, host} = privateSession(fake, sessions, {
-        timing: {...FAST_TIMING, reconnectMaxMs: 60_000, retryMaxMs: 60_000},
-      });
-      await connected(session);
-      fake.script({offline: true});
-      simpleRun(session, host, 'a question', 'offline answer');
-      await sleep(2500);
-      fake.script({});
-      const asked = Date.now();
-      session.resume();
-      await drained(session);
-      assert.ok(Date.now() - asked < 2000, `${Date.now() - asked} ms`);
-    }));
+    withFake((fake, sessions) =>
+      recordTimers(async (calls) => {
+        const {session, host} = privateSession(fake, sessions, {
+          timing: {...FAST_TIMING, reconnectMaxMs: 60_000, retryMaxMs: 60_000},
+        });
+        // Each timer the session sets for its next try to reconnect.
+        const s = inside(session);
+        assert.ok(Object.hasOwn(s, 'reconnectTimer'), 'no reconnectTimer');
+        const reconnects: TimerCall[] = [];
+        let timer: unknown = s.reconnectTimer;
+        Object.defineProperty(s, 'reconnectTimer', {
+          configurable: true,
+          enumerable: true,
+          get: () => timer,
+          set: (v: unknown) => {
+            timer = v;
+            const call = v === undefined ? undefined : calls.get(v as object);
+            if (call) reconnects.push(call);
+          },
+        });
+        const ran = () => reconnects.filter((c) => c.entered).length;
+        await connected(session);
+        fake.script({offline: true});
+        simpleRun(session, host, 'a question', 'offline answer');
+        // Offline with the run unsent, and the next try waiting for its timer.
+        await waitFor(
+          () =>
+            session.status().connection === 'offline' &&
+            !s.store.drained &&
+            timer !== undefined &&
+            !s.connectQueued,
+          'a try to reconnect waiting for its timer',
+          MANY_STARTS_MS,
+        );
+        fake.script({});
+        const before = ran();
+        session.resume();
+        await waitFor(
+          () => session.status().connection === 'connected' && s.store.drained,
+          'drained',
+          MANY_STARTS_MS,
+        );
+        // Sent by the try the resume began, not by a try a timer began:
+        // neither the one that was waiting nor any set since has run.
+        const since = ran() - before;
+        assert.equal(
+          since,
+          0,
+          `timers for a try to reconnect that ran after the resume: ${since}`,
+        );
+      }),
+    ));
 });
