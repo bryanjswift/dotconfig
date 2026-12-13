@@ -248,12 +248,12 @@ describe('streaming replies', () => {
         records(fake).filter((r) => r.update.sessionUpdate === 'agent_message')
           .length;
 
-      // Something else is waiting for its receipt: skipped.
-      fake.script({receiptDelayMs: 400});
+      // Something else is waiting for its receipt: skipped. The title can't
+      // be acknowledged before the update: nothing between them lets a
+      // receipt be read.
       session.onSessionName('a title');
       c.advance(1000);
       session.onMessageUpdate(reply('', 'one'));
-      fake.script({});
       await drained(session);
       assert.equal(partials(), 0);
 
