@@ -658,10 +658,10 @@ describe('the children of a killed pi', () => {
         // With the clock going again, the wait runs out by itself.
         await within(exiting as Promise<{error?: unknown}>, EXIT_BOUND_MS);
         assert.fail(
-          `pi’s exit didn’t end within ${EXIT_BOUND_MS} ms of the child’s SIGTERM`,
+          `pi’s exit didn’t end within ${EXIT_BOUND_MS} ms of the test seeing it begin`,
         );
       }
-      if (ended.error !== undefined) throw ended.error;
+      if ('error' in ended) throw ended.error;
       assert.deepEqual(signals, ['SIGTERM']);
       assert.deepEqual(of(bus.got, 'orphans'), [
         {
