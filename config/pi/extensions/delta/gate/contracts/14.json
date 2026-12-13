@@ -1,0 +1,8 @@
+{
+  "issue": 14,
+  "title": "Check the Delta extension's unverified behaviour against Delta",
+  "note": "The owner set the limits of the run on 2026-12-13: at most 200 model requests by pi in the test sessions, all on one small model, stopping if pi's own estimate of their cost reaches one dollar. For this run the owner also allowed stopping the Delta app, signing out, and cutting network access for the delta process alone, never for the machine. What has to do with subagents is left out, by the owner's earlier direction.",
+  "require": {
+    "liveRun": true
+  }
+}
