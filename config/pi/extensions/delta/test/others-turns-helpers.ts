@@ -5,8 +5,6 @@
 // (`pause-sending.test.ts`).
 
 import assert from 'node:assert/strict';
-import {appendFileSync, readFileSync, writeFileSync} from 'node:fs';
-import path from 'node:path';
 import type {DeltaSession} from '../session.ts';
 import {
   answer,
@@ -16,9 +14,7 @@ import {
   FAST_TIMING,
   type FakeDelta,
   inside,
-  newSession,
   privateSession,
-  REPO_CHECKOUT,
   type RecordingHost,
   teammate,
   waitFor,
@@ -227,101 +223,4 @@ export async function drainingForTitle(
   assert.equal(session.pause().ok, true);
   await waitFor(() => s.pauseDraining, 'the pause draining');
   return s.store.state.sentThrough as number;
-}
-
-/**
- * An earlier pi handed a title to Delta without hearing back and, if
- * `withTurn`, journalled a whole turn after it that it never handed. The
- * session opened now waits for the title's receipt, which Delta holds back,
- * so nothing after the title is handed; the watch reports that nobody is
- * running a turn, which lets that turn go once it can be. Returns the
- * title's sequence.
- */
-export async function titleAwaited(
-  fake: FakeDelta,
-  sessions: DeltaSession[],
-  withTurn: boolean,
-) {
-  const a = newSession(fake, {
-    checkout: REPO_CHECKOUT(fake.root),
-    pid: 3_999_970,
-  });
-  try {
-    await connected(a.session);
-  } finally {
-    await a.session.shutdown();
-  }
-  const thread = fake.threadOf('session-1') as string;
-  const statePath = path.join(fake.stateDir, 'session-1.json');
-  const state = JSON.parse(readFileSync(statePath, 'utf8'));
-  const title = state.nextSequence as number;
-  const lines: object[] = [
-    {
-      sequence: title,
-      update: {sessionUpdate: 'session_info_update', title: 'Handed title'},
-    },
-  ];
-  if (withTurn) {
-    const t = title + 1;
-    lines.push(
-      {
-        sequence: t,
-        turnSequence: t,
-        update: {sessionUpdate: 'state_update', state: 'running'},
-      },
-      {
-        sequence: t + 1,
-        turnSequence: t,
-        update: {
-          sessionUpdate: 'agent_message',
-          messageId: 'pi-m73',
-          content: [{type: 'text', text: 'answered offline'}],
-        },
-      },
-      {
-        sequence: t + 2,
-        turnSequence: t,
-        update: {
-          sessionUpdate: 'state_update',
-          state: 'idle',
-          stopReason: 'end_turn',
-        },
-      },
-    );
-  }
-  appendFileSync(
-    path.join(fake.stateDir, 'session-1.journal.jsonl'),
-    lines.map((l) => `${JSON.stringify({schemaVersion: 1, ...l})}\n`).join(''),
-  );
-  state.nextSequence = title + lines.length;
-  state.sentThrough = title;
-  writeFileSync(statePath, JSON.stringify(state));
-  fake.script({receiptsHeld: true});
-  const {session, host} = privateSession(fake, sessions, LONG_DRAIN);
-  const s = inside(session);
-  await waitFor(
-    () =>
-      session.status().connection === 'connected' &&
-      s.settleFrom === title + 1 &&
-      s.threadSeen &&
-      s.threadIdle &&
-      s.store.state.guardFrom === undefined,
-    'waiting for the title’s receipt, the thread reported idle',
-  );
-  assert.ok(s.store.ackedThrough < title, 'the title acknowledged');
-  return {session, host, thread, title};
-}
-
-/** The watch has reported the teammate's turn that has just started. */
-export async function teammateReported(
-  fake: FakeDelta,
-  session: DeltaSession,
-  thread: string,
-): Promise<void> {
-  const s = inside(session);
-  fake.teammateTurn(thread, 'running');
-  await waitFor(
-    () => s.threadSeen && !s.threadIdle,
-    'the teammate’s turn reported',
-  );
 }

@@ -4,8 +4,7 @@
 // ends, whether the pause is still sending what came before it or has
 // stopped the session's processes, and one still going takes that turn
 // over (SPEC.md section 6.6). With nobody else running a turn, what was
-// said while paused goes at the resume (section 9.2), but one that has
-// ended and can't be handed yet waits again if a turn is then reported.
+// said while paused goes at the resume (section 9.2).
 
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
@@ -24,8 +23,6 @@ import {
   nothingWaiting,
   runHeld,
   startRun,
-  teammateReported,
-  titleAwaited,
 } from './others-turns-helpers.ts';
 
 /** pi's run, made while paused and ended, as Delta recorded it. */
@@ -133,38 +130,6 @@ describe('a run made while paused, at /delta resume, while a teammate’s turn r
         fake.script({});
         await allSent(session);
         heldRunRecorded(fake);
-      } finally {
-        fake.script({});
-      }
-    }));
-
-  it('one that has ended waits again when that turn is reported after an idle report let it go, while a receipt is still awaited (S6.6)', () =>
-    withFake(async (fake, sessions) => {
-      try {
-        const {session, host, thread, title} = await titleAwaited(
-          fake,
-          sessions,
-          false,
-        );
-        const s = inside(session);
-        assert.equal(session.pause().ok, true);
-        await waitFor(() => s.pauseDraining, 'the pause draining');
-        startRun(session, host);
-        runHeld(session);
-        endRun(session, host);
-        assert.equal(session.resume().ok, true);
-        // Nobody is running a turn yet: the run may go once it can.
-        assert.equal(session.status().waitingForTurn, false, 'waiting');
-        await teammateReported(fake, session, thread);
-        assert.ok(session.status().waitingForTurn, 'not waiting');
-        fake.script({});
-        await waitFor(() => s.store.ackedThrough >= title, 'the receipt');
-        assert.equal(s.store.state.sentThrough, title, 'the run handed');
-        assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
-        fake.teammateTurn(thread, 'idle');
-        await allSent(session);
-        heldRunRecorded(fake);
-        assert.equal(teammate(fake, thread)?.status, 'finished');
       } finally {
         fake.script({});
       }

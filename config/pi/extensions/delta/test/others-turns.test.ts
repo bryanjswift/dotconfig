@@ -42,8 +42,6 @@ import {
   receiptsIn,
   restThenRun,
   startRun,
-  teammateReported,
-  titleAwaited,
   waitsForTeammate,
 } from './others-turns-helpers.ts';
 
@@ -623,86 +621,4 @@ describe('a run while the rest waits for Delta’s receipts', () => {
       restThenRun(fake);
     });
   });
-});
-
-describe('a teammate’s turn reported after an idle report let the rest go', () => {
-  it('makes a turn an earlier pi left unsent wait again while a receipt is still awaited (S6.6)', () =>
-    withFake(async (fake, sessions) => {
-      try {
-        const {session, thread, title} = await titleAwaited(
-          fake,
-          sessions,
-          true,
-        );
-        const s = inside(session);
-        await teammateReported(fake, session, thread);
-        assert.ok(session.status().waitingForTurn, 'not waiting');
-        fake.script({});
-        await waitFor(() => s.store.ackedThrough >= title, 'the receipt');
-        assert.equal(s.store.state.sentThrough, title, 'the turn handed');
-        assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
-        fake.teammateTurn(thread, 'idle');
-        await allSent(session);
-        assert.deepEqual(dispositions(fake, 'answered offline'), ['recorded']);
-        assert.equal(teammate(fake, thread)?.status, 'finished');
-      } finally {
-        fake.script({});
-      }
-    }));
-
-  it('leaves a run going in pi to take that turn over, with that turn first (S6.6)', () =>
-    withFake(async (fake, sessions) => {
-      try {
-        const {session, host, thread} = await titleAwaited(
-          fake,
-          sessions,
-          true,
-        );
-        const s = inside(session);
-        startRun(session, host);
-        const run = s.store.state.openTurn.sequence as number;
-        await teammateReported(fake, session, thread);
-        assert.equal(session.status().waitingForTurn, false, 'waiting');
-        fake.script({});
-        await waitFor(() => s.store.ackedThrough >= run, 'the run’s start');
-        assert.equal(teammate(fake, thread)?.status, 'superseded');
-        endRun(session, host);
-        await allSent(session);
-        const at = (text: string) =>
-          records(fake).findIndex(
-            (r) =>
-              r.disposition === 'recorded' &&
-              (r.update as {content?: {text?: string}[]}).content?.[0]?.text ===
-                text,
-          );
-        assert.ok(at('answered offline') >= 0, 'the turn recorded');
-        assert.ok(at('answered offline') < at('next answer'));
-      } finally {
-        fake.script({});
-      }
-    }));
-
-  it('leaves a run already handed to Delta alone (S6.6)', () =>
-    withFake(async (fake, sessions) => {
-      try {
-        const {session, host} = privateSession(fake, sessions);
-        await connected(session);
-        const thread = session.status().threadId as string;
-        const s = inside(session);
-        // Delta stores the run but its receipts are lost on the way.
-        fake.script({silentReceipts: true});
-        simpleRun(session, host, 'next prompt', 'next answer');
-        await waitFor(
-          () =>
-            s.store.state.sentThrough >= s.store.peekSequence() - 1 &&
-            turn(fake)?.status === 'finished',
-          'the run handed and stored',
-        );
-        assert.ok(s.store.ackedThrough < s.store.state.sentThrough, 'acked');
-        await teammateReported(fake, session, thread);
-        assert.equal(s.store.state.guardFrom, undefined, 'waiting');
-      } finally {
-        fake.script({});
-      }
-    }));
 });

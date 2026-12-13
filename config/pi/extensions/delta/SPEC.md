@@ -189,10 +189,7 @@ When requirements conflict, the earlier one wins.
   session: a turn an earlier pi process left unsent, and records that were
   handed to a `thread append` that then failed or was stopped (handing a
   record over isn't sending it). It waits until no turn is running, or until
-  the user starts a new run in pi, which takes the thread over anyway. If
-  Delta reports somebody else's turn running before such a record has been
-  handed to Delta, it waits again, also when an earlier report that no
-  turn was running had already let it go.
+  the user starts a new run in pi, which takes the thread over anyway.
   Neither may what was said while the session was paused (S9.2): a run in
   pi that ended while paused doesn't take a running turn over at
   `/delta resume`, however soon after `/delta pause` the run and the
@@ -492,11 +489,8 @@ say that they exist.
 - **L15.2** A streamed update that was sent just before a crash stays in the
   thread although pi never stored that message.
 - **L15.3** Delta has no way to start a turn only if none is running. A
-  teammate who starts a turn after the extension last saw the thread idle,
-  and before Delta has reported that turn to it, can have it taken over by
-  anything that waits under S6.6 and is handed to Delta in that time:
-  content recorded again under S6.5, a turn Delta doesn't have, or a run
-  that ended while the session was paused.
+  teammate who starts a turn in the instant after the extension saw the thread
+  idle can have it taken over by content recorded again under S6.5.
 - **L15.4** If a later turn had already been handed to Delta before pi
   exited, content recorded again under S6.5 appears after it, out of order.
 - **L15.5** Delta credits an edit to every tool call that was running when it
