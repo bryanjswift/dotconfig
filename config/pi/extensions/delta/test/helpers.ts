@@ -590,12 +590,15 @@ export function repoSettings(fake: FakeDelta, threads: unknown): void {
 }
 
 /**
- * How long a test waits for a new session's first records to reach Delta
- * before taking it that they never will. Connecting runs several `delta`
- * commands one after another, so the wait is the sum of many starts of the
- * stand-in; with starts stalled by up to 2 s, as on a busy machine, the
- * first records took up to 8.1 s to be acknowledged. The limit is for a
- * session that never gets there, not for a slow one.
+ * How long a test waits for something that comes after a new session has
+ * connected, such as its first records being acknowledged or its checkout
+ * being mounted, before taking it that it never will. Connecting, mounting
+ * and each further try of a mount that failed each run several `delta`
+ * commands one after another, so such a wait is the sum of many starts of
+ * the stand-in. With starts stalled by up to 2 s, as on a busy machine, the
+ * first records took up to 8.1 s to be acknowledged, and file sync's second
+ * restart took up to 26 s to be scheduled. The limit is for a session that
+ * never gets there, not for a slow one.
  */
 export const CONNECT_LIMIT_MS = 60_000;
 
@@ -953,6 +956,7 @@ export async function mounted(
       session.status().connection === 'connected' &&
       session.status().mount.state === 'mounted',
     'the mount',
+    CONNECT_LIMIT_MS,
   );
   return result;
 }
