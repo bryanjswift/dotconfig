@@ -817,6 +817,15 @@ Kept current until empty. As of 2026-12-13:
   reconnect follow waits of their own, which double up to a minute and
   start from half a second when the session hasn't had to reconnect in
   that time. Seen only with a stand-in whose watch exits that way.
+- **S6.2** In a session that has no thread yet, isn't paused and has
+  nothing to send, a `/delta share` that fails in a way that can pass, as
+  when Delta can't be reached, leaves the session counting itself offline
+  with a try to reconnect scheduled, and that try does nothing when its
+  wait ends: without a thread the session connects only when records wait
+  to be sent or a recorded subagent waits for its thread. No further try
+  is scheduled, while `/delta status` says that pi keeps trying. The
+  session connects, and creates the thread, once it has a record to send.
+  Found by reading the code; no test shows it.
 - **S6.2, S12.4** A try to reconnect that an earlier failure scheduled can
   still run after the session has stopped for a failure that needs the
   user. The wait before that try can end while `/delta share`, in a
@@ -836,10 +845,11 @@ Kept current until empty. As of 2026-12-13:
   be run, the session goes on treating it as unable to run until a
   connection succeeds, also when `delta` can be run again and a later try
   runs it and ends another way, as when the user is signed out or Delta
-  can't be reached. Meanwhile a subagent whose recording is decided isn't
-  recorded. When pi exits while this lasts, with records of the session or
-  of its subagents unsent, it says nothing about them. Found by reading
-  the code; no test shows it.
+  can't be reached. A subagent for which the session decides meanwhile
+  whether to record it isn't recorded, and nothing of it is kept to send
+  later. When pi exits while this lasts, with records of the session or of
+  its subagents unsent, it says nothing about them. Found by reading the
+  code; no test shows it.
 - **S6.6** What waits for a teammate's turn can take over a turn that
   Delta had already reported to the session. At times the session hands
   nothing more to Delta until what it handed before has its receipts, so
