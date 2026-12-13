@@ -2,9 +2,11 @@
 
 ## Comments
 
-A comment carries what the code can't: the context the code runs in, the
-reason for a choice, what was left out on purpose, and what the output means
-to whoever reads it. Control flow, lists, names and values stay in the code,
+A comment carries what the code can't: the context the code runs in, a choice
+or an omission a reader would otherwise undo, with a pointer to where its
+reason is recorded when it's recorded elsewhere, and what the output means to
+whoever reads it. Other reasons for a change belong in its commit message or
+the project's docs. Control flow, lists, names and values stay in the code,
 the one place they can't drift from.
 
 - Name a constant, not its value: "waits at most `REQUEST_TIMEOUT_MS`", not
