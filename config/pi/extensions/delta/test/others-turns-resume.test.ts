@@ -116,12 +116,17 @@ describe('a run made while paused, at /delta resume, while a teammate’s turn r
     withFake(async (fake, sessions) => {
       try {
         const {session, host} = await nothingWaiting(fake, sessions, false);
-        await drainingForTitle(fake, session);
+        const handed = await drainingForTitle(fake, session);
         startRun(session, host);
         runHeld(session);
         endRun(session, host);
         assert.equal(session.resume().ok, true);
         assert.equal(session.status().waitingForTurn, false, 'waiting');
+        // Handed at the resume, before Delta answers the title.
+        assert.ok(
+          inside(session).store.state.sentThrough > handed,
+          'not handed',
+        );
         fake.script({});
         await allSent(session);
         heldRunRecorded(fake);

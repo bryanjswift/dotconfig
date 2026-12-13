@@ -77,7 +77,7 @@ describe('/delta pause run again in the same moment as /delta resume', () => {
       try {
         const {session, host, thread} = await nothingWaiting(fake, sessions);
         const s = inside(session);
-        await drainingForTitle(fake, session);
+        const handed = await drainingForTitle(fake, session);
         startRun(session, host);
         runHeld(session);
         endRun(session, host);
@@ -85,6 +85,8 @@ describe('/delta pause run again in the same moment as /delta resume', () => {
         const watches = fake.state().pids.watch.length;
         assert.equal(session.resume().ok, true);
         assert.equal(session.pause().ok, true);
+        assert.equal(s.store.state.sentThrough, handed, 'the run handed');
+        assert.equal(teammate(fake, thread)?.status, 'running', 'taken over');
         // The run waits for the teammate's turn, which ends while the second
         // pause still waits for the title's receipt.
         fake.teammateTurn(thread, 'idle');
