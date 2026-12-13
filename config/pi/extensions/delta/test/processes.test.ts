@@ -513,11 +513,14 @@ exit 0
     return {cli, started, finished, childPid, cleanup};
   }
 
+  /** How long `holdTimers` holds a timer at most: enough for any machine. */
+  const HOLD_MS = 120_000;
+
   /**
    * Until the function it returns is called, a timer set for `ms` runs its
-   * callback once it is due and `ready()` is true, checking every 5 ms
-   * after it is due; clearing it before then stops it. Other timers are
-   * left as they are.
+   * callback once it is due and either `ready()` is true or `HOLD_MS` has
+   * passed since it was set, checking every 5 ms after it is due; clearing
+   * it before then stops it. Other timers are left as they are.
    */
   function holdTimers(ms: number, ready: () => boolean): () => void {
     const realSet = globalThis.setTimeout;
@@ -529,9 +532,10 @@ exit 0
       ...args: unknown[]
     ) => {
       if (delay !== ms) return realSet(callback, delay, ...args);
+      const until = Date.now() + HOLD_MS;
       const handle = realSet(function due() {
         if (cleared.has(handle)) return;
-        if (ready()) callback(...args);
+        if (ready() || Date.now() >= until) callback(...args);
         else realSet(due, 5);
       }, delay);
       return handle;
@@ -550,9 +554,11 @@ exit 0
   it('leaves no child of it running after a capture start times out (S13.3)', () =>
     withFake(async (fake) => {
       const w = wrapper(fake, 'start');
-      // The start's time limit runs out once the child has started, however
-      // long `sh` and Node take to start it.
-      const release = holdTimers(300, () => existsSync(w.started));
+      // The extension's code is unchanged; the test decides when the timers
+      // of its 300 ms limits may run: once they are due and the child has
+      // written its process id, or once `HOLD_MS` has passed, however long
+      // `sh` and Node take to start the child.
+      const release = holdTimers(300, () => (w.childPid() ?? 0) > 0);
       try {
         const capture = new EditCapture({
           cli: w.cli,
