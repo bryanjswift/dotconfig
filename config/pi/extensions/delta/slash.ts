@@ -275,18 +275,46 @@ function describeMode(s: StatusSnapshot): string {
   return `${s.mode} (${s.modeReason})`;
 }
 
+const AUDIENCE = {
+  private: 'private',
+  organization: 'visible to your organization',
+};
+
+/**
+ * The visibility saved for new threads, when the user chose one other than
+ * the mode's (S8.10): what was chosen, not what any thread is.
+ */
+function newThreads(s: StatusSnapshot): string | undefined {
+  const chosen = s.visibilityChoice;
+  if (!s.mode || !chosen) return undefined;
+  const byMode = s.mode === 'organization' ? 'organization' : 'private';
+  return chosen === byMode
+    ? undefined
+    : `New threads: ${AUDIENCE[chosen]}, by your choice`;
+}
+
+/** The thread's link, or that a creation is under way (S8.10). */
+function describeThread(s: StatusSnapshot): string {
+  if (!s.threadId && s.creating) {
+    return `none yet (creating a thread, asked for as ${AUDIENCE[s.creating]})`;
+  }
+  return s.url ?? (s.threadId ? 'created, no link yet' : 'none yet');
+}
+
 export function formatStatus(s: StatusSnapshot): string {
   if (s.ownedElsewhere) return ownedElsewhere(s);
   if (s.subagentSession) {
     return "Delta is not active in this session: this is a subagent's session, so it isn't recorded on its own. A subagent is recorded only as part of the session that started it, when that session syncs.";
   }
   const unknown = (without: string) => (s.threadId ? 'unknown' : without);
+  const chosen = newThreads(s);
   const lines = [
     'Delta',
     `Mode: ${describeMode(s)}`,
     `Syncing: ${describeSyncing(s)}`,
-    `Thread: ${s.url ?? (s.threadId ? 'created, no link yet' : 'none yet')}`,
+    `Thread: ${describeThread(s)}`,
     `Visibility: ${s.visibility ?? unknown('no thread yet')}`,
+    ...(chosen ? [chosen] : []),
     `Upload: ${s.upload ?? unknown('nothing uploaded')}`,
     `Queued records: ${describeQueued(s)}`,
     `File sync: ${describeFileSync(s)}`,

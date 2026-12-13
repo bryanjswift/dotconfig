@@ -413,6 +413,7 @@ describe('sharing while Delta cannot be reached', () => {
       const {session} = privateSession(fake, sessions);
       await connected(session);
       fake.script({offline: true});
+      await waitFor(() => session.status().connection === 'offline', 'offline');
       const targets: Parameters<typeof session.share>[0][] = [
         {kind: 'organization'},
         {kind: 'emails', emails: ['a@example.invalid']},
@@ -423,8 +424,8 @@ describe('sharing while Delta cannot be reached', () => {
         assert.match(
           result.message,
           target.kind === 'organization'
-            ? /^Delta could not share the thread with your organization \(.+\)\. Run \/delta share again/
-            : /^Delta could not send the invitation \(.+\)\. Run \/delta share again/,
+            ? /^Delta can't be reached \(.+\)\. Sharing the thread with your organization wasn't confirmed\. Run \/delta share again/
+            : /^Delta can't be reached \(.+\)\. The invitation wasn't confirmed\. Run \/delta share again/,
         );
         assert.match(result.message, /\/delta status says who can see/);
       }

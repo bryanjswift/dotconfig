@@ -1,8 +1,9 @@
 // Sharing and unsharing a session's thread (SPEC section 8): `/delta share`
 // with the organization, with people by address or privately, and
-// `/delta unshare`, once the thread exists. Choosing the audience for new
-// threads, creating the thread and starting to sync stay with the
-// connection, in `session.ts`, which then hands over here.
+// `/delta unshare`, once the thread exists, and what they answer before it
+// does (S8.10). Choosing the audience for new threads, creating the thread
+// and starting to sync stay with the connection, in `session.ts`, which
+// then hands over here.
 //
 // A command is about the thread the session had when it started. If the
 // session continues in a new thread meanwhile (S6.7), the command sends
@@ -12,7 +13,12 @@
 
 import type {CliResult, DeltaCli, ThreadStatus} from './cli.ts';
 import {sleep} from './processes.ts';
-import type {ActionResult, ShareTarget, Timing} from './session.ts';
+import type {
+  ActionResult,
+  ShareTarget,
+  StatusError,
+  Timing,
+} from './session.ts';
 import type {PersistedState} from './store.ts';
 
 /** What sharing needs from the session's controller. */
@@ -45,6 +51,28 @@ export interface ShareHost {
   stopped(): boolean;
   /** Aborted when the session stops, ending any wait. */
   signal: AbortSignal;
+  /** The session's mode, once it is worked out. */
+  mode(): 'manual' | 'private' | 'organization' | undefined;
+  /** The session counts itself as not connected: Delta can't be reached. */
+  offline(): boolean;
+  /** The visibility a thread creation under way asks for. */
+  creating(): 'private' | 'organization' | undefined;
+  /** The visibility a thread this session creates now would have. */
+  newThreadVisibility(): 'private' | 'organization';
+}
+
+/**
+ * `delta`'s reason, to put in parentheses before a full stop: without the
+ * full stop it may end with, so the message doesn't read `.).`.
+ */
+function reason(message: string | undefined): string {
+  return (message ?? '').trimEnd().replace(/\.$/, '');
+}
+
+/** `text`, ending with a full stop unless it ends a sentence already. */
+function sentence(text: string): string {
+  const trimmed = text.trimEnd();
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
 /** The thread a command is about, as the command has learned it. */
@@ -111,12 +139,12 @@ function movedAfterSharing(
     return moved(
       result?.ok
         ? `Delta shared ${earlier(s)} with your organization.`
-        : `Delta could not share ${earlier(s)} with your organization (${result?.error.message}).`,
+        : `Delta could not share ${earlier(s)} with your organization (${reason(result?.error.message)}).`,
     );
   }
   const outcome = result?.ok
     ? `For ${earlier(s)}: ${describeInvite(target.emails, result.value).message}`
-    : `Delta could not send the invitation for ${earlier(s)} (${result?.error.message}).`;
+    : `Delta could not send the invitation for ${earlier(s)} (${reason(result?.error.message)}).`;
   return moved(
     outcome,
     ` Run /delta share again to invite ${target.emails.join(', ')} to the new thread.`,
@@ -166,16 +194,20 @@ export async function shareThread(
       if (status.ok) note(host, s, status.value);
       if (!s.current()) return movedAfterSharing(s, target, result);
     }
-    const what =
-      target.kind === 'organization'
-        ? 'share the thread with your organization'
-        : 'send the invitation';
-    const again = result.error.retryable
-      ? ` Run /delta share again when Delta can be reached.`
-      : '';
+    const org = target.kind === 'organization';
+    const why = reason(result.error.message);
+    const again = ' Run /delta share again when Delta can be reached.';
+    // Offline, `delta`'s reason can read as something else, such as a
+    // sign-in problem: that Delta can't be reached comes first. Delta may
+    // have acted before its answer was lost, so nothing is said to be
+    // undone.
+    const failure =
+      host.offline() && result.error.retryable
+        ? `Delta can't be reached (${why}). ${org ? 'Sharing the thread with your organization' : 'The invitation'} wasn't confirmed.${again}`
+        : `Delta could not ${org ? 'share the thread with your organization' : 'send the invitation'} (${why}).${result.error.retryable ? again : ''}`;
     return {
       ok: false,
-      message: `Delta could not ${what} (${result.error.message}).${again} /delta status says who can see the thread.`,
+      message: `${failure} /delta status says who can see the thread.`,
       details: result.error,
     };
   }
@@ -210,6 +242,33 @@ export async function shareThread(
 }
 
 /**
+ * What `/delta share` answers when it ends without a thread (S8.10): what
+ * failed, then what the session has saved, read now, since a later command
+ * may have changed it. The session is still asked to sync, so it may make
+ * the thread later, but nothing says when.
+ */
+export function noThreadMade(
+  host: ShareHost,
+  target: ShareTarget,
+  error: StatusError | undefined,
+): ActionResult {
+  const why = !error
+    ? 'Could not create the Delta thread.'
+    : host.offline() && error.retryable
+      ? `Delta can't be reached (${reason(error.message)}). This session still has no thread.`
+      : [error.message, ...(error.fix ? [error.fix] : [])]
+          .map(sentence)
+          .join(' ');
+  const org = host.newThreadVisibility() === 'organization';
+  const saved = `A thread this session creates from now on will be ${org ? 'visible to your organization' : 'private'}; it may create one without /delta share being run again.${org ? ' /delta unshare chooses private instead.' : ''}`;
+  if (target.kind !== 'emails') return {ok: false, message: `${why} ${saved}`};
+  return {
+    ok: false,
+    message: `${why} Nobody was invited. ${saved} Run /delta share again to invite ${target.emails.join(', ')} once the thread exists.`,
+  };
+}
+
+/**
  * Asks Delta about the subject until it has a link, for up to
  * `shareLinkWaitMs`, or until the session moves on from it.
  */
@@ -232,8 +291,7 @@ export async function unshareThread(host: ShareHost): Promise<ActionResult> {
   host.state().visibilityChoice = 'private';
   host.save();
   const threadId = host.state().threadId;
-  if (!threadId)
-    return {ok: false, message: 'This session has no Delta thread.'};
+  if (!threadId) return noThreadYet(host);
   const s = subjectOf(host, threadId);
   // Reported as `makePrivate` found it, with no read after.
   const made = await makePrivate(host, s, '/delta unshare');
@@ -252,6 +310,36 @@ export async function unshareThread(host: ShareHost): Promise<ActionResult> {
     url: host.state().url,
     visibility: host.state().visibility,
     details: made.details,
+  };
+}
+
+/**
+ * `/delta unshare` before the session has a thread (S8.10): private is
+ * saved for each thread the session asks Delta to create from then on, and
+ * Delta is told nothing, so nothing is said to be confirmed (S8.5). A
+ * creation under way that asks for the organization's visibility isn't
+ * changed by that (issue #86), so the command then reports failure.
+ */
+function noThreadYet(host: ShareHost): ActionResult {
+  if (host.creating() === 'organization') {
+    return {
+      ok: false,
+      message:
+        'This session is creating its Delta thread now and asked for it to be visible to your organization. The choice of private is saved for threads it creates from now on. Run /delta unshare again once /delta status shows a thread.',
+    };
+  }
+  const mode = host.mode();
+  const otherwise =
+    mode === 'organization'
+      ? ", although this repository's setting would otherwise share it with your organization"
+      : '';
+  const start =
+    mode === 'manual' && !host.state().shared
+      ? " This command doesn't start syncing; /delta share does."
+      : '';
+  return {
+    ok: true,
+    message: `This session has no Delta thread yet. A thread it creates from now on will be private${otherwise}.${start}`,
   };
 }
 
@@ -327,7 +415,7 @@ async function makePrivate(
       if (v.upload?.state === 'uploaded') break;
     } else if (first) {
       return unconfirmed(
-        `Delta could not be asked whether this thread is private (${status.error.message})`,
+        `Delta could not be asked whether this thread is private (${reason(status.error.message)})`,
         status.error,
       );
     }
@@ -354,7 +442,7 @@ async function makePrivate(
     // Created private, and Delta says it has no Cloud record: private.
     if (noRecord && created) return isPrivate();
     return unconfirmed(
-      `Delta did not make the thread private (${result.error.message})`,
+      `Delta did not make the thread private (${reason(result.error.message)})`,
       result.error,
       result.error.retryable,
     );
@@ -370,7 +458,7 @@ async function makePrivate(
   if (host.stopped() && s.current()) return shuttingDown();
   if (!confirmed.ok) {
     return unconfirmed(
-      `Delta accepted the unshare, but could not be asked to confirm that the thread is private (${confirmed.error.message})`,
+      `Delta accepted the unshare, but could not be asked to confirm that the thread is private (${reason(confirmed.error.message)})`,
       confirmed.error,
     );
   }
@@ -420,7 +508,7 @@ export function describeInvite(
           : typeof r.reason === 'string'
             ? r.reason
             : 'no reason given';
-      failed.push(`${email} (${why})`);
+      failed.push(`${email} (${reason(why)})`);
     }
   }
   for (const email of emails) {

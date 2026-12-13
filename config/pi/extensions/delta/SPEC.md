@@ -255,7 +255,8 @@ When requirements conflict, the earlier one wins.
   invited and who wasn't, with Delta's reason. If nobody was invited, the
   command is reported as failed.
 - **S8.7** Unsharing doesn't stop syncing and doesn't remove invited people.
-  The command's message says both.
+  When `/delta unshare` reports that the session's thread is private again,
+  its message says both.
 - **S8.8** `/delta status` shows the thread's link and who can see it, as
   Delta reports it at that moment.
 - **S8.9** `/delta share` and `/delta unshare` are about the thread the
@@ -274,6 +275,23 @@ When requirements conflict, the earlier one wins.
   invitation to run `/delta share` again to invite the same people to the
   new thread, and that `/delta status` says who can see the new thread.
   This holds also when pi is shutting down meanwhile.
+- **S8.10** Before the session has a thread, `/delta unshare` saves private as
+  the visibility of threads the session creates from then on, asks Delta
+  nothing, and reports success, saying what it saved and not that Delta
+  confirmed anything, since S8.5 is about a thread that exists. It reports
+  failure instead while the session is creating a thread that it asked for with
+  the organization's visibility, the waits between its tries included; the
+  choice is saved all the same, and that creation isn't changed. `/delta share`
+  with the organization or privately saves that visibility the same way, and
+  with people's addresses leaves the saved visibility as it was, before it goes
+  on as S8.4 says. A `/delta share` that ends with no thread reports failure and
+  keeps the saved visibility and the request to sync, so the session may create
+  the thread later without the command being run again; its message says which
+  visibility a thread the session creates from then on will have. `/delta
+  status` shows the visibility saved for new threads when the mode is known and
+  that visibility differs from the one the mode gives, and, while the session
+  has no thread, a thread creation that is under way, with the visibility it
+  asks for.
 
 ## 9. Pausing
 

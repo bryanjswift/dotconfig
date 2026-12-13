@@ -141,7 +141,12 @@ import type {Role} from './role.ts';
 import {SessionRole} from './role-session.ts';
 import {type ChildOptions, SubagentRole} from './role-subagent.ts';
 import {backoff, type Receipt, Sender} from './sender.ts';
-import {type ShareHost, shareThread, unshareThread} from './share.ts';
+import {
+  noThreadMade,
+  type ShareHost,
+  shareThread,
+  unshareThread,
+} from './share.ts';
 import {Stopping} from './stopping.ts';
 import {type ChildRecord, SessionStore} from './store.ts';
 import {SubagentLink} from './subagent-link.ts';
@@ -185,6 +190,8 @@ export type ConnectionState =
 export interface StatusError {
   message: string;
   fix?: string;
+  /** What failed may pass by itself, as when Delta can't be reached. */
+  retryable?: boolean;
   /** Delta's or the system's code for it, for the diagnostic log. */
   code?: string;
 }
@@ -227,6 +234,10 @@ export interface StatusSnapshot {
   generation: number;
   url: string | undefined;
   visibility: string | undefined;
+  /** Who the user chose, by command, should see threads this session makes. */
+  visibilityChoice?: 'private' | 'organization';
+  /** The visibility a thread creation under way asked for. */
+  creating?: 'private' | 'organization';
   upload: string | undefined;
   access: string | undefined;
   queued: number;
@@ -618,6 +629,12 @@ export class DeltaSession {
   private readonly reply: ReplyStream;
   /** What `/delta share` and `/delta unshare` use (`share.ts`). */
   private readonly sharing: ShareHost;
+  /**
+   * The visibility a thread creation under way asks for: set from before
+   * its first `thread create` until its tries have ended, so also during
+   * the waits between tries, which ask for the same visibility.
+   */
+  private creating: 'private' | 'organization' | undefined;
   private readonly announced = new Set<string>();
   private sessionName: string | undefined;
   private readonly notified = new Set<string>();
@@ -803,6 +820,10 @@ export class DeltaSession {
       timing: this.timing,
       stopped: () => this.stopped,
       signal: this.halt.signal,
+      mode: () => this.mode?.mode,
+      offline: () => this.shownConn() === 'offline',
+      creating: () => this.creating,
+      newThreadVisibility: () => this.newThreadVisibility(),
     };
 
     for (const w of options.warnings ?? [])
@@ -1615,7 +1636,8 @@ export class DeltaSession {
       this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs * 10;
       return;
     }
-    const shown = {message: `${step}: ${error.message}`, code: error.code};
+    const {code, retryable} = error;
+    const shown = {message: `${step}: ${error.message}`, code, retryable};
     if (error.retryable) {
       this.setConn('offline', shown);
       this.scheduleReconnect(this.reconnectDelay());
@@ -1753,9 +1775,12 @@ export class DeltaSession {
       }
       const externalId = this.externalId();
       const visibility = this.newThreadVisibility();
+      this.creating = visibility;
       const created = await this.call(() =>
         this.cli.threadCreate({externalId, organization, visibility}),
-      );
+      ).finally(() => {
+        this.creating = undefined;
+      });
       if (!created.ok) {
         this.failConnect(created.error, 'thread create');
         return false;
@@ -3266,14 +3291,7 @@ export class DeltaSession {
       this.maybeConnect();
     }
     const threadId = this.store.state.threadId;
-    if (!threadId) {
-      return {
-        ok: false,
-        message: this.error
-          ? `${this.error.message}${this.error.fix ? `. ${this.error.fix}` : ''}`
-          : 'Could not create the Delta thread.',
-      };
-    }
+    if (!threadId) return noThreadMade(this.sharing, target, this.error);
     return shareThread(this.sharing, target, threadId);
   }
 
@@ -3308,6 +3326,8 @@ export class DeltaSession {
       generation: state.generation,
       url: state.url,
       visibility: state.visibility,
+      visibilityChoice: state.visibilityChoice,
+      creating: this.creating,
       upload: this.upload,
       access: this.access,
       queued: this.store.queued,

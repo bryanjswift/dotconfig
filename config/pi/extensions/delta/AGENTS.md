@@ -28,7 +28,7 @@ tool's own `--help` output are fine to use.
 | `role-subagent.ts`      | That difference for a recorded subagent's controller: its child thread and its setup.      |
 | `reply.ts`              | Recording the model's reply: streaming it while it is written, then the finished message.  |
 | `footer.ts`             | The footer's text, from a plain description of the session's state.                        |
-| `share.ts`              | `/delta share` and `/delta unshare` once the thread exists, and what they report.          |
+| `share.ts`              | `/delta share` and `/delta unshare`, and what they report, with or without a thread.       |
 | `store.ts`              | A session's state file and journal.                                                        |
 | `lock.ts`               | The session lock: which pi process owns a session.                                         |
 | `files.ts`              | Writing files in the state directory.                                                      |
@@ -98,8 +98,9 @@ checks. Only a test of something no requirement covers, such as parsing the
 check, following the specification's sections: `activation` (3 and 4);
 `recording`, `stream` and `file-sync` (5); `offline`, `crash-recovery`,
 `rerecord`, `others-turns`, `others-turns-paused`, `others-turns-resume`
-and `exit` (6); `other-people` (7); `sharing` and `unshare` (8); `pause`
-and `pause-sending` (9); `attribution` and `attribution-end` (10);
+and `exit` (6); `other-people` (7); `sharing`, `sharing-before-thread`
+and `unshare` (8); `pause` and `pause-sending` (9); `attribution` and
+`attribution-end` (10);
 `subagent-before-mode`, `subagent-refused-prompt`, `subagent-recording`,
 `subagent-registry`, `subagent-runs`, `subagent-tool-calls`,
 `subagent-leftovers` and `subagent-session-thread` (11);
