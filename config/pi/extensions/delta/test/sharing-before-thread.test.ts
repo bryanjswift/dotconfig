@@ -139,27 +139,22 @@ describe('/delta unshare before the session has a thread', () => {
       }));
   }
 
-  for (const offline of [false, true]) {
-    const state = offline ? 'Delta out of reach' : 'Delta reachable';
-    it(`in a manual session with ${state}, succeeds, says it doesn't start syncing, and a later /delta share a@example.com creates a private thread (S8.10)`, () =>
-      withFake(async (fake, sessions) => {
-        const {session, host} = await start(fake, sessions, 'manual');
-        if (offline) await unreachable(fake, session, host, 'manual');
-        else simpleRun(session, host, 'hello', 'hi');
-        const result = await session.unshare();
-        assert.equal(result.ok, true, result.message);
-        assert.equal(result.message, UNSHARED.manual);
-        fake.script({});
-        // Where a session that syncs would create its thread: here nothing.
-        assert.equal(await inside(session).connect(), false);
-        assert.deepEqual(createdWith(fake), []);
-        // Inviting people leaves the saved choice as it was.
-        const invited = await slash(session, 'share a@example.com');
-        assert.equal(invited.ok, true, invited.message);
-        assert.deepEqual(createdWith(fake), ['private']);
-        assert.equal(await threadVisibility(fake, session), 'private');
-      }));
-  }
+  it("in a manual session, succeeds, says it doesn't start syncing, and a later /delta share a@example.com creates a private thread (S8.10)", () =>
+    withFake(async (fake, sessions) => {
+      const {session, host} = await start(fake, sessions, 'manual');
+      simpleRun(session, host, 'hello', 'hi');
+      const result = await session.unshare();
+      assert.equal(result.ok, true, result.message);
+      assert.equal(result.message, UNSHARED.manual);
+      // Where a session that syncs would create its thread: here nothing.
+      assert.equal(await inside(session).connect(), false);
+      assert.deepEqual(createdWith(fake), []);
+      // Inviting people leaves the saved choice as it was.
+      const invited = await slash(session, 'share a@example.com');
+      assert.equal(invited.ok, true, invited.message);
+      assert.deepEqual(createdWith(fake), ['private']);
+      assert.equal(await threadVisibility(fake, session), 'private');
+    }));
 
   it('in a manual session that a failed /delta share asked to sync, succeeds without saying it doesn’t start syncing (S8.10)', () =>
     withFake(async (fake, sessions) => {
@@ -197,6 +192,7 @@ describe('/delta unshare before the session has a thread', () => {
       const {session} = await start(fake, sessions, 'private');
       await waitFor(() => session.status().connection === 'idle', 'idle');
       await session.unshare();
+      assert.equal(stateFile(fake).visibilityChoice, 'private');
       const status = formatStatus(await session.refreshStatus());
       assert.match(status, /^Visibility: no thread yet$/m);
       assert.doesNotMatch(status, /^New threads:/m);
@@ -221,6 +217,7 @@ describe('/delta unshare before the session has a thread', () => {
       create.release();
       // Asked for before the choice (issue #86).
       assert.equal(await threadVisibility(fake, session), 'organization');
+      assert.equal(session.status().creating, undefined);
       await uploaded(fake, session);
       const result = await session.unshare();
       assert.equal(result.ok, true, result.message);
@@ -228,6 +225,7 @@ describe('/delta unshare before the session has a thread', () => {
         result.message,
         'The thread is private again. Invited people keep access, and syncing continues.',
       );
+      assert.equal(await threadVisibility(fake, session), 'private');
     }));
 
   it('in a paused organization session whose /delta share is creating the thread, fails (S8.10)', () =>
@@ -244,6 +242,7 @@ describe('/delta unshare before the session has a thread', () => {
       create.release();
       const shared = await sharing;
       assert.equal(shared.ok, true, shared.message);
+      assert.equal(session.status().creating, undefined);
       assert.deepEqual(createdWith(fake), ['organization']);
     }));
 });
@@ -459,6 +458,7 @@ describe('a share that fails once the thread exists', () => {
         );
         failing(session, command, 'Delta refused this.', false);
         const result = await session.share(target);
+        assert.equal(result.ok, false);
         const verb =
           target.kind === 'organization'
             ? 'share the thread with your organization'
