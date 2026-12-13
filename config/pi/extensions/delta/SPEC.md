@@ -819,6 +819,19 @@ Kept current until empty. As of 2026-12-13:
   after it is sent until a new run in pi takes the thread over, or
   somebody else's turn does and then ends. Found by reading the code; no
   test shows it.
+- **S6.9, S12.2** When the journal can't be written as pi opens a session
+  saved as paused, as when it records the end of a turn that a crashed pi
+  left open, the error is cleared once the session has examined the
+  checkout and sets itself paused. `/delta status` then shows no error, and
+  `/delta resume` answers only that the journal can't be written, without
+  what to do about it. Found by reading the code; no test shows it.
+- **S6.9, S12.1** When the journal can't be written as the session starts
+  `thread append` and hands it what is queued, or just before, as it marks
+  agent output to record again, the session goes on to count itself
+  connected, which clears the error. Once the teardown that the failure
+  queued has run, the footer and `/delta status` show the session as
+  syncing, with no error, while its `thread append`, `thread watch` and
+  file-sync mount are stopped. Found by reading the code; no test shows it.
 - **S8.5** Quitting pi interactively while `/delta unshare` waits for
   Delta shows no warning that the thread may still be visible to the
   organization. Seen once against Delta on pi 1.9.1, on a thread that was
@@ -827,6 +840,14 @@ Kept current until empty. As of 2026-12-13:
   the command. A `pi -p` stopped with SIGTERM while the command waited for
   a `thread status` held back by the same wrapper, on the same thread,
   printed the warning.
+- **S9.2** When `/delta share` runs in a session whose pause is in
+  effect and that has no thread yet, and creating the thread fails in a way
+  that can pass, as when Delta can't be reached, the command reports the
+  failure and the session counts itself offline. `/delta status` then says
+  that the session isn't connected, that pi keeps trying and that what is
+  queued is sent when it reconnects, while the try to reconnect that the
+  session schedules does nothing as long as the pause holds. Found by
+  reading the code; no test shows it.
 - **S12.1** When `thread watch` keeps exiting right after it becomes
   ready, the footer can show the session as syncing for a moment each time
   the watch comes back, between showing it not connected: when the session
