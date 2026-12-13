@@ -717,8 +717,9 @@ Kept current until empty. As of 2026-12-13:
   organization. Seen once against Delta on pi 1.9.1, on a thread that was
   already private, with the command's `thread status` held back three
   seconds by a wrapper in front of `delta` and pi quit one second after
-  the command. A `pi -p` stopped with SIGTERM while the command waited in
-  the same way printed the warning.
+  the command. A `pi -p` stopped with SIGTERM while the command waited for
+  a `thread status` held back by the same wrapper, on the same thread,
+  printed the warning.
 - **S12.1** When `thread watch` keeps exiting right after it becomes
   ready, the footer can show the session as syncing for a moment each time
   the watch comes back, between showing it not connected: when the session
@@ -830,8 +831,8 @@ Against the real service, through pi, as of 2026-12-13:
       none of its processes. After pi was killed, `thread append` and
       `worktree mount` ended with their wrappers within 0.2 seconds, and
       the watch and its wrapper ran on until the next pi stopped them
-      before it connected (S13.3). The same held for wrappers in `dash`, `zsh` and `ksh`,
-      looked at five seconds after the kill.
+      before it connected (S13.3). The same held for wrappers in `dash`,
+      `zsh` and `ksh`, looked at five seconds after the kill.
     - The S8.5 warning when pi is shutting down, without a UI: a `pi -p`
       stopped with SIGTERM while `/delta unshare` waited for a
       `thread status` that a wrapper in front of `delta` held back three
@@ -942,12 +943,12 @@ Against the real service, through pi, as of 2026-12-13:
     uploads finished before any unshare.
   - A wrapper in `mksh`, which wasn't installed.
   - `/delta status` not naming a teammate's turn while offline: the run
-    had one account and no teammate's turn was running, so that
-    `/delta status` named none while offline, with turns queued, shows
-    nothing.
+    had one account, so no teammate's turn was running. That
+    `/delta status` named none while offline, with records queued,
+    therefore shows nothing.
   - A session that has recorded nothing of its own making its thread for a
-    recorded subagent (S11.13), left out with everything else about
-    subagents.
+    recorded subagent (S11.13), left out because everything about
+    subagents was deferred for this run.
   - A real sign-out: Delta's help shows that signing in again needs a
     person at a browser, or the account's access token, which the run was
     not to read.
@@ -955,7 +956,9 @@ Against the real service, through pi, as of 2026-12-13:
     (S6.5), waiting for a teammate's turn (S6.6), continuing in a new
     thread (S6.7), invitations (S8.6), subagents beyond the one of
     2026-12-11 (section 11), and whatever else neither entry on pi 1.9.1
-    names. None of these was tried in the run of 2026-12-13.
+    names. None of these was checked in the run of 2026-12-13, which did
+    again on 1.9.1 only what its entry above names; the kill and resume
+    there met no refusal, so S6.5 wasn't reached.
 - **Seen on 2026-12-13 and not described here:** `/delta unshare` in an
   organization-mode session that had no thread yet (it had started
   offline) said that the session had no thread, and the thread made once
