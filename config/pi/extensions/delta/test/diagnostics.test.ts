@@ -169,6 +169,55 @@ describe('the state entry', () => {
       /failure|thread one/,
     );
   });
+
+  it('notes a change in the thread’s visibility as Delta reports it, and in the shown error’s fix, without writing the fix (S12.5)', () => {
+    const dir = path.join(tmp, 'shown');
+    const store = new SessionStore(dir, 'shown');
+    store.load();
+    const log = DiagnosticLog.for({
+      config: {...defaultConfig(tmp), stateDir: dir},
+      sessionId: 'shown',
+    });
+    log.start(store, false);
+    const view = (fix: string) => ({
+      shown: 'error' as const,
+      conn: 'error' as const,
+      pausing: false,
+      files: 'off' as const,
+      error: {message: 'failed', code: 'same_code', fix},
+    });
+    store.state.visibility = 'private';
+    log.state(view('first remedy'));
+    log.state(view('first remedy'));
+    store.state.visibility = 'organization';
+    log.state(view('first remedy'));
+    log.state(view('second remedy'));
+    store.state.url = 'https://delta.example/thread';
+    log.state(view('second remedy'));
+    store.state.visibility = 'anyone with the link';
+    log.state(view('second remedy'));
+    store.state.visibility = 'anyone invited';
+    log.state(view('second remedy'));
+    log.close();
+    const text = logText(path.join(dir, 'shown.diagnostics.jsonl'));
+    const states = text
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Entry)
+      .filter((e) => e.type === 'state');
+    assert.deepEqual(
+      states.map((e) => e.visibility),
+      [
+        'private',
+        'organization',
+        'organization',
+        'organization',
+        'other',
+        'other',
+      ],
+    );
+    assert.doesNotMatch(text, /remedy|delta\.example|failed|anyone/);
+  });
 });
 
 describe('keeping the diagnostic log', () => {

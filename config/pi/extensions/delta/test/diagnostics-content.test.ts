@@ -61,7 +61,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
 /** The fields written in the shape of an error's code. */
-const CODE_FIELDS = new Set(['code', 'errorCode', 'name']);
+const CODE_FIELDS = new Set(['code', 'errorCode', 'name', 'visibility']);
 
 /** Fields with a shape of their own; the rest are IDs. */
 const SHAPES: Record<string, RegExp> = {

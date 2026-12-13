@@ -573,11 +573,12 @@ export class DiagnosticLog {
    * what is shown (the connection, paused or pausing, file sync, who can
    * see the thread, the thread, waiting for somebody else's turn, the
    * error) or in the controller's own connection state. The counts don't
-   * make it differ: they are carried. The thread's ID and the error's code
-   * and message are compared as they are, so two that are both written as
-   * `other` still differ; the message is never written. Every field read
-   * from the saved state is checked here, since a damaged or edited state
-   * file can hold anything.
+   * make it differ: they are carried. The thread's ID and URL, its
+   * visibility as Delta reports it, and the error's code, message and fix
+   * are compared as they are, so two that are both written as `other`
+   * still differ; the URL, message and fix are never written. Every field
+   * read from the saved state is checked here, since a damaged or edited
+   * state file can hold anything.
    */
   state(view: StateView): void {
     quietly(() => {
@@ -590,6 +591,7 @@ export class DiagnosticLog {
         pausing: view.pausing,
         files: view.files,
         audience: asAudience(s.audience),
+        visibility: asCode(s.visibility),
         thread: asId(s.threadId),
         generation: asNumber(s.generation),
         waitingForTurn: s.guardFrom !== undefined && view.shown === 'connected',
@@ -599,8 +601,11 @@ export class DiagnosticLog {
       const key = JSON.stringify([
         fields,
         s.threadId,
+        s.url,
+        s.visibility,
         view.error?.code,
         view.error?.message,
+        view.error?.fix,
       ]);
       if (key === this.lastState) return;
       this.lastState = key;
