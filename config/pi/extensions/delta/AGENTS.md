@@ -23,6 +23,7 @@ tool's own `--help` output are fine to use.
 | ----------------------- | ------------------------------------------------------------------------------------------ |
 | `index.ts`              | Wiring only: pi events in, calls to the controller out.                                    |
 | `session.ts`            | The controller for one session: connecting, the thread, sending, sharing, pausing, status. |
+| `session-types.ts`      | The controller's public types: what it needs from pi, its options, timings and reports.    |
 | `connection.ts`         | Rules over a session's state: whether it may send, what it shows, whether exit waits.      |
 | `role.ts`               | What differs between a session's controller and a subagent's, asked wherever they differ.  |
 | `role-session.ts`       | That difference for a pi session's own controller.                                         |
@@ -36,6 +37,7 @@ tool's own `--help` output are fine to use.
 | `housekeeping.ts`       | Across sessions: stopping leftover processes, finding leftover subagents, old journals.    |
 | `sender.ts`             | The `delta thread append` process and its receipts.                                        |
 | `watch.ts`, `inbox.ts`  | Watching the thread, and turning other people's activity into context.                     |
+| `file-sync.ts`          | Starting, restarting and stopping the mount for the session, and saying when it is off.    |
 | `mount.ts`, `git.ts`    | Syncing the checkout's files.                                                              |
 | `capture.ts`            | Telling Delta which tool call made an edit.                                                |
 | `records.ts`            | Turning pi messages into Delta records.                                                    |

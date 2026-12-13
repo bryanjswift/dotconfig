@@ -198,10 +198,13 @@ describe('a mount that fails', () => {
       // a timer of at least `retryBaseMs`: anyone reading the status in
       // that time sees the same.
       const s = inside(session);
-      assert.ok(Object.hasOwn(s, 'lastMount'), 'the session has no lastMount');
+      assert.ok(
+        Object.hasOwn(s.fileSync, 'lastMount'),
+        'file sync has no lastMount',
+      );
       const reported: {state: string; mount: unknown; shown?: string}[] = [];
-      let last = s.lastMount;
-      Object.defineProperty(s, 'lastMount', {
+      let last = s.fileSync.lastMount;
+      Object.defineProperty(s.fileSync, 'lastMount', {
         configurable: true,
         enumerable: true,
         get: () => last,

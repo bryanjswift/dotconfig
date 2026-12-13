@@ -74,7 +74,7 @@
 // Delta is capturing the tool's edits by then (`capture.ts`). Teardown and
 // shutdown end every capture while the checkout is still mounted.
 
-import {type Attribution, type CaptureTarget, EditCapture} from './capture.ts';
+import {type CaptureTarget, EditCapture} from './capture.ts';
 import {
   type CliResult,
   createDeltaCli,
@@ -106,7 +106,8 @@ import {
   shownConn,
   waitingForTurn,
 } from './connection.ts';
-import {DiagnosticLog, type EventSink} from './diagnostics.ts';
+import {DiagnosticLog} from './diagnostics.ts';
+import {FileSync} from './file-sync.ts';
 import {footerText} from './footer.ts';
 import {type CheckoutInfo, detectCheckout} from './git.ts';
 import {
@@ -123,7 +124,7 @@ import {
   type Delivery,
   Inbox,
 } from './inbox.ts';
-import {MountManager, type MountState} from './mount.ts';
+import type {MountManager, MountState} from './mount.ts';
 import {
   LOOKUP_MS,
   REAP_MS,
@@ -156,6 +157,20 @@ import {SessionRole} from './role-session.ts';
 import {type ChildOptions, SubagentRole} from './role-subagent.ts';
 import {backoff, type Receipt, Sender} from './sender.ts';
 import {
+  type ActionResult,
+  DEFAULT_TIMING,
+  type Host,
+  type SessionOptions,
+  type ShareTarget,
+  type StatusError,
+  type StatusSnapshot,
+  type SubagentStatus,
+  type Timing,
+  type ToolCallEvent,
+  type ToolEndEvent,
+  type ToolStartEvent,
+} from './session-types.ts';
+import {
   noThreadMade,
   type ShareHost,
   shareThread,
@@ -169,242 +184,27 @@ import {ThreadWatch, type WatchEvent} from './watch.ts';
 // ---------------------------------------------------------------------------
 // Public types
 
-/** What the controller needs from pi. Every call is guarded. */
-export interface Host {
-  notify(message: string, level: 'info' | 'warning' | 'error'): void;
-  /** Footer indicator; `undefined` clears it. */
-  setStatus(text: string | undefined): void;
-  isIdle(): boolean;
-  abort(): void;
-  /**
-   * Adds other participants' activity to the agent's context without
-   * starting a turn: `append` while idle, `steer` while a run is active.
-   * The message must be a custom message of type `CONTEXT_MESSAGE_TYPE`
-   * with `details.batchId` set, so its `message_end` can be recognised.
-   */
-  sendContext(batch: ContextBatch, delivery: 'append' | 'steer'): void;
-}
-
-export type {ConnectionState};
-
-export interface StatusError {
-  message: string;
-  fix?: string;
-  /** What failed may pass by itself, as when Delta can't be reached. */
-  retryable?: boolean;
-  /** Delta's or the system's code for it, for the diagnostic log. */
-  code?: string;
-}
-
-/** Subagents' child threads, for `/delta status`. */
-export type SubagentStatus =
-  | {state: 'off_by_setting'}
-  /** Recording them never started, for `problem` when there is one. */
-  | {state: 'unavailable'; problem?: StatusError}
-  /** None seen yet, and the subagents package wasn't found, which is a guess. */
-  | {state: 'no_package'}
-  | {
-      state: 'on';
-      /** Subagents' threads that exist, of those recorded since it started. */
-      recorded: number;
-      /** Subagents still running or still sending, with a thread or about to. */
-      recording: number;
-      /** Subagents whose thread Delta couldn't create when last tried. */
-      failed: number;
-      /** Their records, waiting for their threads. */
-      waiting: number;
-    };
-
-export type {ChildOptions};
-
-export interface StatusSnapshot {
-  enabled: true;
-  /** The repository's setting (or why there is none), for new sessions. */
-  mode: ModeResolution['mode'] | undefined;
-  modeReason: string | undefined;
-  /**
-   * The setting says manual (or is invalid), but this session keeps syncing
-   * because it already has a thread and is not paused.
-   */
-  continuing: boolean;
-  connection: ConnectionState;
-  error: StatusError | undefined;
-  threadId: string | undefined;
-  externalId: string;
-  generation: number;
-  url: string | undefined;
-  visibility: string | undefined;
-  /** Who the user chose, by command, should see threads this session makes. */
-  visibilityChoice?: 'private' | 'organization';
-  /** The visibility a thread creation under way asked for. */
-  creating?: 'private' | 'organization';
-  upload: string | undefined;
-  access: string | undefined;
-  queued: number;
-  /**
-   * Some queued records start a turn, and wait until nobody else is running
-   * one in the thread, or until a run starts in pi (S6.6).
-   */
-  waitingForTurn: boolean;
-  mount: {
-    state: MountState;
-    reason: string | undefined;
-    reference: string | undefined;
-  };
-  /** In a Git checkout with a remote, so the session's files can sync. */
-  hasCheckout: boolean;
-  /** Whether file edits are attributed to the tool calls that make them. */
-  attribution: Attribution;
-  subagents: SubagentStatus;
-  paused: boolean;
-  pausePending: boolean;
-  openTurn: {sequence: number; superseded: boolean} | undefined;
-  ownedElsewhere: boolean;
-  ownerPid: number | undefined;
-  /** A subagent's session opened on its own: never recorded from here. */
-  subagentSession: boolean;
-  remoteActivity: DeltaConfig['remoteActivity'];
-  pendingRemoteItems: number;
-}
-
-export type ShareTarget =
-  | {kind: 'organization'}
-  | {kind: 'private'}
-  | {kind: 'emails'; emails: string[]};
-
-export interface ActionResult {
-  ok: boolean;
-  message: string;
-  url?: string;
-  visibility?: string;
-  /** The command's parsed output, for shapes not yet observed. */
-  details?: unknown;
-}
-
-export interface Timing {
-  retryBaseMs: number;
-  retryMaxMs: number;
-  maxConsecutiveFailures: number;
-  killGraceMs: number;
-  watchReadyTimeoutMs: number;
-  mountReadyTimeoutMs: number;
-  quietMs: number;
-  /** From the `shutdownFlushMs` setting unless given here. */
-  shutdownFlushMs: number;
-  /**
-   * How long exit waits, within `shutdownFlushMs`, for the watch's first
-   * report of the thread's state, for records waiting for nobody else to be
-   * running a turn. Counted once, from when exit starts waiting.
-   */
-  shutdownStateWaitMs: number;
-  pauseDrainMs: number;
-  /**
-   * How long a session waits, after an error that needs the user, before
-   * a new record tries to connect again.
-   */
-  reconnectDelayMs: number;
-  /**
-   * The longest wait between tries to reconnect while Delta can't be
-   * reached; the wait grows from `retryBaseMs` up to this.
-   */
-  reconnectMaxMs: number;
-  oneShotAttempts: number;
-  saveDelayMs: number;
-  /** A watch or mount up this long counts as stable: its failures reset. */
-  stableMs: number;
-  /** How long `/delta share` waits for the thread's link to exist. */
-  shareLinkWaitMs: number;
-  /** How long making a thread private waits for its first upload. */
-  uploadWaitMs: number;
-  /** How long a tool call waits for `thread capture start`. */
-  captureStartTimeoutMs: number;
-  /** How long `thread capture stop` may run before it is killed. */
-  captureStopTimeoutMs: number;
-  /** Capture failures or timeouts in a row that turn it off. */
-  captureMaxFailures: number;
-  /**
-   * How long a subagent's tool call waits for the subagent's thread to
-   * connect, when it is connecting, so that the call's edits can be captured.
-   */
-  childConnectWaitMs: number;
-}
-
-export const DEFAULT_TIMING: Timing = {
-  retryBaseMs: 500,
-  retryMaxMs: 30_000,
-  maxConsecutiveFailures: 6,
-  killGraceMs: 1000,
-  watchReadyTimeoutMs: 30_000,
-  mountReadyTimeoutMs: 60_000,
-  quietMs: 1500,
-  shutdownFlushMs: 15_000,
-  shutdownStateWaitMs: 2000,
-  pauseDrainMs: 5000,
-  reconnectDelayMs: 30_000,
-  reconnectMaxMs: 60_000,
-  oneShotAttempts: 3,
-  saveDelayMs: 500,
-  stableMs: 30_000,
-  shareLinkWaitMs: 5000,
-  uploadWaitMs: 10_000,
-  captureStartTimeoutMs: 1000,
-  captureStopTimeoutMs: 3000,
-  captureMaxFailures: 3,
-  childConnectWaitMs: 5000,
+/**
+ * Re-exported: `ConnectionState` lives in connection.ts, `ChildOptions` in
+ * role-subagent.ts and the rest in session-types.ts.
+ */
+export type {
+  ActionResult,
+  ChildOptions,
+  ConnectionState,
+  Host,
+  SessionOptions,
+  ShareTarget,
+  StatusError,
+  StatusSnapshot,
+  SubagentStatus,
+  Timing,
+  ToolCallEvent,
+  ToolEndEvent,
+  ToolStartEvent,
 };
-
-export interface SessionOptions {
-  config: DeltaConfig;
-  sessionId: string;
-  /** Undefined for ephemeral (`--no-session`) sessions, which stay inert. */
-  sessionFile: string | undefined;
-  cwd: string;
-  host: Host;
-  cli?: DeltaCli;
-  sessionName?: string;
-  /** Problems found while loading config, reported once. */
-  warnings?: readonly string[];
-  pid?: number;
-  timing?: Partial<Timing>;
-  detectCheckout?: (cwd: string) => Promise<CheckoutInfo>;
-  processOps?: ProcessOps;
-  now?: () => number;
-  /** Where shutdown reports records it couldn't send. Never stdout. */
-  stderr?: (line: string) => void;
-  /** Set for a subagent's controller (`role-subagent.ts`). */
-  child?: ChildOptions;
-  /**
-   * Where the subagents package keeps its subagents' session files
-   * (`subagentSessionsDir`): a session whose file is there is a subagent's.
-   */
-  subagentSessionsDir?: string;
-  /** Also given the diagnostic log's entries: pi's `pi.events`. */
-  events?: EventSink;
-}
-
-export interface ToolCallEvent {
-  toolCallId: string;
-  toolName: string;
-  parentToolCallId?: string;
-}
-
-export interface ToolStartEvent {
-  toolCallId: string;
-  toolName: string;
-  args: unknown;
-  parentToolCallId?: string;
-}
-
-export interface ToolEndEvent {
-  toolCallId: string;
-  toolName?: string;
-  result: unknown;
-  isError: boolean;
-  parentToolCallId?: string;
-}
-
-/** Re-exported: it lives in housekeeping.ts. */
-export {realProcessOps};
+/** Re-exported: from session-types.ts and housekeeping.ts. */
+export {DEFAULT_TIMING, realProcessOps};
 
 /**
  * Starts the controller for a session, or returns undefined when the
@@ -495,13 +295,10 @@ export class DeltaSession {
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private watchRestartTimer: ReturnType<typeof setTimeout> | undefined;
   private watchStableTimer: ReturnType<typeof setTimeout> | undefined;
-  private mountRestartTimer: ReturnType<typeof setTimeout> | undefined;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private watchFailures = 0;
   /** Tries to reconnect since the connection was last stable. */
   private reconnectFailures = 0;
-  /** Mounts started again since one was last ready. */
-  private mountRestarts = 0;
   /**
    * The watch exited by itself and none has been ready since: Delta may be
    * out of reach, though the session is still connected.
@@ -523,7 +320,6 @@ export class DeltaSession {
 
   private sender: Sender | undefined;
   private watch: ThreadWatch | undefined;
-  private mount: MountManager | undefined;
   /**
    * Those let go of and not known to have stopped (`stopping.ts`): their
    * processes are still listed, killed at exit and taken in by shutdown's
@@ -534,13 +330,26 @@ export class DeltaSession {
    */
   private readonly stoppingSenders = new Stopping<Sender>((s) => !!s.pid);
   private readonly stoppingWatches = new Stopping<ThreadWatch>((w) => !!w.pid);
-  private readonly stoppingMounts = new Stopping<MountManager>(
-    (mount) => mount.childInfo !== undefined,
-  );
-  private lastMount: {state: MountState; reason: string | undefined} = {
-    state: 'off',
-    reason: undefined,
-  };
+  /** Syncing the checkout's files (`file-sync.ts`). */
+  private readonly fileSync: FileSync;
+  // File sync's own, read here and by tests.
+  private get mount(): MountManager | undefined {
+    return this.fileSync.mount;
+  }
+  private get stoppingMounts(): Stopping<MountManager> {
+    return this.fileSync.stoppingMounts;
+  }
+  private get lastMount(): {state: MountState; reason: string | undefined} {
+    return this.fileSync.lastMount;
+  }
+  /** Nothing here reads it; tests do. */
+  private get mountRestarts(): number {
+    return this.fileSync.mountRestarts;
+  }
+  /** Nothing here reads it; tests do. */
+  private get mountRestartTimer(): ReturnType<typeof setTimeout> | undefined {
+    return this.fileSync.mountRestartTimer;
+  }
 
   private runActive = false;
   private pausePending = false;
@@ -815,6 +624,27 @@ export class DeltaSession {
       creating: () => this.creating,
       newThreadVisibility: () => this.newThreadVisibility(),
     };
+    this.fileSync = new FileSync({
+      state: () => this.store.state,
+      save: () => this.save(),
+      checkout: () => this.checkout,
+      sendingAllowed: () => this.sendingAllowed(),
+      shownConn: () => this.shownConn(),
+      conn: () => this.conn,
+      stopped: () => this.stopped,
+      closing: () => this.closing,
+      cli: this.cli,
+      timing: this.timing,
+      log: this.log,
+      guard: (fn) => this.guard(fn),
+      serial: (label, fn, fallback) => this.serial(label, fn, fallback),
+      reportError: (context, err) => this.reportError(context, err),
+      notifyOnce: (key, message, level) => this.notifyOnce(key, message, level),
+      refreshStatusLine: () => this.refreshStatusLine(),
+      recordChildren: () => this.recordChildren(),
+      linkChanged: () => this.link.changed(),
+      capture: this.capture,
+    });
 
     for (const w of options.warnings ?? [])
       this.notifyOnce(w, `Delta: ${w}`, 'warning');
@@ -1509,7 +1339,7 @@ export class DeltaSession {
     const mount = options.mount !== false;
     if (this.stopped) return false;
     if (this.conn === 'connected' && this.sender?.canSend) {
-      if (mount && !this.mount) this.startMountInBackground();
+      if (mount && !this.mount) this.fileSync.startMountInBackground();
       return true;
     }
     if (!this.mode || !this.sendingAllowed()) {
@@ -1561,7 +1391,7 @@ export class DeltaSession {
         this.startSender();
         this.setConn('connected');
         void this.capture.retryOwed();
-        if (mount) this.startMountInBackground();
+        if (mount) this.fileSync.startMountInBackground();
         // A subagent left over from a pi that was killed may have nothing
         // left to send once Delta's own end of its turn is known.
         this.role.maybeDone();
@@ -1584,12 +1414,6 @@ export class DeltaSession {
       this.store.state.sentThrough,
     );
     return serverNext > known + 1;
-  }
-
-  private startMountInBackground(): void {
-    this.startMount().catch((err) =>
-      this.reportError('Delta mount failed', err),
-    );
   }
 
   private settleIdleState(): void {
@@ -2835,113 +2659,6 @@ export class DeltaSession {
     this.queueTeardown();
   }
 
-  private async startMount(): Promise<void> {
-    const threadId = this.store.state.threadId;
-    const checkout = this.checkout;
-    // Whoever asks, never while the session may not send: a connection can
-    // be up while paused, between one pause's sending and the next (S9.1).
-    if (!threadId || !checkout || this.mount || !this.sendingAllowed()) return;
-    const mount = new MountManager({
-      cli: this.cli,
-      checkout,
-      organization: this.store.state.organizationId,
-      binding: {
-        get: () => this.store.state.worktree,
-        set: (binding) => {
-          if (this.stopped || this.mount !== mount) return;
-          this.store.state.worktree = binding;
-          this.save();
-        },
-        candidate: () => this.store.state.worktreeCandidate,
-        setCandidate: (reference) => {
-          if (this.stopped || this.mount !== mount) return;
-          this.store.state.worktreeCandidate = reference;
-          this.save();
-        },
-      },
-      timing: this.timing,
-      onRetry: (ms, attempt) => this.log.retry('mount', ms, attempt),
-      onChange: () =>
-        this.guard(() => {
-          if (this.mount !== mount) return;
-          this.lastMount = {state: mount.state, reason: mount.reason};
-          if (mount.state === 'mounted') this.mountRestarts = 0;
-          const passing = mount.state === 'failed' && mount.mayPass;
-          if (passing) this.scheduleMountRestart(mount);
-          // While Delta is shown as out of reach, that says it already.
-          if (this.shownConn() !== 'offline') {
-            this.announceFileSync(mount.state, mount.reason, passing);
-          }
-          this.refreshStatusLine();
-        }),
-      onPid: () => this.guard(() => this.recordChildren()),
-      onAttached: () =>
-        this.guard(() => {
-          if (this.mount === mount) this.link.changed();
-        }),
-    });
-    this.mount = mount;
-    await mount.start(threadId);
-  }
-
-  /**
-   * Starts a mount that failed in a way that can pass by itself again,
-   * after the same growing wait as a reconnect, for as long as the session
-   * stays connected.
-   */
-  private scheduleMountRestart(mount: MountManager): void {
-    if (this.stopped || this.closing) return;
-    this.mountRestarts++;
-    const delay = backoff(this.mountRestarts, {
-      ...this.timing,
-      retryMaxMs: this.timing.reconnectMaxMs,
-    });
-    this.log.retry('mount_restart', delay, this.mountRestarts);
-    clearTimeout(this.mountRestartTimer);
-    // Cleared by `teardownNow`, `stopFileSync` and at shutdown.
-    this.mountRestartTimer = setTimeout(() => {
-      this.mountRestartTimer = undefined;
-      void this.serial(
-        'Delta mount failed',
-        async () => {
-          if (this.stopped || this.closing || this.mount !== mount) return;
-          if (mount.state !== 'failed' || this.conn !== 'connected') return;
-          this.letGoOfMount();
-          await this.stopMount(mount);
-          this.recordChildren();
-          if (this.stopped || this.closing || this.mount) return;
-          if (this.conn !== 'connected') return;
-          this.startMountInBackground();
-        },
-        undefined,
-      );
-    }, delay);
-    this.mountRestartTimer.unref?.();
-  }
-
-  /** Whether file sync is off in a checkout that could have had it. */
-  private fileSyncOff(): boolean {
-    const state = this.mount?.state ?? this.lastMount.state;
-    return (
-      this.checkout?.hasRemote === true &&
-      (state === 'failed' || state === 'unavailable')
-    );
-  }
-
-  private announceFileSync(
-    state: MountState,
-    reason: string | undefined,
-    passing = false,
-  ) {
-    if (!this.checkout?.hasRemote) return;
-    if (state !== 'failed' && state !== 'unavailable') return;
-    this.notifyOnce(
-      'file-sync',
-      `Delta: file sync is off (${reason ?? 'the mount failed'})${passing ? '; pi keeps trying to start it' : ''}. The conversation still syncs.`,
-      'warning',
-    );
-  }
-
   private recordChildren(): void {
     if (this.inert) return;
     const children: ChildRecord[] = [];
@@ -2974,15 +2691,14 @@ export class DeltaSession {
     const watch = this.stoppingWatches.add(this.watch);
     this.sender = undefined;
     this.watch = undefined;
-    this.letGoOfMount();
+    this.fileSync.letGoOfMount();
     this.forgetRuns();
     this.threadIdle = false;
     this.threadSeen = false;
     this.watchLost = false;
     clearTimeout(this.watchRestartTimer);
     this.watchRestartTimer = undefined;
-    clearTimeout(this.mountRestartTimer);
-    this.mountRestartTimer = undefined;
+    this.fileSync.clearRestartTimer();
     clearTimeout(this.watchStableTimer);
     // Ended while the mount is still up, so the edits already made land.
     const captures = this.capture.endAll();
@@ -3002,23 +2718,8 @@ export class DeltaSession {
     const watches = all ? this.stoppingWatches.all : watch ? [watch] : [];
     await Promise.all([
       ...watches.map((w) => this.stopWatch(w)),
-      ...this.stoppingMounts.all.map((mount) => this.stopMount(mount)),
+      ...this.stoppingMounts.all.map((mount) => this.fileSync.stopMount(mount)),
     ]);
-    this.recordChildren();
-    this.refreshStatusLine();
-  }
-
-  /**
-   * Stops file sync alone, as a pause does before sending what came before
-   * it (S9.1). The captures still open end first, while the mount is up, so
-   * the edits already made land.
-   */
-  private async stopFileSync(): Promise<void> {
-    const mount = this.letGoOfMount();
-    clearTimeout(this.mountRestartTimer);
-    this.mountRestartTimer = undefined;
-    await this.capture.endAll();
-    await this.stopMount(mount);
     this.recordChildren();
     this.refreshStatusLine();
   }
@@ -3028,33 +2729,6 @@ export class DeltaSession {
     this.stoppingWatches.add(watch);
     const grace = this.timing.killGraceMs;
     return this.stoppingWatches.stop(watch, () => watch.stop(grace));
-  }
-
-  /** The mount is let go of; it is among `stoppingMounts` until stopped. */
-  private letGoOfMount(): MountManager | undefined {
-    const mount = this.mount;
-    this.mount = undefined;
-    if (mount) this.stoppingMounts.add(mount);
-    return mount;
-  }
-
-  /**
-   * Stops a mount the session has let go of, and keeps what it was. Once
-   * shutting down, a `worktree` command under way, already signalled by
-   * `cli.close`, is stopped without waiting for it to end by itself.
-   */
-  private async stopMount(mount: MountManager | undefined): Promise<void> {
-    if (!mount) return;
-    await this.stoppingMounts.stop(mount, () =>
-      mount.stop(this.stopped ? 0 : undefined),
-    );
-    this.lastMount = {
-      state:
-        mount.state === 'mounted' || mount.state === 'starting'
-          ? 'off'
-          : mount.state,
-      reason: mount.reason,
-    };
   }
 
   // -------------------------------------------------------------------------
@@ -3163,7 +2837,7 @@ export class DeltaSession {
       !this.store.state.paused || this.stopped || this.resumes !== resumes;
     if (ended()) return;
     // File sync stops at once: sending needs only the sender and the watch.
-    await this.stopFileSync();
+    await this.fileSync.stopFileSync();
     if (ended()) return;
     let left = this.flushable();
     if (left > 0) {
@@ -3233,7 +2907,7 @@ export class DeltaSession {
     this.repairTried = false;
     this.watchFailures = 0;
     this.reconnectFailures = 0;
-    this.mountRestarts = 0;
+    this.fileSync.resetRestarts();
     clearTimeout(this.reconnectTimer);
     // A sender that can't send, or a connection that has lost Delta, is
     // replaced at once, whatever the connection says.
@@ -3367,7 +3041,7 @@ export class DeltaSession {
       pausePending: this.pausePending,
       connection: this.shownConn(),
       audience: this.store.state.audience,
-      fileSyncOff: this.fileSyncOff(),
+      fileSyncOff: this.fileSync.fileSyncOff(),
       queued: this.store.queued,
     });
   }
@@ -3534,8 +3208,7 @@ export class DeltaSession {
     this.stopped = true;
     clearTimeout(this.markRetryTimer);
     this.markRetryTimer = undefined;
-    clearTimeout(this.mountRestartTimer);
-    this.mountRestartTimer = undefined;
+    this.fileSync.clearRestartTimer();
     this.halt.abort();
     // Nothing is set up any more: no tool call waits for it.
     this.role.release();
