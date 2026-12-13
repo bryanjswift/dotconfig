@@ -468,8 +468,9 @@ When requirements conflict, the earlier one wins.
   are written as Delta, `delta`, Node or pi gave them when they have the
   shape of one, and as `other` when they don't: an error's code or name, or
   a visibility, is a letter followed by at most 63 letters, digits and
-  underscores, and an ID is one word of letters, digits and `_.:-`. That the log holds no content therefore rests
-  on Delta, `delta`, Node and pi putting none in a code or an ID.
+  underscores, and an ID is one word of letters, digits and `_.:-`. That
+  the log holds no content therefore rests on Delta, `delta`, Node and pi
+  putting none in a code or an ID.
 - **S12.7** Each entry of the diagnostic log is also given, as the same
   object, which can't be changed, to the event bus that pi shares among the
   extensions of a session, on the channel `delta:diagnostics`, also while
