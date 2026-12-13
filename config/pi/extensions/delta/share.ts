@@ -63,10 +63,10 @@ export interface ShareHost {
 
 /**
  * `delta`'s reason, to put in parentheses before a full stop: without the
- * punctuation it may end with, so the message doesn't read `.).`.
+ * full stop it may end with, so the message doesn't read `.).`.
  */
 function reason(message: string | undefined): string {
-  return (message ?? '').replace(/[\s.,;:!?]+$/, '');
+  return (message ?? '').trimEnd().replace(/\.$/, '');
 }
 
 /** The thread a command is about, as the command has learned it. */
