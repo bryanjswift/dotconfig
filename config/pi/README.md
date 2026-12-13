@@ -23,6 +23,20 @@ The examples below assume this repository is checked out at
   whose bundled `claude` binary the provider runs. The lookup runs in the
   background, and a failed or slow lookup shows nothing. Its header comment
   explains why it compares with npm and not with the `claude` on `$PATH`.
+- `delta-telemetry.ts` records OpenTelemetry metrics, under `pi.delta.*`,
+  from the entries the Delta extension gives to pi's event bus on the
+  `delta:diagnostics` channel: the connection state changes and retries the
+  entries show, which `delta` commands fail and with what code, how many
+  records wait to be sent, how long pi's exit waits for Delta, and `delta`
+  processes that exit unasked. Its metrics go to the same destination as
+  agento11y-pi's, under the same rules for whether metrics are sent at all,
+  with a request time of its own and tags worked out when its pipeline is
+  made; in a pi where no entry arrives it starts nothing. Its header
+  comment explains what it records and when it sends, its `METRICS` table
+  lists the metrics, and `check-delta-telemetry.mjs` in the
+  `pi-subagent-telemetry` skill checks what it sends against a receiver on
+  this machine. It sends through the shared agento11y code described under
+  [Telemetry](#telemetry).
 - `lmstudio.ts` adds the `lmstudio` provider for LM Studio on
   `ncase.home.arpa:1234`, listing the models currently loaded there. Its
   header comment explains the host name and the request settings it relies
@@ -70,9 +84,10 @@ call in `lib/dispatch-context.ts`, goes on `globalThis` under a
 `lib/agento11y-pipeline.ts` copy how `@grafana/agento11y-pi` reads its
 settings, works out its tags and builds its exporter, so that an extension
 can send metrics of its own where agento11y-pi sends its, under the same
-conditions and with the same tags. `subagent-telemetry.ts` sends through
-them. The pipeline's header comment says how to use it, and why each
-extension gets its own pipeline. The `pi-subagent-telemetry` skill keeps
+conditions and with the same tags. `subagent-telemetry.ts` and
+`delta-telemetry.ts` send through them, each with a pipeline of its own.
+The pipeline's header comment says how to use it, and why each extension
+gets its own pipeline. The `pi-subagent-telemetry` skill keeps
 these files matched to agento11y-pi after updates.
 
 ## Skills
