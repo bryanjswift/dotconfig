@@ -717,3 +717,209 @@ describe('a failure that can pass by itself never needs the user', () => {
       }),
     ));
 });
+
+describe('a failure that needs the user, after one that could pass', () => {
+  // Each test here has a limit of ten minutes, and the armed try waits an
+  // hour, as does counting a watch as stable: while a test can still pass,
+  // the try hasn't fired by itself and the count of failed tries hasn't
+  // started over. A test that reaches its limit fails. One attempt per
+  // command, so the first failure arms the try at once.
+  const LIMIT_MS = 10 * 60_000;
+  const ARMED_MS = 60 * 60_000;
+  const timing = {
+    ...FAST_TIMING,
+    oneShotAttempts: 1,
+    retryBaseMs: ARMED_MS,
+    retryMaxMs: ARMED_MS,
+    reconnectMaxMs: ARMED_MS,
+    stableMs: ARMED_MS,
+  };
+
+  /**
+   * Starts a session whose first connect fails creating the thread, in a
+   * way that can pass, and waits until the try to reconnect is armed. The
+   * control: that try's timer is recorded, set for the hour, and neither
+   * cleared nor run, after one failed try. From then on it counts each
+   * `connectNow` and whether `/delta share` was under way when it began.
+   */
+  async function armedTry(
+    fake: FakeDelta,
+    sessions: DeltaSession[],
+    calls: WeakMap<object, TimerCall>,
+  ) {
+    const {session, host} = privateSession(fake, sessions, {timing});
+    const s = inside(session);
+    simpleRun(session, host, 'a question', 'an answer');
+    await waitFor(
+      () =>
+        session.status().connection === 'offline' &&
+        s.reconnect.timer !== undefined &&
+        !s.connectQueued,
+      'a try to reconnect armed',
+      MANY_STARTS_MS,
+    );
+    const handle = s.reconnect.timer;
+    const armed = calls.get(handle);
+    assert.ok(armed, 'the armed try has no recorded timer');
+    assert.equal(armed.delay, ARMED_MS, 'the armed try’s wait');
+    assert.equal(armed.cleared, false, 'the armed try was cleared already');
+    assert.equal(armed.entered, false, 'the armed try ran already');
+    assert.equal(s.reconnect.failures, 1, 'failed tries at the control');
+    const armedAt = s.reconnect.at as number;
+    assert.ok(Number.isFinite(armedAt), `the armed try's time: ${armedAt}`);
+    const failure = session.status().error;
+    assert.equal(failure?.retryable, true, 'the first failure can’t pass');
+    assert.match(failure?.message ?? '', /^thread create: /);
+    const connects: boolean[] = [];
+    let sharing = false;
+    const connectNow = s.connectNow.bind(s);
+    s.connectNow = (...args: unknown[]) => {
+      connects.push(sharing);
+      return connectNow(...args);
+    };
+    const share = async () => {
+      sharing = true;
+      try {
+        await session.share({kind: 'private'});
+      } finally {
+        sharing = false;
+      }
+    };
+    return {session, s, handle, armed, armedAt, connects, share};
+  }
+
+  it(
+    'calls off a try armed earlier once Delta refuses the thread after /delta share connected (S6.2)',
+    {timeout: LIMIT_MS},
+    () =>
+      withFake((fake, sessions) =>
+        recordTimers(async (calls) => {
+          fake.script({
+            failFirst: {create: 1},
+            reject: [
+              {
+                sequence: 1,
+                error: {
+                  code: 'reload_required',
+                  message: 'x',
+                  retryable: false,
+                },
+              },
+            ],
+          });
+          const {session, s, armed, connects, share} = await armedTry(
+            fake,
+            sessions,
+            calls,
+          );
+          // `/delta share` without a thread connects by its own route,
+          // which the armed try's time doesn't hold back, and creates the
+          // thread; its sender is the one Delta refuses.
+          await share();
+          await waitFor(
+            () => session.status().connection === 'error',
+            'stopped until /delta resume',
+            MANY_STARTS_MS,
+          );
+          assert.equal(session.status().error?.code, 'reload_required');
+          // The refusal came to the connection `/delta share` made, the
+          // only one since the control, and no try was armed after it.
+          assert.deepEqual(connects, [true], 'connects since the control');
+          assert.equal(s.reconnect.failures, 1, 'failed tries since');
+          assert.equal(armed.cleared, true, 'the armed try was not called off');
+          assert.equal(armed.entered, false, 'the armed try ran');
+          assert.equal(s.reconnect.timer, undefined);
+          assert.equal(s.reconnect.at, Number.POSITIVE_INFINITY);
+          assert.equal(s.connectQueued, false);
+          assert.equal(session.status().connection, 'error');
+        }),
+      ),
+  );
+
+  it(
+    'calls off a try armed earlier once /delta share finds the user signed out (S6.2)',
+    {timeout: LIMIT_MS},
+    () =>
+      withFake((fake, sessions) =>
+        recordTimers(async (calls) => {
+          fake.script({failFirst: {create: 1}});
+          const {session, s, armed, armedAt, connects, share} = await armedTry(
+            fake,
+            sessions,
+            calls,
+          );
+          fake.script({signedOut: true});
+          const before = Date.now();
+          await share();
+          await waitFor(
+            () => session.status().connection === 'signed_out',
+            'signed out',
+            MANY_STARTS_MS,
+          );
+          const now = Date.now();
+          assert.deepEqual(connects, [true], 'connects since the control');
+          assert.equal(s.reconnect.failures, 1, 'failed tries since');
+          assert.equal(armed.cleared, true, 'the armed try was not called off');
+          assert.equal(armed.entered, false, 'the armed try ran');
+          assert.equal(s.reconnect.timer, undefined);
+          // The signed-out wait, set when it was found: that wait from a
+          // moment between asking to share and now, so earlier than the
+          // armed try's time.
+          const at = s.reconnect.at as number;
+          assert.ok(
+            at >= before + timing.reconnectDelayMs &&
+              at <= now + timing.reconnectDelayMs,
+            `the time to connect from: ${at}, between ${before} and ${now}`,
+          );
+          assert.ok(at < armedAt, `${at} not before the armed ${armedAt}`);
+          assert.equal(s.connectQueued, false);
+        }),
+      ),
+  );
+
+  it(
+    'keeps a try armed earlier when `delta` can’t be run (S6.2)',
+    {timeout: LIMIT_MS},
+    () =>
+      withFake((fake, sessions) =>
+        recordTimers(async (calls) => {
+          fake.script({failFirst: {create: 1}});
+          const {s, handle, armed, armedAt, connects, share} = await armedTry(
+            fake,
+            sessions,
+            calls,
+          );
+          // `delta` can't be run from here on, as while it is replaced.
+          chmodSync(fake.binary, 0o644);
+          try {
+            const before = Date.now();
+            await share();
+            await waitFor(
+              () => s.conn === 'not_installed',
+              '`delta` found missing',
+              MANY_STARTS_MS,
+            );
+            const now = Date.now();
+            assert.deepEqual(connects, [true], 'connects since the control');
+            assert.equal(s.reconnect.failures, 1, 'failed tries since');
+            // Still armed: the same timer, neither cleared nor run.
+            assert.equal(armed.cleared, false, 'the armed try was called off');
+            assert.equal(armed.entered, false, 'the armed try ran');
+            assert.equal(s.reconnect.timer, handle);
+            // New triggers wait the launch failure's wait from when it was
+            // found, a moment between asking to share and now, which is
+            // earlier than the armed try's time.
+            const at = s.reconnect.at as number;
+            assert.ok(
+              at >= before + timing.reconnectDelayMs * 10 &&
+                at <= now + timing.reconnectDelayMs * 10,
+              `the time to connect from: ${at}, between ${before} and ${now}`,
+            );
+            assert.ok(at < armedAt, `${at} not before the armed ${armedAt}`);
+          } finally {
+            chmodSync(fake.binary, 0o755);
+          }
+        }),
+      ),
+  );
+});

@@ -1470,7 +1470,7 @@ export class DeltaSession {
         fix: 'Install Delta (https://delta.dev) or set deltaBinary in delta.json',
         code: error.code,
       });
-      this.reconnect.notBefore(this.timing.reconnectDelayMs * 10);
+      this.reconnect.triggersWait(this.timing.reconnectDelayMs * 10);
       return;
     }
     const {code, retryable} = error;
