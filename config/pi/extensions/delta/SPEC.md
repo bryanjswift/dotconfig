@@ -429,6 +429,39 @@ When requirements conflict, the earlier one wins.
   being out of reach brings at most one notice per outage.
 - **S12.4** Every error message names what failed and, where there is one, the
   action that fixes it.
+- **S12.5** For every session it journals (S6.1), the extension keeps a
+  diagnostic log on this computer, in the state directory, unless
+  `diagnosticLog` is `false` in `delta.json`. The log says what the extension
+  did and when: the session's mode and where it came from; each change in
+  what the footer and `/delta status` show of the connection, pausing, file
+  sync, the thread and an error, or in the extension's own connection state;
+  each `delta` command, how long it took and how it ended; each long-lived
+  `delta` process starting, being asked to stop and exiting, with its exit
+  code or signal and the receipts it gave; records Delta refused; the steps
+  of pi's exit and how long each took; and each error the extension caught
+  (S13.5), with where it was caught. A change in the number of records alone
+  isn't noted; the numbers are given with each change that is. A recorded
+  subagent's entries are in the log of the session that started it, marked
+  as its. Only the pi process that holds the session (S3.4) writes its log.
+  `/delta status` says where the log is, or that it is off. An entry is
+  written a moment after what it describes, so the entries of the last
+  moment can be missing when pi is killed.
+- **S12.6** The diagnostic log holds nothing said in the session or the
+  thread, and nothing of the checkout: no prompt, reply, thinking, tool call
+  or result, title, session name, file content, file path in the checkout,
+  branch, remote, other participants' activity or invited address. Nor does
+  it hold the text of an error from Delta, `delta` or the system, since that
+  can quote any of these: an error is logged by its code, and by the
+  command, process or place in the extension's own code where it happened.
+  It holds IDs of sessions, threads and processes, sequence numbers, counts,
+  times and durations, exit codes and signal names, the names of `delta`
+  commands, and the codes of errors. A code or ID that isn't a single word
+  is written as `other`.
+- **S12.7** Each entry of the diagnostic log is also given, as the same
+  object, to the event bus that pi shares among the extensions of a session,
+  on the channel `delta:diagnostics`, also while the log can't be written. A
+  recorded subagent's entries go to the bus of the session that started it.
+  The extension itself sends the log and its entries nowhere.
 
 ## 13. Not getting in the way
 
@@ -447,6 +480,17 @@ When requirements conflict, the earlier one wins.
 - **S13.4** `/reload`, `/new`, `/resume` and `/fork` leave exactly one set of
   `delta` processes for the session that is then current.
 - **S13.5** No error in the extension may reach pi as an uncaught error.
+- **S13.6** Keeping the diagnostic log never makes a pi event wait on the
+  disk or on what takes its entries from the event bus: an entry is written,
+  and given to the event bus, after the code that noted it has returned to
+  Node's event loop, except that what is left as the session shuts down, or
+  as pi exits, is written then. When the log can't be written, or something
+  that takes its entries from the event bus throws, nothing else the
+  extension does changes and no notice is shown; `/delta status` says that
+  the log isn't being written, with the error's code.
+- **S13.7** A session's diagnostic log takes at most 2 MiB: once its file
+  would pass 1 MiB a new file is begun, and only the one before it is kept.
+  It is deleted with the session's other files (S6.8).
 
 ## 14. Out of scope
 

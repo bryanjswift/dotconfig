@@ -390,6 +390,26 @@ seconds after pi started waiting. What reaches Delta
 after someone else took over a turn while pi was running it isn't recorded,
 as Delta intends, and a notice says so; the pi session still has it.
 
+### Diagnostic log
+
+When the extension seems to have done something odd, its diagnostic log
+says what it did and when. `/delta status` gives the file's path. The log
+holds nothing of the session or the checkout, nor the text of any error:
+only IDs, counts, times, the names of `delta` commands and error codes, one
+JSON object per line. A session's log takes at most 2 MiB and is deleted
+with the session's other files. Other extensions get the same entries on
+pi's event bus, on the channel `delta:diagnostics`. For example:
+
+```sh
+log=~/.pi/agent/delta/<session id>.diagnostics.jsonl
+# What did the connection do?
+jq -c 'select(.type == "state") | [.time, .shown, .conn, .files, .errorCode]' "$log"
+# Which delta commands failed, and with what code?
+jq -c 'select(.type == "command" and .ok == false) | [.time, .command, .code]' "$log"
+# Where did exiting pi spend its time?
+jq -c 'select(.type == "exit") | [.step, .ms, .outcome]' "$log"
+```
+
 ### Settings
 
 `~/.pi/agent/delta.json` takes these keys, all optional:
@@ -403,6 +423,7 @@ as Delta intends, and a notice says so; the pi session still has it.
 | `footer`               | `"symbol"`  | `"words"` spells the footer's state out after the `Δ`.                                        |
 | `attributeEdits`       | `true`      | Lets `delta blame` name the tool call behind an edit. pi waits briefly before such calls.     |
 | `recordSubagents`      | `true`      | Records each subagent as a child thread of the session's thread. See [Subagents](#subagents). |
+| `diagnosticLog`        | `true`      | A log of what the extension did, with no content. See [Diagnostic log](#diagnostic-log).      |
 | `streamIntervalMs`     | `1000`      | How often a reply is sent while it streams, at most. 0 sends it only when it ends.            |
 | `participateName`      | `"pi"`      | The name collaborators see for this session.                                                  |
 | `deltaBinary`          | `"delta"`   | The `delta` executable to run, or a wrapper script that runs it.                              |

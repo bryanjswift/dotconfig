@@ -46,6 +46,7 @@ tool's own `--help` output are fine to use.
 | `stopping.ts`           | Senders, watches and mounts a session has let go of and is still stopping.                 |
 | `config.ts`             | Settings from `delta.json`, each documented where it is defined.                           |
 | `slash.ts`, `render.ts` | The `/delta` command and the block that shows others' activity.                            |
+| `diagnostics.ts`        | The diagnostic log: what the extension did, with no content, in a file and to pi's bus.    |
 | `test/`                 | Tests, and `fake-delta.mjs`, a stand-in for the `delta` tool.                              |
 | `gate/`                 | The merge gate: what a change must pass before it is merged. Not yours to change.          |
 
@@ -102,11 +103,11 @@ check, following the specification's sections: `activation` (3 and 4);
 `subagent-before-mode`, `subagent-refused-prompt`, `subagent-recording`,
 `subagent-registry`, `subagent-runs`, `subagent-tool-calls`,
 `subagent-leftovers` and `subagent-session-thread` (11);
-`footer` (12); `processes`, `processes-stopping`, `processes-lookup` and
-`processes-shutdown` (13). `config`,
-`records`, `store`, `lock`, `housekeeping`, `inbox`, `mount`, `render`,
-`slash` and `index` test the module of that name, whichever sections it
-serves. A requirement can have tests in more than one file, so search
+`footer` and `diagnostics-session` (12); `processes`,
+`processes-stopping`, `processes-lookup` and `processes-shutdown` (13).
+`config`, `diagnostics`, `records`, `store`, `lock`, `housekeeping`,
+`inbox`, `mount`, `render`, `slash` and `index` test the module of that
+name, whichever sections it serves. A requirement can have tests in more than one file, so search
 `test/` for its ID.
 
 ## The merge gate

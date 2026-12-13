@@ -7,6 +7,7 @@ import type {
   ExtensionAPI,
   ExtensionCommandContext,
 } from '@earendil-works/pi-coding-agent';
+import type {LogStatus} from './diagnostics.ts';
 import type {
   ActionResult,
   DeltaSession,
@@ -17,7 +18,8 @@ import type {
 export type SlashController = Pick<
   DeltaSession,
   'pause' | 'resume' | 'share' | 'unshare' | 'status' | 'refreshStatus'
->;
+> &
+  Partial<Pick<DeltaSession, 'log'>>;
 
 /** Stands in for the controller when this session has none. */
 export interface Inactive {
@@ -302,6 +304,25 @@ export function formatStatus(s: StatusSnapshot): string {
 }
 
 /**
+ * Where the diagnostic log is (S12.5), as the last line of `/delta status`;
+ * nothing for a session this process doesn't hold.
+ */
+export function describeLog(
+  s: StatusSnapshot,
+  log: LogStatus | undefined,
+): string | undefined {
+  if (!log || s.ownedElsewhere || s.subagentSession) return undefined;
+  switch (log.state) {
+    case 'off':
+      return 'Diagnostic log: off (diagnosticLog is false in delta.json)';
+    case 'on':
+      return `Diagnostic log: ${log.file}`;
+    case 'failed':
+      return `Diagnostic log: can't be written (${log.code}), so nothing more is added to ${log.file}`;
+  }
+}
+
+/**
  * The mode is worked out in the background after `session_start`, so a command
  * run straight away (as in print mode) gives it a moment.
  */
@@ -336,9 +357,13 @@ export async function runDeltaCommand(
       return;
     }
     switch (command.name) {
-      case 'status':
-        ui.show(formatStatus(await settledStatus(controller)), 'info');
+      case 'status': {
+        const status = await settledStatus(controller);
+        const log = describeLog(status, controller.log?.status());
+        const text = formatStatus(status);
+        ui.show(log ? `${text}\n${log}` : text, 'info');
         return;
+      }
       case 'share':
         await share(command.target, controller, ui);
         return;

@@ -135,6 +135,7 @@ export default function delta(pi: ExtensionAPI): void {
         host,
         sessionName: pi.getSessionName(),
         subagentSessionsDir: subagentSessionsDir(process.env),
+        events: pi.events,
       });
       if (!session) {
         inactive =

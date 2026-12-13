@@ -90,6 +90,7 @@ import {
   readRepoSettings,
   resolveMode,
 } from './config.ts';
+import {DiagnosticLog, type EventSink} from './diagnostics.ts';
 import {footerText} from './footer.ts';
 import {type CheckoutInfo, detectCheckout} from './git.ts';
 import {
@@ -181,6 +182,8 @@ export type ConnectionState =
 export interface StatusError {
   message: string;
   fix?: string;
+  /** Delta's or the system's code for it, for the diagnostic log. */
+  code?: string;
 }
 
 /** Subagents' child threads, for `/delta status`. */
@@ -361,6 +364,8 @@ export interface SessionOptions {
    * (`subagentSessionsDir`): a session whose file is there is a subagent's.
    */
   subagentSessionsDir?: string;
+  /** Also given the diagnostic log's entries: pi's `pi.events`. */
+  events?: EventSink;
 }
 
 export interface ToolCallEvent {
@@ -435,6 +440,7 @@ export class DeltaSession {
   private readonly nowFn: () => number;
   private readonly stderr: (line: string) => void;
   private host: Host | undefined;
+  readonly log: DiagnosticLog;
   /** What differs between a session's controller and a subagent's (`role.ts`). */
   private readonly role: Role;
   /** This session's side of recording its subagents (`subagent-link.ts`). */
@@ -646,6 +652,7 @@ export class DeltaSession {
   };
 
   constructor(options: SessionOptions) {
+    this.log = DiagnosticLog.for(options);
     this.config = options.config;
     this.timing = {
       ...DEFAULT_TIMING,
@@ -747,15 +754,16 @@ export class DeltaSession {
     this.nowFn = options.now ?? Date.now;
     this.stderr = options.stderr ?? ((line) => console.error(line));
     this.sessionName = options.sessionName || undefined;
-    this.cli =
+    this.cli = this.log.wrapCli(
       options.cli ??
-      createDeltaCli({
-        binary: this.config.deltaBinary,
-        source: this.config.source,
-        acknowledge: this.config.acknowledge,
-        participateName: this.config.participateName,
-        cwd: this.role.commandCwd,
-      });
+        createDeltaCli({
+          binary: this.config.deltaBinary,
+          source: this.config.source,
+          acknowledge: this.config.acknowledge,
+          participateName: this.config.participateName,
+          cwd: this.role.commandCwd,
+        }),
+    );
     this.store = new SessionStore(this.config.stateDir, options.sessionId);
     this.capture = new EditCapture({
       cli: this.cli,
@@ -876,6 +884,7 @@ export class DeltaSession {
       this.store.state.openTurn = undefined;
     }
     this.store.saveState();
+    this.log.start(this.store, !!open);
     // Before anything connects: a `thread append` left running could still
     // deliver records, and a watch keeps the old turn running.
     this.ownOrphansStopped = this.stopOwnOrphans();
@@ -909,6 +918,7 @@ export class DeltaSession {
       ? readRepoSettings(checkout.root)
       : {kind: 'absent'};
     this.mode = resolveMode(this.config, checkout.hasRemote, this.settings);
+    this.log.mode(this.mode, this.settings, checkout);
     this.announceMode();
     this.resolveModeReady();
     if (this.store.state.paused) this.setConn('paused');
@@ -1344,6 +1354,7 @@ export class DeltaSession {
 
   private journalFailed(err: unknown): void {
     if (this.journalBroken) return;
+    this.log.caught('journal write', err);
     this.journalBroken = true;
     this.setConn('error', {
       message: `Cannot write the Delta journal, so nothing more is sent: ${err instanceof Error ? err.message : String(err)}`,
@@ -1600,16 +1611,18 @@ export class DeltaSession {
       this.setConn('not_installed', {
         message: `Cannot run ${this.config.deltaBinary}`,
         fix: 'Install Delta (https://delta.dev) or set deltaBinary in delta.json',
+        code: error.code,
       });
       this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs * 10;
       return;
     }
+    const shown = {message: `${step}: ${error.message}`, code: error.code};
     if (error.retryable) {
-      this.setConn('offline', {message: `${step}: ${error.message}`});
+      this.setConn('offline', shown);
       this.scheduleReconnect(this.reconnectDelay());
       return;
     }
-    this.setConn('error', {message: `${step}: ${error.message}`});
+    this.setConn('error', shown);
     this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
   }
 
@@ -1651,9 +1664,9 @@ export class DeltaSession {
    * to connect again later, for as long as the session runs. What is
    * queued is sent once that works.
    */
-  private goOffline(message: string): void {
+  private goOffline(message: string, code?: string): void {
     if (this.stopped) return;
-    this.setConn('offline', {message});
+    this.setConn('offline', {message, code});
     this.queueTeardown();
     this.scheduleReconnect(this.reconnectDelay());
   }
@@ -2363,6 +2376,7 @@ export class DeltaSession {
       this.setConn('error', {
         message: `delta thread watch: ${error.message}`,
         fix: '/delta resume tries again',
+        code: error.code,
       });
       this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
       this.queueTeardown();
@@ -2371,6 +2385,7 @@ export class DeltaSession {
     if (this.watchFailures > this.timing.maxConsecutiveFailures) {
       this.goOffline(
         `delta thread watch keeps exiting${error ? ` (${error.message})` : ''}`,
+        error?.code,
       );
       return;
     }
@@ -2509,13 +2524,15 @@ export class DeltaSession {
         onFatal: (error) =>
           this.guard(() => {
             if (this.sender !== sender) return;
+            const message = `delta thread append: ${error.message}`;
             if (error.retryable) {
-              this.goOffline(`delta thread append: ${error.message}`);
+              this.goOffline(message, error.code);
               return;
             }
             this.setConn('error', {
               message: `Sending to Delta failed: ${error.message}`,
               fix: 'Check that `delta` works, then /delta resume',
+              code: error.code,
             });
             this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
             this.queueTeardown();
@@ -2731,6 +2748,7 @@ export class DeltaSession {
         return 'stop';
       }
       this.stopSending({
+        code: error.code,
         message: `Delta refused the thread: ${error.message}`,
         fix:
           error.code === 'reload_required'
@@ -2753,6 +2771,7 @@ export class DeltaSession {
     if (isRunningRecord(record)) {
       // Later records reference this turn; tombstoning it would break them.
       this.stopSending({
+        code: error.code,
         message: `Delta rejected the start of a turn (record ${sequence}): ${error.message}`,
         fix: `See ${this.store.rejectedFile}; /delta resume retries`,
       });
@@ -2765,6 +2784,7 @@ export class DeltaSession {
       this.idleRetried.has(turn)
     ) {
       this.stopSending({
+        code: error.code,
         message: `Delta rejected the end of a turn twice (record ${sequence}): ${error.message}`,
         fix: `See ${this.store.rejectedFile}; /delta resume retries`,
       });
@@ -3350,8 +3370,11 @@ export class DeltaSession {
       this.inbox.close();
       clearTimeout(this.reconnectTimer);
       if (!this.inert) {
+        const exit = this.log.exit(this.timing.shutdownFlushMs);
         await this.capture.close(); // before `cli.close` would kill its `stop`
+        exit.step('captures');
         await this.flushForShutdown(this.nowFn() + this.timing.shutdownFlushMs);
+        exit.flushed(this.flushable(), this.threadOwed());
         // Nothing is said where `delta` can't be run (S3.5).
         const report =
           !this.journalBroken && !this.deltaMissing && this.sendingAllowed();
@@ -3359,7 +3382,9 @@ export class DeltaSession {
         this.cli.close();
         // Let a running operation notice; then stop whatever is left.
         await raceTimeout(this.opChain, this.timing.killGraceMs, undefined);
+        exit.step('commands');
         await this.teardownNow();
+        exit.step('teardown');
         // A stop another step began, which teardown stops again without
         // waiting for (a sender's), can still be signalling; then the reads
         // of the process table its signals and the others' began.
@@ -3373,7 +3398,9 @@ export class DeltaSession {
           grace + stopChildMs(grace),
           undefined,
         );
+        exit.step('stopping');
         await this.cli.readsEnded(LOOKUP_MS + REAP_MS);
+        exit.step('reads');
         clearTimeout(this.saveTimer);
         const unsent = this.store.queued;
         if (report && unsent > 0) {
@@ -3392,6 +3419,7 @@ export class DeltaSession {
         } catch (err) {
           this.reportError('Delta state write failed', err);
         }
+        exit.step('end');
         this.store.freeze();
         this.store.releaseLock();
       }
@@ -3402,6 +3430,7 @@ export class DeltaSession {
       for (const w of this.ackWaiters) w.resolve(false);
       this.ackWaiters = [];
       this.role.close();
+      this.log.close();
       this.withHost((host) => host.setStatus(undefined));
       this.host = undefined;
     }
@@ -3521,6 +3550,13 @@ export class DeltaSession {
   }
 
   private refreshStatusLine(): void {
+    this.log.state({
+      shown: this.shownConn(),
+      conn: this.conn,
+      pausing: this.pausePending,
+      files: this.mount?.state ?? this.lastMount.state,
+      error: this.error,
+    });
     const line = this.statusLine();
     if (line === this.lastStatusLine) return;
     this.lastStatusLine = line;
@@ -3557,6 +3593,7 @@ export class DeltaSession {
   }
 
   private reportError(context: string, err: unknown): void {
+    this.log.caught(context, err);
     this.notifyOnce(
       `err-${context}`,
       `${context}: ${err instanceof Error ? err.message : String(err)}`,

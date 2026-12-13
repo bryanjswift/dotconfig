@@ -64,6 +64,12 @@ export interface DeltaConfig {
    * (see `subagents.ts`).
    */
   recordSubagents: boolean;
+  /**
+   * Whether the extension keeps a diagnostic log of what it did, with
+   * nothing said in the session, in the state directory, and gives each
+   * entry to pi's event bus (see `diagnostics.ts`).
+   */
+  diagnosticLog: boolean;
 }
 
 /**
@@ -108,6 +114,7 @@ export function defaultConfig(agentDir: string): DeltaConfig {
     shutdownFlushMs: 15_000,
     journalRetentionDays: 30,
     recordSubagents: true,
+    diagnosticLog: true,
   };
 }
 
@@ -232,6 +239,11 @@ function applyFile(
     if (typeof data.recordSubagents === 'boolean') {
       config.recordSubagents = data.recordSubagents;
     } else bad('recordSubagents', 'true or false');
+  }
+  if (data.diagnosticLog !== undefined) {
+    if (typeof data.diagnosticLog === 'boolean') {
+      config.diagnosticLog = data.diagnosticLog;
+    } else bad('diagnosticLog', 'true or false');
   }
   if (data.toolOutputLimit !== undefined) {
     const v = data.toolOutputLimit;
