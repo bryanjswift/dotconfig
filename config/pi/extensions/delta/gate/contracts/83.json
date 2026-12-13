@@ -1,0 +1,9 @@
+{
+  "issue": 83,
+  "title": "`/delta unshare` before the session has a thread says what it did, and a failed share's message reads right",
+  "note": "Found by the run against Delta of 2026-12-13. The outcome of `/delta unshare` before a thread exists stays as it is: the choice is kept and the thread made later is private. What changes is what the user is told: the command's answer, what `/delta status` shows of that choice, and the message of a share that fails. The specification gains a requirement in section 8 that says what the sharing commands do before a thread exists.",
+  "require": {
+    "failsOnBase": true,
+    "covers": ["S8.10"]
+  }
+}
