@@ -132,6 +132,7 @@ import {
   sleep,
   stopChildMs,
 } from './processes.ts';
+import {ReconnectSchedule} from './reconnect.ts';
 import {
   type AcpUpdate,
   type DeltaRecord,
@@ -288,17 +289,15 @@ export class DeltaSession {
   private upload: string | undefined;
   private access: string | undefined;
   private compatChecked = false;
-  private nextConnectAt = 0;
+  /** When the session may connect again (`reconnect.ts`). */
+  private readonly reconnect: ReconnectSchedule;
   // Timers (see the note above `raceTimeout` in processes.ts): each is cleared at
   // shutdown, and all but `watchRestartTimer` (cleared by `teardownNow`) are
   // also unref'd, since firing late or never is harmless for them.
-  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private watchRestartTimer: ReturnType<typeof setTimeout> | undefined;
   private watchStableTimer: ReturnType<typeof setTimeout> | undefined;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private watchFailures = 0;
-  /** Tries to reconnect since the connection was last stable. */
-  private reconnectFailures = 0;
   /**
    * The watch exited by itself and none has been ready since: Delta may be
    * out of reach, though the session is still connected.
@@ -516,9 +515,9 @@ export class DeltaSession {
             },
             setConn: (conn, error) => this.setConn(conn, error),
             failConnect: (error, step) => this.failConnect(error, step),
-            stopConnecting: () => {
-              this.nextConnectAt = Number.POSITIVE_INFINITY;
-            },
+            // Nothing asks: `/delta` resumes and shares only the session's
+            // own controller, never a subagent's.
+            stopConnecting: () => this.reconnect.untilAsked(),
             call: (fn) => this.call(fn),
             applyThreadStatus: (threadId, status) =>
               this.applyThreadStatus(threadId, status),
@@ -644,6 +643,13 @@ export class DeltaSession {
       recordChildren: () => this.recordChildren(),
       linkChanged: () => this.link.changed(),
       capture: this.capture,
+    });
+    this.reconnect = new ReconnectSchedule({
+      now: () => this.nowFn(),
+      timing: this.timing,
+      halted: () => this.closing || this.stopped,
+      due: () => this.guard(() => this.maybeConnect()),
+      logRetry: (ms, attempt) => this.log.retry('connect', ms, attempt),
     });
 
     for (const w of options.warnings ?? [])
@@ -1200,7 +1206,9 @@ export class DeltaSession {
       message: `Cannot write the Delta journal, so nothing more is sent: ${err instanceof Error ? err.message : String(err)}`,
       fix: `Check the disk and the permissions of ${this.config.stateDir}, then reopen this session`,
     });
-    this.nextConnectAt = Number.POSITIVE_INFINITY;
+    // Nothing asks: `/delta resume` returns at the broken journal, and no
+    // connection starts while it is broken.
+    this.reconnect.untilAsked();
     this.queueTeardown();
   }
 
@@ -1292,7 +1300,7 @@ export class DeltaSession {
     if (!this.mode || !this.sendingAllowed()) return;
     if (this.connectQueued) return;
     if (this.conn === 'connected' && this.sender?.canSend) return;
-    if (this.nowFn() < this.nextConnectAt) return;
+    if (this.nowFn() < this.reconnect.nextConnectAt) return;
     if (this.store.queued === 0 && !this.store.state.threadId) {
       if (!this.threadOwed()) return;
     }
@@ -1461,51 +1469,18 @@ export class DeltaSession {
         fix: 'Install Delta (https://delta.dev) or set deltaBinary in delta.json',
         code: error.code,
       });
-      this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs * 10;
+      this.reconnect.notBefore(this.timing.reconnectDelayMs * 10);
       return;
     }
     const {code, retryable} = error;
     const shown = {message: `${step}: ${error.message}`, code, retryable};
     if (error.retryable) {
       this.setConn('offline', shown);
-      this.scheduleReconnect(this.reconnectDelay());
+      this.reconnect.retryLater();
       return;
     }
     this.setConn('error', shown);
-    this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
-  }
-
-  /**
-   * Tries to connect again after `delayMs`, and not before: records
-   * journalled meanwhile don't bring it forward (`maybeConnect`). Unref'd,
-   * so it never keeps pi from exiting, and cleared at shutdown.
-   */
-  private scheduleReconnect(delayMs: number): void {
-    if (this.closing || this.stopped) return;
-    this.nextConnectAt = this.nowFn() + delayMs;
-    this.log.retry('connect', delayMs, this.reconnectFailures);
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = undefined;
-      this.guard(() => {
-        this.nextConnectAt = 0;
-        this.maybeConnect();
-      });
-    }, delayMs);
-    this.reconnectTimer.unref?.();
-  }
-
-  /**
-   * The wait before the next try to reconnect: it grows with each try,
-   * up to `reconnectMaxMs`, until a connection has stayed up for
-   * `stableMs` (`armWatchStable`) or the user runs /delta resume.
-   */
-  private reconnectDelay(): number {
-    this.reconnectFailures++;
-    return backoff(this.reconnectFailures, {
-      ...this.timing,
-      retryMaxMs: this.timing.reconnectMaxMs,
-    });
+    this.reconnect.notBefore(this.timing.reconnectDelayMs);
   }
 
   /**
@@ -1518,7 +1493,7 @@ export class DeltaSession {
     if (this.stopped) return;
     this.setConn('offline', {message, code});
     this.queueTeardown();
-    this.scheduleReconnect(this.reconnectDelay());
+    this.reconnect.retryLater();
   }
 
   /**
@@ -1554,7 +1529,7 @@ export class DeltaSession {
           message: `Delta speaks recording contract ${contract.value.min}-${contract.value.max}; this extension needs ${CONTRACT_VERSION}`,
           fix: 'Update Delta',
         });
-        this.nextConnectAt = Number.POSITIVE_INFINITY;
+        this.reconnect.untilAsked();
         return false;
       }
       if (contract.value.min > CONTRACT_VERSION) {
@@ -1562,7 +1537,7 @@ export class DeltaSession {
           message: `Delta no longer speaks recording contract ${CONTRACT_VERSION} (it speaks ${contract.value.min}-${contract.value.max})`,
           fix: 'Update the pi Delta extension',
         });
-        this.nextConnectAt = Number.POSITIVE_INFINITY;
+        this.reconnect.untilAsked();
         return false;
       }
       this.compatChecked = true;
@@ -1578,7 +1553,7 @@ export class DeltaSession {
         message: 'Not signed in to Delta',
         fix: 'Run `delta auth login`, then /delta resume',
       });
-      this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
+      this.reconnect.notBefore(this.timing.reconnectDelayMs);
       return false;
     }
 
@@ -2152,7 +2127,7 @@ export class DeltaSession {
     this.watchStableTimer = setTimeout(() => {
       if (this.watch !== watch) return;
       this.watchFailures = 0;
-      this.reconnectFailures = 0;
+      this.reconnect.stable();
     }, this.timing.stableMs);
     this.watchStableTimer.unref?.();
   }
@@ -2226,7 +2201,7 @@ export class DeltaSession {
         fix: '/delta resume tries again',
         code: error.code,
       });
-      this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
+      this.reconnect.notBefore(this.timing.reconnectDelayMs);
       this.queueTeardown();
       return;
     }
@@ -2378,7 +2353,7 @@ export class DeltaSession {
               fix: 'Check that `delta` works, then /delta resume',
               code: error.code,
             });
-            this.nextConnectAt = this.nowFn() + this.timing.reconnectDelayMs;
+            this.reconnect.notBefore(this.timing.reconnectDelayMs);
             this.queueTeardown();
           }),
         onPid: () =>
@@ -2402,7 +2377,7 @@ export class DeltaSession {
         await this.newGenerationNow(reason);
         if (this.stopped) return;
         this.conn = 'idle';
-        this.nextConnectAt = 0;
+        this.reconnect.mayConnectNow();
         await this.connectNow();
       },
       undefined,
@@ -2581,7 +2556,7 @@ export class DeltaSession {
             await this.teardownNow();
             if (this.stopped) return;
             this.conn = 'idle';
-            this.nextConnectAt = 0;
+            this.reconnect.mayConnectNow();
             await this.connectNow();
           },
           undefined,
@@ -2655,7 +2630,7 @@ export class DeltaSession {
   /** An error that waiting won't fix: stop until /delta resume. */
   private stopSending(error: StatusError): void {
     this.setConn('error', error);
-    this.nextConnectAt = Number.POSITIVE_INFINITY;
+    this.reconnect.untilAsked();
     this.queueTeardown();
   }
 
@@ -2902,13 +2877,11 @@ export class DeltaSession {
       this.guardBacklog();
     }
     this.checkGuard();
-    this.nextConnectAt = 0;
+    this.reconnect.resumed();
     this.compatChecked = false;
     this.repairTried = false;
     this.watchFailures = 0;
-    this.reconnectFailures = 0;
     this.fileSync.resetRestarts();
-    clearTimeout(this.reconnectTimer);
     // A sender that can't send, or a connection that has lost Delta, is
     // replaced at once, whatever the connection says.
     const broken =
@@ -2953,7 +2926,7 @@ export class DeltaSession {
     state.shared = true;
     this.save();
     if (!state.threadId) {
-      this.nextConnectAt = 0;
+      this.reconnect.mayConnectNow();
       if (state.paused) {
         await this.serial(
           'Delta thread creation failed',
@@ -3063,7 +3036,7 @@ export class DeltaSession {
     this.closing = true;
     try {
       this.inbox.close();
-      clearTimeout(this.reconnectTimer);
+      this.reconnect.cancel();
       if (!this.inert) {
         const exit = this.log.exit(this.timing.shutdownFlushMs);
         await this.capture.close(); // before `cli.close` would kill its `stop`
@@ -3120,7 +3093,7 @@ export class DeltaSession {
       }
     } finally {
       this.markStopped();
-      clearTimeout(this.reconnectTimer);
+      this.reconnect.cancel();
       clearTimeout(this.saveTimer);
       for (const w of this.ackWaiters) w.resolve(false);
       this.ackWaiters = [];
@@ -3173,7 +3146,7 @@ export class DeltaSession {
       senderFailures: this.sender?.consecutiveFailures ?? 0,
       connectQueued: this.connectQueued,
       now: () => this.nowFn(),
-      nextConnectAt: () => this.nextConnectAt,
+      nextConnectAt: () => this.reconnect.nextConnectAt,
       modeUnknown: options.modeUnknown,
     });
   }

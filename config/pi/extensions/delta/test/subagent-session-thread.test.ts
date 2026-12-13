@@ -746,7 +746,7 @@ describe('a subagent that can no longer send', () => {
         // queued or running: a try for the subagent would have run by now.
         await waitFor(
           () =>
-            inside(parent.session).reconnectTimer === undefined &&
+            inside(parent.session).reconnect.timer === undefined &&
             !inside(parent.session).connectQueued,
           'the scheduled try came',
         );
