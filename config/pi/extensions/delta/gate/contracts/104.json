@@ -1,0 +1,11 @@
+{
+  "issue": 104,
+  "title": "List in SPEC section 16 the deferred defects found since its last change",
+  "note": "Documents only. The change touches SPEC.md section 16 and nothing else: no code, no test, no other section. It adds an entry for each defect the issue names that breaks a requirement as written, in the section's form, checked against the code as it is on the branch. A defect that breaks no requirement as written gets no entry, and the pull request says which and why.",
+  "require": {},
+  "waive": {
+    "spec": {
+      "16:added": "Section 16 gains entries for defects found by reading the code since the section last changed: issues 94 and 95, the third, fourth and fifth cases of issue 88, and issue 103. Each is deferred by the owner's direction to defer what is unlikely in real use, each issue says its entry comes with the next change to the section, and the section is where a reader looks for where the code falls short. Nothing about the code changes with this work. The review reads each entry against the code, clause by clause, and against the requirement it names."
+    }
+  }
+}
