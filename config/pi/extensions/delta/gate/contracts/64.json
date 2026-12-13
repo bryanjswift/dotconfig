@@ -7,7 +7,8 @@
   },
   "waive": {
     "spec": {
-      "S6.6": "The owner decided on issue 64 that what was said while a session was paused is held at `/delta resume` until a turn somebody else is running has ended, in every case, where today it takes that turn over when the run and the resume both fall within the time the pause is still sending. S6.6 gains words that say so. Nothing else it says may be taken away, and the review reads the new wording against the decision and the code."
+      "S6.6": "The owner decided on issue 64 that what was said while a session was paused is held at `/delta resume` until a turn somebody else is running has ended, in every case, where today it takes that turn over when the run and the resume both fall within the time the pause is still sending. S6.6 gains words that say so. Nothing else it says may be taken away, and the review reads the new wording against the decision and the code.",
+      "L15.3": "The limit says that a teammate who starts a turn in the instant after the extension saw the thread idle can have it taken over by content recorded again under S6.5. That instant exists for everything that waits under S6.6 until nobody else is running a turn, not only for content recorded again: a turn an earlier pi left unsent, one handed to a `thread append` that failed, and what was said while paused. The limit is reworded to name them, which the gate reads as the limit growing. Nothing the extension does is given up by it: the review of this work found the narrower wording untrue of the code as it already was, and the same work makes the instant shorter, since a report of a turn running now closes the wait again for what hasn't been handed. The review reads the new wording against the code."
     }
   }
 }
