@@ -17,6 +17,7 @@ import {
   initialWord,
   linkDown,
   linkUsable,
+  pauseInEffect,
   sendingAllowed,
   settledWord,
   shownConn,
@@ -190,8 +191,26 @@ function checkLink(row: LinkRow): void {
   assert.equal(linkUsable(f), row.linkUsable, `linkUsable ${label}`);
   // What file sync needs and what is shown agree today; nothing requires
   // them to, and a change that tells them apart changes this line.
-  assert.equal(linkUsable(f), shownConn(f) === 'connected', label);
+  assert.equal(row.linkUsable, row.shown === 'connected', label);
 }
+
+describe('whether the pause holds what is journalled now', () => {
+  it('holds once the pause is in effect, also while it sends what came before it (S9.1, S9.3)', () => {
+    assert.equal(pauseInEffect(facts({paused: true})), true);
+    assert.equal(
+      pauseInEffect(facts({paused: true, pauseDraining: true})),
+      true,
+    );
+  });
+
+  it('doesn’t hold while the pause waits for the run to end, nor without a pause (S9.1)', () => {
+    assert.equal(
+      pauseInEffect(facts({paused: true, pausePending: true})),
+      false,
+    );
+    assert.equal(pauseInEffect(facts()), false);
+  });
+});
 
 describe('whether the session may send', () => {
   // `closing` isn't among the facts: sending goes on while pi exits (S6.4).
@@ -200,7 +219,7 @@ describe('whether the session may send', () => {
     assert.equal(sendingAllowed(facts({inert: true})), false);
   });
 
-  it('sends nothing once its journal can’t be written (S6.1)', () => {
+  it('sends nothing once its journal can’t be written (S6.1, S6.9)', () => {
     assert.equal(sendingAllowed(facts({journalBroken: true})), false);
   });
 
