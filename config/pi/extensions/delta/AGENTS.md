@@ -37,6 +37,7 @@ tool's own `--help` output are fine to use.
 | `housekeeping.ts`       | Across sessions: stopping leftover processes, finding leftover subagents, old journals.    |
 | `sender.ts`             | The `delta thread append` process and its receipts.                                        |
 | `watch.ts`, `inbox.ts`  | Watching the thread, and turning other people's activity into context.                     |
+| `file-sync.ts`          | Starting, restarting and stopping the mount for the session, and saying when it is off.    |
 | `mount.ts`, `git.ts`    | Syncing the checkout's files.                                                              |
 | `capture.ts`            | Telling Delta which tool call made an edit.                                                |
 | `records.ts`            | Turning pi messages into Delta records.                                                    |
