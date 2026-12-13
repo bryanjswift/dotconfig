@@ -490,7 +490,7 @@ say that they exist.
   thread although pi never stored that message.
 - **L15.3** Delta has no way to start a turn only if none is running. A
   teammate who starts a turn in the instant after the extension saw the thread
-  idle can have it taken over by content recorded again under S6.5.
+  idle can have it taken over by whatever was waiting under S6.6.
 - **L15.4** If a later turn had already been handed to Delta before pi
   exited, content recorded again under S6.5 appears after it, out of order.
 - **L15.5** Delta credits an edit to every tool call that was running when it
@@ -603,6 +603,13 @@ Kept current until empty. As of 2026-12-12:
   reconnect follow waits of their own, which double up to a minute and
   start from half a second when the session hasn't had to reconnect in
   that time. Seen only with a stand-in whose watch exits that way.
+- **S6.6** What waits for a teammate's turn can take over a turn that
+  Delta had already reported. A report that no turn is running ends the
+  wait. While the session is still waiting for the receipts of what it
+  handed to Delta before, what waited isn't handed yet, and a report in
+  that time that somebody else's turn is running doesn't make it wait
+  again: once the receipts arrive it is handed and takes that turn over.
+  Seen only with a stand-in that holds a receipt back.
 - **S12.1** When `thread watch` keeps exiting right after it becomes
   ready, the footer can show the session as syncing for a moment each time
   the watch comes back, between showing it not connected: when the session
