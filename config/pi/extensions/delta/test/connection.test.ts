@@ -53,7 +53,7 @@ function exit(over: Partial<ExitFacts> = {}): ExitFacts {
     senderFailures: 0,
     connectQueued: false,
     now: () => 1000,
-    nextConnectAt: 0,
+    nextConnectAt: () => 0,
     modeUnknown: 'gives up',
     ...over,
   };
@@ -419,15 +419,23 @@ describe('waiting at exit', () => {
   it('gives up without a sender until the next connect may start (S6.4)', () => {
     const none = {hasSender: false, senderFailures: 0, now: () => 1000};
     const f = facts({conn: 'idle'});
-    assert.equal(givesUpAtExit(f, exit({...none, nextConnectAt: 1001})), true);
-    assert.equal(givesUpAtExit(f, exit({...none, nextConnectAt: 1000})), false);
+    const at = (deadline: number) => ({...none, nextConnectAt: () => deadline});
+    assert.equal(givesUpAtExit(f, exit(at(1001))), true);
+    assert.equal(givesUpAtExit(f, exit(at(1000))), false);
     assert.equal(
-      givesUpAtExit(
-        f,
-        exit({...none, nextConnectAt: 1001, connectQueued: true}),
-      ),
+      givesUpAtExit(f, exit({...at(1001), connectQueued: true})),
       false,
     );
+  });
+
+  it('reads the deadline after the time, so a clock that moves the deadline decides by the new one (S6.4)', () => {
+    let deadline = 1100;
+    const now = () => {
+      deadline = 0;
+      return 1000;
+    };
+    const x = exit({hasSender: false, now, nextConnectAt: () => deadline});
+    assert.equal(givesUpAtExit(facts({conn: 'idle'}), x), false);
   });
 
   it('reads the time only when the deadline decides (S6.4)', () => {

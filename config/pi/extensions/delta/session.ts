@@ -3499,7 +3499,7 @@ export class DeltaSession {
       senderFailures: this.sender?.consecutiveFailures ?? 0,
       connectQueued: this.connectQueued,
       now: () => this.nowFn(),
-      nextConnectAt: this.nextConnectAt,
+      nextConnectAt: () => this.nextConnectAt,
       modeUnknown: options.modeUnknown,
     });
   }

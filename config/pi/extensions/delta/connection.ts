@@ -149,8 +149,8 @@ export interface ExitFacts {
   connectQueued: boolean;
   /** Read only when the rule that needs the time is reached. */
   now: () => number;
-  /** The earliest time a connect may start. */
-  nextConnectAt: number;
+  /** The earliest time a connect may start; read after the time, then only. */
+  nextConnectAt: () => number;
   /** The answer while the mode is unknown. */
   modeUnknown: 'gives up' | 'waits';
 }
@@ -167,7 +167,7 @@ export function givesUpAtExit(f: Facts, x: ExitFacts): boolean {
   if (!sendingAllowed(f)) return true;
   if (cannotSend(f.conn)) return true;
   if (x.hasSender && x.senderFailures >= 2) return true;
-  if (!x.hasSender && !x.connectQueued && x.now() < x.nextConnectAt) {
+  if (!x.hasSender && !x.connectQueued && x.now() < x.nextConnectAt()) {
     return true;
   }
   return false;
