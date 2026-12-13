@@ -490,8 +490,8 @@ say that they exist.
   thread although pi never stored that message.
 - **L15.3** Delta has no way to start a turn only if none is running. A
   teammate's turn that Delta hadn't reported to the extension when the
-  extension handed over what was waiting under S6.6, and that is running
-  when Delta processes what was handed over, is taken over.
+  extension handed over what was waiting under S6.6 can be taken over by
+  it.
 - **L15.4** If a later turn had already been handed to Delta before pi
   exited, content recorded again under S6.5 appears after it, out of order.
 - **L15.5** Delta credits an edit to every tool call that was running when it
@@ -616,7 +616,8 @@ Kept current until empty. As of 2026-12-12:
   running when Delta processes it. Seen only with a stand-in that holds a
   receipt back.
 - **S6.6** The session can wait for a turn of its own. The first time
-  Delta rejects the record that ends a turn, the session puts another such
+  Delta rejects the record that ends a turn, for a reason that concerns
+  that record and not the whole thread, the session puts another such
   record after everything recorded since. If a later turn that has ended
   in pi is among that, and Delta's report that the first turn is running
   has reached the session when `thread append` starts again, the later
