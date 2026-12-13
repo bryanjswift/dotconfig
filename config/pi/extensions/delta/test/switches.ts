@@ -160,13 +160,18 @@ export interface Switches {
   receiptsHeldAfter?: number;
 
   /**
-   * Once Delta has recorded an update to the tool call with this ID from
-   * the append's producer, `thread append` stores nothing more and prints no
-   * receipt while this is set, and goes on once a script without it
-   * replaces this one. An update it refuses doesn't count.
+   * Before it stores each line, `thread append` checks whether Delta has
+   * recorded an update to the tool call with this ID from its producer; if
+   * so, it stores nothing more and prints no receipt while this is set, and
+   * goes on once a script without it replaces this one. An update Delta
+   * refused doesn't count. The receipt of the line that recorded the call
+   * is printed as usual. The check is made by the append about to store the
+   * line, before it takes the state's lock, so a line can still be stored
+   * when two appends run at once for one producer, or when the script is
+   * replaced between the check and the store.
    *
    * Observed: not recorded. It lets a test stop Delta between a tool call
-   * and its result, however long the test takes to see the call.
+   * and its result.
    */
   receiptsHeldAfterCall?: string;
 

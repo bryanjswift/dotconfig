@@ -185,7 +185,8 @@ describe('a reply in flight when pi exited', () => {
         return result;
       };
       await waitFor(() => crashed, 'the crash after the call was stored');
-      // Gone before the script below lets go of the result they hold.
+      // Every process the stand-in had registered, earlier sessions'
+      // included, gone before the script below lets go of the held result.
       const {pids} = fake.state();
       await waitFor(
         () =>
@@ -199,8 +200,11 @@ describe('a reply in flight when pi exited', () => {
       fake.script({});
       const {session} = privateSession(fake, sessions);
       await allSent(session, 'drained after the crash');
-      // Trying stops: nothing is queued, and the journal keeps no record to
-      // record again (no `fenced` mark, below).
+      // Trying stops. This wait can't fail a right session: it gives a wrong
+      // one that keeps the refused result outside its queue and journal, and
+      // records it a moment later (the session has timers that try again),
+      // time to show it before the checks below.
+      await sleep(300);
       assert.equal(session.status().queued, 0);
       const shown = fake.shown().map((i) => `${i.id}:${i.status ?? i.text}`);
       assert.deepEqual(
