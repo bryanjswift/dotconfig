@@ -91,6 +91,15 @@ export interface Pipeline<T> {
   shutdown(): Promise<void>;
 }
 
+/** How one pipeline differs from agento11y-pi's; see createPipeline. */
+export interface PipelineOptions {
+  /**
+   * How long one export request may take, in milliseconds, retries
+   * included; see createPipeline.
+   */
+  readonly requestTimeoutMs?: number;
+}
+
 /**
  * A pipeline whose `build` makes the instruments the extension records into:
  *
@@ -107,9 +116,17 @@ export interface Pipeline<T> {
  * scope, `sigil-pi`. The resource and scope are agento11y-pi's, so queries
  * over pi's metrics include these. A pipeline that didn't start, because
  * there was nowhere to send or starting threw, doesn't try again.
+ *
+ * `options.requestTimeoutMs` becomes the exporter's `timeoutMillis`, in
+ * place of its default and of the OTEL_EXPORTER_OTLP_TIMEOUT variables: a
+ * request that gets nothing back for that long is dropped, and the
+ * exporter tries a failed request again only while the next try can start
+ * within that time of the first. Without it the exporter gets no
+ * `timeoutMillis`, so its default or those variables apply.
  */
 export function createPipeline<T>(
   build: (meter: Meter, attributes: PipelineAttributes) => T,
+  options: PipelineOptions = {},
 ): Pipeline<T> {
   type Started = {provider: MeterProvider; instruments: T};
   let started: Promise<Started | undefined> | undefined;
@@ -132,6 +149,9 @@ export function createPipeline<T>(
           exporter: new OTLPMetricExporter({
             url: otlp.metricsUrl,
             headers: otlp.headers,
+            ...(options.requestTimeoutMs === undefined
+              ? {}
+              : {timeoutMillis: options.requestTimeoutMs}),
           }),
           exportIntervalMillis: EXPORT_INTERVAL_MS,
           exportTimeoutMillis: EXPORT_INTERVAL_MS,

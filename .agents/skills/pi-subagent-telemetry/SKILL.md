@@ -40,7 +40,10 @@ exports say what they do. What each file copies:
 - `lib/agento11y-tags.ts`: the `agento11y.tag.*` attributes and when they are
   worked out (objective 1).
 - `lib/agento11y-pipeline.ts`: the resource, scope, export interval and the
-  agent name and version attributes (objectives 1 and 4).
+  agent name and version attributes (objectives 1 and 4). Its
+  `requestTimeoutMs` option is this repository's, which
+  `delta-telemetry.ts` relies on: keep it, and when it isn't given, build
+  the exporter as agento11y-pi does.
 - `subagent-telemetry.ts`: the metric names, units, buckets and attributes,
   and the error categories (objective 1), and everything about subagents
   (objectives 2, 3, 5 and 6).
@@ -142,6 +145,14 @@ and a `--baseline` whose `config/pi/extensions` is the same as the working
 tree's (the default `HEAD` on a clean checkout compares nothing). It compares
 two revisions of this repository, so it can't tell whether the extension still
 matches agento11y-pi; `compare-metrics.mjs` does that.
+
+`config/pi/extensions/delta-telemetry.ts` sends through the same `lib/`
+files. After a change to them, also run
+`node .agents/skills/pi-subagent-telemetry/scripts/check-delta-telemetry.mjs`,
+which checks what that extension sends and how long its shutdown takes,
+with no model or pi and no network beyond receivers on this machine (its
+header comment lists the cases). It prints `PASS`, `FAIL` or
+`INCONCLUSIVE` for each case, and exits 0 when every case passes.
 
 You're done when `npm run check` passes, the script reports no differences
 (or only differences you've explained as above), and you've checked every

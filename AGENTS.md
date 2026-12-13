@@ -3,6 +3,11 @@
 Before planning commits or writing a commit message, read
 `config/agents/commits.md`.
 
+# Coding standards
+
+Before writing or changing code, its comments or its names, read
+`CODING_STANDARDS.md`.
+
 # Adapted skills
 
 Before adapting a skill from another repository, read
