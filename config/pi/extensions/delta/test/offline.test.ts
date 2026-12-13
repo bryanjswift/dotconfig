@@ -717,3 +717,108 @@ describe('a failure that can pass by itself never needs the user', () => {
       }),
     ));
 });
+
+describe('a failure that needs the user, after one that could pass', () => {
+  // The armed try waits a minute, longer than any test here runs, so it
+  // can't fire during the test however slow the machine is: whether it
+  // would ever fire is decided only by whether it was cleared. One attempt
+  // per command, so the first failure arms it at once.
+  const timing = {
+    ...FAST_TIMING,
+    oneShotAttempts: 1,
+    retryBaseMs: 60_000,
+    retryMaxMs: 60_000,
+    reconnectMaxMs: 60_000,
+  };
+
+  /**
+   * Starts a session whose first connect fails creating the thread, in a
+   * way that can pass, and waits until the try to reconnect is armed. The
+   * control: that try's timer is recorded, set for the minute, and neither
+   * cleared nor run.
+   */
+  async function armedTry(
+    fake: FakeDelta,
+    sessions: DeltaSession[],
+    calls: WeakMap<object, TimerCall>,
+  ) {
+    const {session, host} = privateSession(fake, sessions, {timing});
+    const s = inside(session);
+    simpleRun(session, host, 'a question', 'an answer');
+    await waitFor(
+      () =>
+        session.status().connection === 'offline' &&
+        s.reconnect.timer !== undefined &&
+        !s.connectQueued,
+      'a try to reconnect armed',
+      MANY_STARTS_MS,
+    );
+    const armed = calls.get(s.reconnect.timer);
+    assert.ok(armed, 'the armed try has no recorded timer');
+    assert.equal(armed.delay, 60_000, 'the armed try’s wait');
+    assert.equal(armed.cleared, false, 'the armed try was cleared already');
+    assert.equal(armed.entered, false, 'the armed try ran already');
+    const failure = session.status().error;
+    assert.equal(failure?.retryable, true, 'the first failure can’t pass');
+    assert.match(failure?.message ?? '', /^thread create: /);
+    return {session, s, armed};
+  }
+
+  it('calls off a try armed earlier once Delta refuses the thread after /delta share connected (S6.2)', () =>
+    withFake((fake, sessions) =>
+      recordTimers(async (calls) => {
+        fake.script({
+          failFirst: {create: 1},
+          reject: [
+            {
+              sequence: 1,
+              error: {code: 'reload_required', message: 'x', retryable: false},
+            },
+          ],
+        });
+        const {session, s, armed} = await armedTry(fake, sessions, calls);
+        // `/delta share` without a thread connects by its own route, which
+        // the armed try's time doesn't hold back, and creates the thread.
+        await session.share({kind: 'private'});
+        await waitFor(
+          () => session.status().connection === 'error',
+          'stopped until /delta resume',
+          MANY_STARTS_MS,
+        );
+        assert.equal(session.status().error?.code, 'reload_required');
+        // Called off: the timer will never run, so nothing tries to
+        // reconnect until the user asks.
+        assert.equal(armed.cleared, true, 'the armed try was not called off');
+        assert.equal(armed.entered, false, 'the armed try ran');
+        assert.equal(s.reconnect.timer, undefined);
+        assert.equal(s.reconnect.at, Number.POSITIVE_INFINITY);
+        assert.equal(s.connectQueued, false);
+        assert.equal(session.status().connection, 'error');
+      }),
+    ));
+
+  it('calls off a try armed earlier once /delta share finds the user signed out (S6.2)', () =>
+    withFake((fake, sessions) =>
+      recordTimers(async (calls) => {
+        fake.script({failFirst: {create: 1}});
+        const {session, s, armed} = await armedTry(fake, sessions, calls);
+        fake.script({signedOut: true});
+        await session.share({kind: 'private'});
+        await waitFor(
+          () => session.status().connection === 'signed_out',
+          'signed out',
+          MANY_STARTS_MS,
+        );
+        // Called off: a new trigger may connect after the fixed wait, and
+        // nothing tries by itself.
+        assert.equal(armed.cleared, true, 'the armed try was not called off');
+        assert.equal(armed.entered, false, 'the armed try ran');
+        assert.equal(s.reconnect.timer, undefined);
+        assert.ok(
+          s.reconnect.at > 0 && Number.isFinite(s.reconnect.at),
+          `the time to connect from: ${s.reconnect.at}`,
+        );
+        assert.equal(s.connectQueued, false);
+      }),
+    ));
+});

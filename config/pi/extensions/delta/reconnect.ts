@@ -37,8 +37,9 @@ export class ReconnectSchedule {
    */
   at = 0;
   /**
-   * The try to reconnect armed by `retryLater`. Cleared by `resumed` and
-   * `cancel` without forgetting the handle, so a handle here doesn't mean
+   * The try to reconnect armed by `retryLater`. `notBefore` and
+   * `untilAsked` call it off and forget the handle; `resumed` and `cancel`
+   * clear it without forgetting the handle, so a handle here doesn't mean
    * a try is still to come.
    */
   timer: ReturnType<typeof setTimeout> | undefined;
@@ -56,25 +57,34 @@ export class ReconnectSchedule {
     return this.at;
   }
 
-  /** Any trigger may start a connection: an earlier time no longer applies. */
+  /**
+   * Any trigger may start a connection: an earlier time no longer applies.
+   * A try already armed stays armed: the connection that follows can end
+   * in an error that sets no time, and the armed try is then the only one
+   * left.
+   */
   mayConnectNow(): void {
     this.at = 0;
   }
 
   /**
    * Nothing tries by itself; a new trigger may connect from `waitMs` from
-   * now. A try already armed stays armed.
+   * now. A try an earlier failure armed is called off, so it can't undo
+   * this when it fires.
    */
   notBefore(waitMs: number): void {
     this.at = this.host.now() + waitMs;
+    this.callOff();
   }
 
   /**
    * Only `/delta resume`, or `/delta share` without a thread, connects
-   * again. A try already armed stays armed.
+   * again. A try an earlier failure armed is called off, so it can't undo
+   * this when it fires.
    */
   untilAsked(): void {
     this.at = Number.POSITIVE_INFINITY;
+    this.callOff();
   }
 
   /**
@@ -122,5 +132,11 @@ export class ReconnectSchedule {
   /** Shutdown: a try that was armed is called off. */
   cancel(): void {
     clearTimeout(this.timer);
+  }
+
+  /** Clears the armed try and forgets it. */
+  private callOff(): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
   }
 }

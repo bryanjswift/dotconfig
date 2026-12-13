@@ -150,7 +150,9 @@ When requirements conflict, the earlier one wins.
   long as it runs, waiting longer after each try up to one minute, also
   when nothing is queued, and sends what is queued once it succeeds. Only a
   failure that can't pass by itself (signed out, an unsuitable `delta`
-  version, a refusal Delta marks as not retryable) needs the user.
+  version, a refusal Delta marks as not retryable) needs the user. Such a
+  failure isn't followed by a try to reconnect that an earlier failure
+  scheduled.
 - **S6.3** A pi process that is killed at any moment must not cause a record
   to be lost from the thread or to appear in it twice once the session is
   resumed. Two crashes in a row must not either. (Limits: L15.1, L15.2.)
