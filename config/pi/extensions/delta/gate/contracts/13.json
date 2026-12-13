@@ -1,20 +1,8 @@
 {
   "issue": 13,
   "title": "Make the connection state explicit",
-  "note": "This is the contract for the first step, which the proposal on the issue calls step A: the rules that combine the session's state fields move into pure functions in a new connection.ts, and nothing the extension does changes. Every field, write, refresh and callback stays where it is in session.ts. Section 16 of SPEC.md gains entries for three divergences the description of the state found; none is fixed here. The integrator's rulings on the proposal are a comment on the issue.",
+  "note": "This is the contract for the issue's run against Delta, whose scope the repository's owner agreed: two short ordinary sessions in throwaway clones, one on the code before the first step and one on the branch as it is now, comparing the order of what each session logged about its state. It changes SPEC.md section 17 only, to record what the run checked. The first step was merged by pull request 91; its contract and review record are this file as of commit dc59a70.",
   "require": {
-    "maxLines": {
-      "session.ts": 3633
-    }
-  },
-  "waive": {
-    "spec": {
-      "16:added": "Describing the connection state as the code has it found three places where what the session shows disagrees with a requirement: a journal failure whose error is cleared when a paused session starts, the same error cleared while the session connects, and a paused share that fails and leaves the status saying pi keeps trying. Each is from reading the code, is unlikely in real use and has its own issue (88 for the first two, 89 for the third). Section 16 lists what the code doesn't yet do, so they are added; this step fixes none of them."
-    }
-  },
-  "review": {
-    "head": "04587ed88ef44f363b8f92f013b9f1f235dc5005",
-    "by": "GPT 6.2 Sol, four times, reading the code without running it: once at high reasoning effort on the whole change, and three times at medium effort on what had changed since the review before, the last on this head. The author was Claude Opus 5.5. The integrator, Claude Fable 5.2, read every changed source line, old beside new, and wrote the last six commits.",
-    "summary": "The first review found that nine of the ten moved rules return what the code returned before at every call site, that the reads the change adds have no side effects, and that one rule differed: whether waiting at exit can help read the reconnect deadline before the clock, where the code before read the clock first, which gives another answer when the clock itself moves the deadline. The integrator restored the order and added a test for it; the second review confirmed the order, the number of reads and their conditions against the code before, and the third confirmed that the test fails for a deadline read before the clock. The reviews also narrowed the new section 16 entry about a failure while the session connects, three times: which write fails, that it shows as syncing only when no pause has been asked for, and that the teardown tries to stop the processes and may finish before one has exited. The fourth review answered yes to all it was asked about the last commit. Accepted as they are: with no teammate guard set, `status()` now asks for the shown word once more than before, which reads fields and changes nothing; the three tests titled as pinned oddities and one about a stopped session carry no requirement label; and the author's comparison of ordered diagnostic entries before and after covered the sessions whose entries were the same on every run and was made before the integrator's commits. Not run against Delta: the issue's run waits for its scope to be agreed with the repository's owner."
+    "liveRun": true
   }
 }
