@@ -2,6 +2,14 @@
 
 One logical change per commit; put other work in its own commit.
 
+Until a branch is merged, fold each fix into the commit it fixes, reworking
+the branch's history as far as that takes, so its log shows each change as it
+finally stands.
+
+Each commit is true on its own: its code, comments and docs refer only to what
+exists at that commit. A sentence naming a file that a later commit adds
+belongs in that later commit.
+
 Commit with the repository's hooks running. Don't pass `--no-verify`; when a
 hook fails, fix what it reports or show the failure to the person you're
 working with.
