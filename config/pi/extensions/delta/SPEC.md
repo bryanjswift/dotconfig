@@ -498,13 +498,15 @@ When requirements conflict, the earlier one wins.
 - **S13.5** No error in the extension may reach pi as an uncaught error.
 - **S13.6** An entry of the diagnostic log is neither written to the disk
   nor given to the event bus inside the code that noted it. Entries are
-  written afterwards, in a single synchronous append made from Node's event
-  loop, and given to the bus there; only what is still waiting when the
-  session's controller shuts down, and what is noted once pi is exiting, is
-  written at once. When the log can't be written, or something that takes
-  its entries from the event bus throws, nothing else the extension does
-  changes and no notice is shown; `/delta status` says that the log isn't
-  being written, with the error's code.
+  written afterwards from Node's event loop, in one synchronous append for
+  each file they go to, and given to the bus there; only what is still
+  waiting when the session's controller shuts down, and what is noted once
+  pi is exiting, is written at once. When the log can't be written, nothing
+  else the extension does changes and no notice is shown; `/delta status`
+  says that the log isn't being written, with the error's code. When
+  something that takes its entries from the event bus throws, the log goes
+  on being written, nothing else the extension does changes, and no notice
+  is shown.
 - **S13.7** A session's diagnostic log takes at most 2 MiB: a line that
   would take its file past 1 MiB begins a new file, and only the one before
   it is kept. It is deleted with the session's other files (S6.8), and a
