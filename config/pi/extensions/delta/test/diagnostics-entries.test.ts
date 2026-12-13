@@ -6,11 +6,12 @@
 // `diagnostics.test.ts`, the entries of S12.5 in `diagnostics-session.test.ts`.
 
 import assert from 'node:assert/strict';
-import {execFileSync, spawn} from 'node:child_process';
 import {readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, it} from 'node:test';
 import type {Entry} from '../diagnostics.ts';
+import {type ProcessOps, realProcessOps} from '../housekeeping.ts';
+import type {DeltaSession} from '../session.ts';
 import {
   entries,
   label,
@@ -33,18 +34,7 @@ import {
   waitFor,
   withFake,
 } from './helpers.ts';
-import {endRun, startRun} from './others-turns-helpers.ts';
-
-const NO_PS = (() => {
-  try {
-    execFileSync('ps', ['-o', 'command=', '-p', String(process.pid)], {
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    return false;
-  } catch {
-    return 'ps cannot run here';
-  }
-})();
+import {endRun, LONG_DRAIN, startRun} from './others-turns-helpers.ts';
 
 /** Lets the log give the bus what it noted: it does so from a `setImmediate`. */
 const given = () => new Promise((r) => setImmediate(r));
@@ -67,25 +57,55 @@ const retries = (list: Entry[], what: string) =>
 const backoff = (attempt: number, max = FAST_TIMING.retryMaxMs) =>
   Math.min(max, FAST_TIMING.retryBaseMs * 2 ** (attempt - 1));
 
-/** A process `ps` shows as `delta --json thread watch T`, until killed. */
-function deltaLike() {
-  const child = spawn(
-    process.execPath,
-    ['-e', 'setTimeout(()=>{}, 30000)', '--', '--json', 'thread', 'watch', 'T'],
-    {stdio: 'ignore', argv0: 'delta'},
+/**
+ * How a child of a dead pi ends when the session looks for it: already
+ * gone, another program, its command line unreadable, or a `delta` child
+ * that exits on `SIGTERM`, only on `SIGKILL`, or never.
+ */
+type Ending = 'gone' | 'other' | 'unknown' | 'term' | 'kill' | 'never';
+
+/**
+ * The system's process operations, except for the made-up PIDs of
+ * `children`, which end as given: no real process is involved, so how each
+ * ends doesn't depend on how fast the machine is. A `delta` child's command
+ * line names `target`.
+ */
+function forcedOps(children: Map<number, Ending>, target = 'T'): ProcessOps {
+  const alive = new Set(
+    [...children].filter(([, e]) => e !== 'gone').map(([pid]) => pid),
   );
-  const exited = new Promise<void>((r) => child.on('exit', () => r()));
-  return {child, exited};
+  return {
+    ...realProcessOps,
+    isAlive: (pid) =>
+      children.has(pid) ? alive.has(pid) : realProcessOps.isAlive(pid),
+    commandLine: async (pid) => {
+      const ending = children.get(pid);
+      if (ending === undefined) return realProcessOps.commandLine(pid);
+      if (ending === 'unknown') return undefined;
+      if (ending === 'other') return 'node server.js';
+      return `delta --json thread watch ${target}`;
+    },
+    descendants: async (pid) =>
+      children.has(pid) ? [] : realProcessOps.descendants?.(pid),
+    kill: (pid, signal) => {
+      const ending = children.get(pid);
+      if (ending === undefined) return realProcessOps.kill(pid, signal);
+      if (ending === (signal === 'SIGTERM' ? 'term' : 'kill')) {
+        alive.delete(pid);
+      }
+    },
+  };
 }
 
 /**
  * Leaves the state of `sessionId` as a pi with PID 3_999_990, killed while
- * it had `children` running.
+ * it had `children` running, each a watch of `target`.
  */
 async function killedWith(
   fake: FakeDelta,
   sessionId: string,
-  children: {pid: number}[],
+  children: number[],
+  target = 'T',
 ): Promise<void> {
   const old = newSession(fake, {sessionId, pid: 3_999_990});
   await waitFor(() => old.session.status().mode !== undefined, 'init');
@@ -94,9 +114,38 @@ async function killedWith(
   const state = JSON.parse(readFileSync(statePath, 'utf8'));
   state.owner = {
     pid: 3_999_990,
-    children: children.map((c) => ({pid: c.pid, kind: 'watch', target: 'T'})),
+    children: children.map((pid) => ({pid, kind: 'watch', target})),
   };
   writeFileSync(statePath, JSON.stringify(state));
+}
+
+/**
+ * After `cutShort`: the sequence the records recorded again start from, the
+ * first after those handed, and how many are marked to be recorded again:
+ * every record of the reply but its user message, which Delta records
+ * whatever turn it names (S6.6).
+ */
+function cutShortRerecord(fake: FakeDelta) {
+  const statePath = path.join(fake.stateDir, 'session-1.json');
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  return {from: (state.sentThrough as number) + 1, marked: 4};
+}
+
+/**
+ * Waits until the watch has reported pi's last turn ended and then a turn
+ * of the teammate's running, in that order.
+ */
+async function teammateAfterOwnTurn(
+  fake: FakeDelta,
+  session: DeltaSession,
+): Promise<void> {
+  const s = inside(session);
+  await waitFor(
+    () => s.producerTurn?.status === 'finished' && s.threadIdle,
+    'pi’s turn reported ended',
+  );
+  fake.teammateTurn(session.status().threadId as string, 'running');
+  await waitFor(() => s.threadSeen && !s.threadIdle, 'the teammate running');
 }
 
 describe('waits before a retry', () => {
@@ -194,6 +243,7 @@ describe('waiting for somebody else’s turn', () => {
       // pi's reply was handed to Delta but not stored before pi exited, and
       // Delta ended pi's turn; somebody else's turn runs now.
       await cutShort(fake);
+      const {from, marked} = cutShortRerecord(fake);
       const thread = fake.threadOf('session-1') as string;
       fake.teammateTurn(thread, 'running');
       const first = recordingBus();
@@ -203,41 +253,37 @@ describe('waiting for somebody else’s turn', () => {
         events: first,
       });
       await waitFor(
-        () => of(first.got, 'turn_wait').length > 0,
-        'the wait set',
-      );
-      await waitFor(
         () => of(first.got, 'rerecord').length > 0,
         'the records recorded again',
       );
       await a.session.shutdown();
-      const [set] = of(first.got, 'turn_wait');
-      const [rerecord] = of(first.got, 'rerecord');
-      assert.deepEqual(set, {event: 'set', from: rerecord?.from});
-      assert.equal(rerecord?.newTurn, true);
-      assert.ok((rerecord?.records as number) > 0, JSON.stringify(rerecord));
-      assert.equal(typeof rerecord?.refused, 'number');
+      // A new `running` goes ahead of them.
+      assert.deepEqual(of(first.got, 'rerecord'), [
+        {from, records: marked + 1, marked},
+      ]);
+      assert.deepEqual(of(first.got, 'turn_wait'), [{event: 'set', from}]);
 
       const second = recordingBus();
       const {session} = privateSession(fake, sessions, {events: second});
       await waitFor(() => second.got.length > 0, 'the start entry');
-      assert.equal(of(second.got, 'start')[0]?.waitingFrom, set?.from);
+      assert.equal(of(second.got, 'start')[0]?.waitingFrom, from);
       await waitFor(
         () => inside(session).threadSeen && !inside(session).threadIdle,
         'the teammate seen running',
       );
-      await given();
-      assert.deepEqual(of(second.got, 'turn_wait'), []);
       fake.teammateTurn(thread, 'idle');
       await allSent(session);
+      await session.shutdown();
       assert.deepEqual(of(second.got, 'turn_wait'), [
-        {event: 'end', from: set?.from, reason: 'idle'},
+        {event: 'end', from, reason: 'idle'},
       ]);
+      assert.deepEqual(of(second.got, 'rerecord'), []);
     }));
 
   it('notes the wait’s end when pi starts a run of its own (S12.8)', () =>
     withFake(async (fake, sessions) => {
       await cutShort(fake);
+      const {from} = cutShortRerecord(fake);
       const thread = fake.threadOf('session-1') as string;
       fake.teammateTurn(thread, 'running');
       const bus = recordingBus();
@@ -248,11 +294,13 @@ describe('waiting for somebody else’s turn', () => {
         'the teammate seen running',
       );
       startRun(session, host);
-      await given();
-      const [set, end] = of(bus.got, 'turn_wait');
-      assert.deepEqual(end, {event: 'end', from: set?.from, reason: 'own_run'});
       endRun(session, host);
       await allSent(session);
+      await session.shutdown();
+      assert.deepEqual(of(bus.got, 'turn_wait'), [
+        {event: 'set', from},
+        {event: 'end', from, reason: 'own_run'},
+      ]);
     }));
 });
 
@@ -264,14 +312,10 @@ describe('a turn taken over', () => {
       await connected(session);
       simpleRun(session, host, 'one', 'two');
       await allSent(session);
+      // pi's own turn reported ended, then the teammate's reported running.
+      await teammateAfterOwnTurn(fake, session);
       await given();
-      assert.deepEqual(of(bus.got, 'takeover'), []);
-      const thread = session.status().threadId as string;
-      fake.teammateTurn(thread, 'running');
-      await waitFor(
-        () => inside(session).threadSeen && !inside(session).threadIdle,
-        'the teammate seen running',
-      );
+      assert.deepEqual(of(bus.got, 'takeover'), [], 'none for the first run');
       startRun(session, host);
       const turn = inside(session).store.state.openTurn?.sequence;
       await given();
@@ -296,8 +340,9 @@ describe('a turn taken over', () => {
         () => of(bus.got, 'takeover').length > 0,
         'the takeover noted',
       );
-      assert.deepEqual(of(bus.got, 'takeover'), [{by: 'other', turn}]);
       endRun(session, host);
+      await session.shutdown();
+      assert.deepEqual(of(bus.got, 'takeover'), [{by: 'other', turn}]);
     }));
 });
 
@@ -371,14 +416,47 @@ describe('/delta pause and /delta resume', () => {
       assert.equal(session.resume().ok, true);
       assert.equal(session.resume().ok, true);
       await given();
+      // How many were left depends on how fast Delta answered within the
+      // pause's limit; the tests below force it.
+      const noted = of(bus.got, 'pause');
+      assert.equal(typeof noted[2]?.left, 'number');
+      assert.deepEqual(
+        noted.map(({left: _l, ...e}) => e),
+        [
+          {event: 'asked'},
+          {event: 'takes_effect'},
+          {event: 'sending_stopped'},
+          {event: 'resumed', wasPaused: true},
+          {event: 'resumed', wasPaused: false},
+        ],
+      );
+      await allSent(session);
+    }));
+
+  it('notes sending stopped only once the pause has sent what came before it (S12.8)', () =>
+    withFake(async (fake, sessions) => {
+      const bus = recordingBus();
+      const {session, host} = privateSession(fake, sessions, {
+        events: bus,
+        ...LONG_DRAIN,
+      });
+      await connected(session);
+      await allSent(session);
+      // Delta stores nothing and answers nothing until the test says so.
+      fake.script({receiptsHeld: true});
+      simpleRun(session, host, 'one', 'two');
+      assert.equal(session.pause().ok, true);
+      await waitFor(() => inside(session).pauseDraining, 'the pause sending');
+      await given();
       assert.deepEqual(of(bus.got, 'pause'), [
         {event: 'asked'},
         {event: 'takes_effect'},
-        {event: 'sending_stopped', left: 0},
-        {event: 'resumed', wasPaused: true},
-        {event: 'resumed', wasPaused: false},
       ]);
-      await allSent(session);
+      fake.script({});
+      await waitFor(() => session.status().connection === 'paused', 'paused');
+      assert.deepEqual(of(bus.got, 'pause').slice(2), [
+        {event: 'sending_stopped', left: 0},
+      ]);
     }));
 
   it('notes how much was left when a pause stopped sending at its time limit (S12.8)', () =>
@@ -389,98 +467,80 @@ describe('/delta pause and /delta resume', () => {
         timing: {...FAST_TIMING, pauseDrainMs: 300},
       });
       await connected(session);
+      await allSent(session);
       // Delta stores nothing and answers nothing until the test says so.
       fake.script({receiptsHeld: true});
       simpleRun(session, host, 'one', 'two');
+      const unanswered = session.status().queued;
       assert.equal(session.pause().ok, true);
       await waitFor(() => session.status().connection === 'paused', 'paused');
-      const stopped = of(bus.got, 'pause').find(
-        (e) => e.event === 'sending_stopped',
+      assert.deepEqual(
+        of(bus.got, 'pause').find((e) => e.event === 'sending_stopped'),
+        {event: 'sending_stopped', left: unanswered},
       );
-      assert.ok((stopped?.left as number) > 0, listing(bus.got));
       fake.script({});
     }));
 });
 
 describe('the children of a killed pi', () => {
-  it(
-    'notes how each child of this session’s killed pi ended (S12.8)',
-    {
-      skip: NO_PS,
-    },
-    () =>
-      withFake(async (fake, sessions) => {
-        const delta = deltaLike();
-        // Another program, and one that has already exited.
-        const other = spawn(
-          process.execPath,
-          ['-e', 'setTimeout(()=>{}, 30000)'],
-          {
-            stdio: 'ignore',
-          },
-        );
-        const gone = spawn(process.execPath, ['-e', ''], {stdio: 'ignore'});
-        await new Promise((r) => gone.on('exit', r));
-        try {
-          await killedWith(fake, 'session-1', [
-            {pid: delta.child.pid as number},
-            {pid: other.pid as number},
-            {pid: gone.pid as number},
-          ]);
-          const bus = recordingBus();
-          privateSession(fake, sessions, {events: bus});
-          await waitFor(() => of(bus.got, 'orphans').length > 0, 'noted');
-          await delta.exited;
-          assert.equal(delta.child.signalCode, 'SIGTERM');
-          assert.deepEqual(of(bus.got, 'orphans'), [
-            {
-              of: 'own',
-              found: 3,
-              exited: 1,
-              notDelta: 1,
-              unknown: 0,
-              stopped: 1,
-              killed: 0,
-              running: 0,
-            },
-          ]);
-        } finally {
-          delta.child.kill('SIGKILL');
-          other.kill('SIGKILL');
-        }
-      }),
-  );
+  it('notes how each child of this session’s killed pi ended (S12.8)', () =>
+    withFake(async (fake, sessions) => {
+      const children = new Map<number, Ending>([
+        [3_999_801, 'gone'],
+        [process.pid, 'term'], // this pi's own PID now
+        [3_999_802, 'other'],
+        [3_999_803, 'unknown'],
+        [3_999_804, 'term'],
+        [3_999_805, 'kill'],
+        [3_999_806, 'never'],
+      ]);
+      await killedWith(fake, 'session-1', [...children.keys()]);
+      const bus = recordingBus();
+      privateSession(fake, sessions, {
+        events: bus,
+        processOps: forcedOps(children),
+      });
+      // `running` only once the session has waited for SIGKILL to work.
+      await waitFor(() => of(bus.got, 'orphans').length > 0, 'noted');
+      assert.deepEqual(of(bus.got, 'orphans'), [
+        {
+          of: 'own',
+          found: 7,
+          exited: 2,
+          notDelta: 1,
+          unknown: 1,
+          stopped: 1,
+          killed: 1,
+          running: 1,
+        },
+      ]);
+    }));
 
-  it(
-    'notes how each child of another session’s killed pi ended, and nothing when none was found (S12.8)',
-    {
-      skip: NO_PS,
-    },
-    () =>
-      withFake(async (fake, sessions) => {
-        const delta = deltaLike();
-        try {
-          await killedWith(fake, 'old', [{pid: delta.child.pid as number}]);
-          const bus = recordingBus();
-          privateSession(fake, sessions, {sessionId: 'new', events: bus});
-          await waitFor(() => of(bus.got, 'orphans').length > 0, 'noted');
-          assert.deepEqual(of(bus.got, 'orphans'), [
-            {
-              of: 'others',
-              found: 1,
-              exited: 0,
-              notDelta: 0,
-              unknown: 0,
-              stopped: 1,
-              killed: 0,
-              running: 0,
-            },
-          ]);
-        } finally {
-          delta.child.kill('SIGKILL');
-        }
-      }),
-  );
+  it('notes how each child of another session’s killed pi ended, and nothing when none was found (S12.8)', () =>
+    withFake(async (fake, sessions) => {
+      const children = new Map<number, Ending>([[3_999_807, 'term']]);
+      await killedWith(fake, 'old', [...children.keys()]);
+      const bus = recordingBus();
+      const {session} = privateSession(fake, sessions, {
+        sessionId: 'new',
+        events: bus,
+        processOps: forcedOps(children),
+      });
+      await waitFor(() => of(bus.got, 'orphans').length > 0, 'noted');
+      await session.shutdown();
+      assert.deepEqual(of(bus.got, 'orphans'), [
+        {
+          of: 'others',
+          found: 1,
+          exited: 0,
+          notDelta: 0,
+          unknown: 0,
+          stopped: 1,
+          killed: 0,
+          running: 0,
+        },
+      ]);
+    }));
 });
 
 /** Put wherever the session's content, or an error's text, can be. */
@@ -504,77 +564,88 @@ const NEW = ['retry', 'turn_wait', 'takeover', 'rerecord', 'generation'].concat(
 );
 
 describe('what the entries of S12.8 hold', () => {
-  it(
-    'hold only numbers, flags and fixed words, and nothing of what the session read (S12.6, S12.8)',
-    {
-      skip: NO_PS,
-    },
-    () =>
-      withFake(async (fake, sessions) => {
-        // A child of a killed pi whose command line and target hold the mark.
-        const child = spawn(
-          process.execPath,
-          ['-e', 'setTimeout(()=>{}, 30000)', '--', 'thread', 'watch', MARK],
-          {stdio: 'ignore', argv0: 'delta'},
-        );
-        try {
-          const old = newSession(fake, {pid: 3_999_990});
-          await waitFor(() => old.session.status().mode !== undefined, 'init');
-          await old.session.shutdown();
-          const statePath = path.join(fake.stateDir, 'session-1.json');
-          const state = JSON.parse(readFileSync(statePath, 'utf8'));
-          state.owner = {
-            pid: 3_999_990,
-            children: [{pid: child.pid, kind: 'watch', target: MARK}],
-          };
-          writeFileSync(statePath, JSON.stringify(state));
-          // A refusal Delta says can pass, its text marked; a sequence gap.
-          fake.script({
-            reject: [
-              {
-                sequence: 3,
-                error: {code: 'disconnected', message: MARK, retryable: true},
-              },
-            ],
-            gapAt: 5,
-          });
-          const bus = recordingBus();
-          const {session, host} = privateSession(fake, sessions, {events: bus});
-          simpleRun(session, host, `${MARK} prompt`, `${MARK} answer`);
-          await waitFor(() => session.status().generation === 1, 'new thread');
-          await allSent(session);
-          assert.equal(session.pause().ok, true);
-          await waitFor(
-            () => session.status().connection === 'paused',
-            'paused',
-          );
-          assert.equal(session.resume().ok, true);
-          await allSent(session);
-          await session.shutdown();
-          const log = entries(fake);
-          for (const type of ['retry', 'generation', 'pause', 'orphans']) {
-            assert.ok(of(log, type).length > 0, `${type}\n${listing(log)}`);
+  it('hold only numbers, flags and fixed words, and nothing of what the session read (S12.6, S12.8)', () =>
+    withFake(async (fake, sessions) => {
+      // A reply cut short in a turn Delta ended, while a teammate's runs;
+      // and a child of the dead pi whose command line and target hold the
+      // mark.
+      await cutShort(fake);
+      const statePath = path.join(fake.stateDir, 'session-1.json');
+      const state = JSON.parse(readFileSync(statePath, 'utf8'));
+      state.owner = {
+        pid: 3_999_950,
+        children: [{pid: 3_999_808, kind: 'watch', target: MARK}],
+      };
+      writeFileSync(statePath, JSON.stringify(state));
+      const thread = fake.threadOf('session-1') as string;
+      fake.teammateTurn(thread, 'running');
+      const ops = forcedOps(new Map([[3_999_808, 'term']]), MARK);
+      const bus = recordingBus();
+      const {session, host} = privateSession(fake, sessions, {
+        events: bus,
+        processOps: ops,
+      });
+      const s = inside(session);
+      await waitFor(() => of(bus.got, 'rerecord').length > 0, 'rerecord');
+      fake.teammateTurn(thread, 'idle');
+      await allSent(session, 'the rest sent');
+      // A refusal Delta says can pass, its text marked.
+      fake.script({
+        reject: [
+          {
+            sequence: s.store.peekSequence(),
+            error: {code: 'disconnected', message: MARK, retryable: true},
+          },
+        ],
+      });
+      simpleRun(session, host, `${MARK} again`, `${MARK} answer`);
+      await allSent(session, 'the refused record sent');
+      // A sequence gap: a new thread.
+      fake.script({gapAt: s.store.peekSequence()});
+      simpleRun(session, host, `${MARK} more`, `${MARK} reply`);
+      await waitFor(() => session.status().generation === 1, 'new thread');
+      await allSent(session, 'the new thread sent');
+      // A run of pi's taking over the teammate's turn, then taken over.
+      await teammateAfterOwnTurn(fake, session);
+      host.idle = false;
+      session.onAgentStart();
+      session.onMessageEnd({role: 'user', content: `${MARK} prompt`});
+      const externalId = session.status().externalId as string;
+      await waitFor(
+        () => fake.producer(externalId)?.turn?.status === 'running',
+        'pi’s turn running in Delta',
+      );
+      const newThread = session.status().threadId as string;
+      fake.teammateTurn(newThread, 'running');
+      await waitFor(() => of(bus.got, 'takeover').length === 2, 'taken');
+      endRun(session, host);
+      fake.teammateTurn(newThread, 'idle');
+      await allSent(session, 'the run sent');
+      assert.equal(session.pause().ok, true);
+      await waitFor(() => session.status().connection === 'paused', 'paused');
+      assert.equal(session.resume().ok, true);
+      await allSent(session, 'resumed and sent');
+      await session.shutdown();
+      const log = entries(fake);
+      for (const type of NEW) {
+        assert.ok(of(log, type).length > 0, `${type}\n${listing(log)}`);
+      }
+      for (const e of log.filter((e) => NEW.includes(e.type as string))) {
+        const {v: _v, time: _t, session: _s, type: _y, ...rest} = e;
+        for (const [key, value] of Object.entries(rest)) {
+          if (typeof value === 'string') {
+            assert.ok(WORDS[key]?.includes(value), `${key}: ${value}`);
+          } else {
+            assert.ok(
+              typeof value === 'boolean' || Number.isFinite(value),
+              `${e.type} ${key}: ${JSON.stringify(value)}`,
+            );
           }
-          for (const e of log.filter((e) => NEW.includes(e.type as string))) {
-            const {v: _v, time: _t, session: _s, type: _y, ...rest} = e;
-            for (const [key, value] of Object.entries(rest)) {
-              if (typeof value === 'string') {
-                assert.ok(WORDS[key]?.includes(value), `${key}: ${value}`);
-              } else {
-                assert.ok(
-                  typeof value === 'boolean' || Number.isFinite(value),
-                  `${e.type} ${key}: ${JSON.stringify(value)}`,
-                );
-              }
-            }
-          }
-          const {file, previous} = logFiles(fake);
-          const text = logText(previous) + logText(file);
-          assert.ok(!text.includes(MARK), 'the mark in the log');
-          assert.ok(!JSON.stringify(bus.got).includes(MARK), 'on the bus');
-        } finally {
-          child.kill('SIGKILL');
         }
-      }),
-  );
+      }
+      const {file, previous} = logFiles(fake);
+      const text = logText(previous) + logText(file);
+      assert.ok(!text.includes(MARK), 'the mark in the log');
+      assert.ok(!JSON.stringify(bus.got).includes(MARK), 'on the bus');
+    }));
 });

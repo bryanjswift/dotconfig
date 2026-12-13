@@ -1851,12 +1851,13 @@ export class DeltaSession {
       state.titleSent,
     );
     this.role.newGeneration(); // in the same save that starts it
+    const waited = state.guardFrom; // cleared by the move
     this.store.startGeneration(
       state.generation + 1,
       renumbered.records,
       renumbered.openTurn,
     );
-    this.log.generation(reason);
+    this.log.generation(reason, waited);
     if (wasSuperseded && this.runActive) {
       // Still settling: late messages carry the old turn's new number (0
       // when none of its records were carried, and they are dropped).
@@ -2162,8 +2163,8 @@ export class DeltaSession {
     this.save();
     // The sequences recorded again are new ones now.
     this.refusedSeen.clear();
-    this.log.rerecord(from, renumbered.records, refused.length, restarted);
     if (restarted) {
+      this.log.rerecord(from, renumbered.records, refused.length);
       this.notifyOnce(
         `reopened-${from}`,
         lacked
@@ -3139,7 +3140,8 @@ export class DeltaSession {
     // File sync stops at once: sending needs only the sender and the watch.
     await this.stopFileSync();
     if (ended()) return;
-    if (this.flushable() > 0) {
+    let left = this.flushable();
+    if (left > 0) {
       // What came before the pause still goes, so the open turn reads
       // finished. This connection sends; it never mounts the checkout.
       this.pauseDraining = true;
@@ -3149,17 +3151,17 @@ export class DeltaSession {
         }
         if (this.sender && !ended()) {
           // `/delta resume` ends it, so what is queued behind it runs then.
-          await this.waitUntil(
-            () => this.flushable() === 0 || ended(),
-            this.timing.pauseDrainMs,
-          );
+          await this.waitUntil(() => {
+            left = this.flushable();
+            return left === 0 || ended();
+          }, this.timing.pauseDrainMs);
         }
       } finally {
         this.pauseDraining = false;
       }
     }
     if (ended()) return;
-    this.log.pause('sending_stopped', () => ({left: this.flushable()}));
+    this.log.pause('sending_stopped', {left}); // as last counted
     await this.teardownNow();
     if (!ended()) this.setConn('paused');
   }
@@ -3172,7 +3174,7 @@ export class DeltaSession {
     this.resumes++;
     this.pausePending = false;
     this.save();
-    this.log.pause('resumed', () => ({wasPaused}));
+    this.log.pause('resumed', {wasPaused});
     if (this.journalBroken) {
       return {
         ok: false,

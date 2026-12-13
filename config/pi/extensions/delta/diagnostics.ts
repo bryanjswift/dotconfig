@@ -460,8 +460,6 @@ export class DiagnosticLog {
   private started = false;
   private store: SessionStore | undefined;
   private lastState: string | undefined;
-  /** Where records wait for nobody else's turn from, as last noted. */
-  private waitingFrom: number | undefined;
 
   constructor(options: {
     file: LogFile | undefined;
@@ -537,14 +535,13 @@ export class DiagnosticLog {
       this.started = true;
       this.store = store;
       const state = store.state;
-      this.waitingFrom = asNumber(state.guardFrom);
       this.note('start', {
         role: this.subagent ? 'subagent' : 'session',
         thread: asId(state.threadId),
         paused: state.paused === true,
         recovered,
         orphans: Array.isArray(state.orphans) ? state.orphans.length : 0,
-        waitingFrom: this.waitingFrom,
+        waitingFrom: asNumber(state.guardFrom),
         ...this.counts(),
       });
     });
@@ -667,11 +664,7 @@ export class DiagnosticLog {
    * turn running (`idle`) or pi's own run goes ahead of them (`own_run`).
    */
   turnWait(event: 'set' | 'end', from: number, reason?: 'idle' | 'own_run') {
-    quietly(() => {
-      if (!this.active) return;
-      this.waitingFrom = event === 'set' ? from : undefined;
-      this.event('turn_wait', {event, from, reason});
-    });
+    this.event('turn_wait', {event, from, reason});
   }
 
   /**
@@ -684,23 +677,27 @@ export class DiagnosticLog {
     });
   }
 
-  /** `records` from `from` on, recorded again; `refused` of them Delta's. */
-  rerecord(
-    from: number,
-    records: unknown[],
-    refused: number,
-    newTurn: boolean,
-  ) {
-    this.event('rerecord', {from, records: records.length, refused, newTurn});
+  /**
+   * Records recorded again in a new turn: the journal holds `records` from
+   * `from` on, and `marked` records were marked to be recorded again.
+   */
+  rerecord(from: number, records: unknown[], marked: number): void {
+    quietly(() => {
+      if (this.active) {
+        this.event('rerecord', {from, records: records.length, marked});
+      }
+    });
   }
 
-  /** The session has moved to a new thread; a wait for a turn ends. */
-  generation(reason: NewThreadReason): void {
+  /**
+   * The session has moved to a new thread. A wait for a turn from `waited`
+   * on, as the saved state held it before the move, has ended with it.
+   */
+  generation(reason: NewThreadReason, waited: number | undefined): void {
     quietly(() => {
       if (!this.active || !this.store) return;
-      const from = this.waitingFrom;
-      if (from !== undefined) {
-        this.waitingFrom = undefined;
+      if (waited !== undefined) {
+        const from = waited;
         this.event('turn_wait', {event: 'end', from, reason: 'new_thread'});
       }
       const generation = this.store.state.generation;
@@ -709,16 +706,17 @@ export class DiagnosticLog {
   }
 
   /** `/delta pause` and `/delta resume`, and what a pause does (S12.8). */
-  pause(event: PauseEvent, fields = (): Record<string, unknown> => ({})) {
-    quietly(() => {
-      if (this.active) this.event('pause', {event, ...fields()});
-    });
+  pause(event: PauseEvent, fields: Record<string, unknown> = {}): void {
+    this.event('pause', {event, ...fields});
   }
 
-  /** How the processes a killed pi left ended, when there were any. */
+  /**
+   * How the processes a pi that ended left ended, when there were any. The
+   * session counts them (`stopOrphans`) whether the log is on or not.
+   */
   orphans(of: 'own' | 'others', ended: OrphanEnds): void {
     quietly(() => {
-      if (ended.found > 0) this.event('orphans', {of, ...ended});
+      if (this.active && ended.found > 0) this.event('orphans', {of, ...ended});
     });
   }
 

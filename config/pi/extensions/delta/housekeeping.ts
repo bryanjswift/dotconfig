@@ -183,10 +183,10 @@ async function waitGone(
  * many it was given (`found`); how many had already exited or had this
  * process's PID (`exited`), were another program by then (`notDelta`) or
  * couldn't be checked (`unknown`); and of those it signalled, how many
- * exited after SIGTERM (`stopped`), after SIGKILL (`killed`), or not in the
- * time it waited (`running`). One it didn't reach or finish with before
- * shutdown is in `found` alone. What a child started itself (a wrapper
- * script's `delta`) isn't counted.
+ * exited after SIGTERM (`stopped`), after SIGKILL (`killed`), or not while
+ * it waited (`running`), also when shutdown ended the wait. One it hadn't
+ * checked or signalled before shutdown is in `found` alone. What a child
+ * started itself (a wrapper script's `delta`) isn't counted.
  */
 export interface OrphanEnds {
   found: number;
@@ -247,13 +247,14 @@ export async function stopOrphans(
     const deadline = Date.now() + 1000;
     let stopped = await waitGone(child.pid, ops, 1000, signal);
     let by: 'stopped' | 'killed' = 'stopped';
-    if (!stopped) {
-      if (signal?.aborted) break;
+    if (!stopped && !signal?.aborted) {
       ops.kill(child.pid, 'SIGKILL');
       stopped = await waitGone(child.pid, ops, 500, signal);
       by = 'killed';
     }
+    // Signalled and not seen gone, also when shutdown ended the wait.
     ended[stopped ? by : 'running']++;
+    if (!stopped && signal?.aborted) break;
     for (const s of started) {
       if (signal?.aborted) break;
       const left = Math.max(0, deadline - Date.now());
