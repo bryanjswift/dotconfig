@@ -2,6 +2,7 @@
   "issue": 72,
   "title": "A record of what the extension did, for diagnosing problems in real use",
   "require": {
-    "failsOnBase": true
+    "failsOnBase": true,
+    "covers": ["S12.5", "S12.6", "S12.7", "S13.6", "S13.7"]
   }
 }
