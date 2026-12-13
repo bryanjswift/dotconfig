@@ -32,59 +32,35 @@
 // so. Free-text or per-call values, such as the task's label or the tool
 // call's id, stay off the metrics: each distinct value is a new series.
 //
-// Every point also gets agento11y-pi's agento11y.tag.* attributes: the tags
-// AGENTO11Y_TAGS sets, and the user, repo and git.branch tags that
-// AGENTO11Y_AUTO_CODING_AGENT_TAGS (narrowed by its _NAMES setting) adds for
-// any key AGENTO11Y_TAGS doesn't set. Like agento11y-pi, this works them out
-// once, at the parent's `session_start`, from the process's working
-// directory, so a child in a worktree still reports the parent's repo and
-// branch.
+// Every point also gets agento11y-pi's agento11y.tag.* attributes (see
+// lib/agento11y-tags.ts), worked out once, at the parent's `session_start`,
+// from the process's working directory, so a child in a worktree still
+// reports the parent's repo and branch.
 //
-// The copied semantics come from agento11y-pi 0.28.0 (and its SDK). An update
-// can change them without breaking anything here; the pi-subagent-telemetry
-// skill (.agents/skills/pi-subagent-telemetry) says how to match them again.
+// The metric definitions and error categories below are copied from
+// agento11y-pi 0.28.0 (and its SDK); the files in lib/ say the same of the
+// settings, tags and pipeline they hold. An update can change any of them
+// without breaking anything here; the pi-subagent-telemetry skill
+// (.agents/skills/pi-subagent-telemetry) says how to match them again.
 //
-// The exporter follows agento11y-pi's settings, read the way it reads them:
-// a non-empty environment variable wins over ~/.config/agento11y/config.env,
-// and AGENTO11Y_* wins over the older SIGIL_*. It exports only when
-// agento11y-pi would:
-//
-// - In local mode (AGENTO11Y_LOCAL), to the local receiver that
-//   `agento11y local status --json` reports, at <receiver>/otlp.
-// - Otherwise only when AGENTO11Y_ENDPOINT is set, to
-//   AGENTO11Y_OTEL_EXPORTER_OTLP_ENDPOINT (or OTEL_EXPORTER_OTLP_ENDPOINT),
-//   with Basic auth from the tenant id and token.
-//
-// The resource and scope are agento11y-pi's (`sigil-pi`), with a
-// service.instance.id of its own, so queries over pi's metrics include these.
-// The pipeline starts with the first child that records something, is shared
-// by every child, and shuts down with the parent session. Children are
-// disposed without `session_shutdown`, so each child run ends with a flush.
+// The settings, tags, resource, scope and exporter come from
+// lib/agento11y-pipeline.ts, which sends when, where and how agento11y-pi
+// does. This extension owns its pipeline: it starts with the first child that records
+// something, is shared by every child, and shuts down with the parent
+// session. Children are disposed without `session_shutdown`, so each child
+// run ends with a flush.
 
-import {execFile, execFileSync} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
-import {readFileSync, realpathSync} from 'node:fs';
-import os from 'node:os';
+import {realpathSync} from 'node:fs';
 import path from 'node:path';
-import {promisify} from 'node:util';
 import type {AssistantMessage} from '@earendil-works/pi-ai';
 import {
   type ExtensionAPI,
   type ExtensionFactory,
   getAgentDir,
-  VERSION,
 } from '@earendil-works/pi-coding-agent';
 import {childExtensions} from '@nicknisi/pi-shared';
 import type {Attributes, Histogram} from '@opentelemetry/api';
-import {OTLPMetricExporter} from '@opentelemetry/exporter-metrics-otlp-http';
-import {
-  defaultResource,
-  resourceFromAttributes,
-} from '@opentelemetry/resources';
-import {
-  MeterProvider,
-  PeriodicExportingMetricReader,
-} from '@opentelemetry/sdk-metrics';
+import {createPipeline, type Pipeline} from './lib/agento11y-pipeline.ts';
 import {
   claimDispatchTask,
   currentDispatch,
@@ -92,8 +68,6 @@ import {
 } from './lib/dispatch-context.ts';
 
 const CHILD_EXTENSION = 'dotconfig-subagent-telemetry';
-const SCOPE = 'sigil-pi';
-const EXPORT_INTERVAL_MS = 15_000;
 
 // From agento11y-pi's SDK.
 const DURATION_BUCKETS = [
@@ -109,290 +83,6 @@ const RUN_BUCKETS = [
   1, 2, 5, 10, 20, 30, 60, 120, 180, 300, 600, 900, 1200, 1800, 3600,
 ];
 
-// ── agento11y settings ──────────────────────────────────────────────────────
-
-function configRoot(): string {
-  const xdg = (process.env.XDG_CONFIG_HOME ?? '').trim();
-  return xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), '.config');
-}
-
-function unquote(value: string): string {
-  const v = value.trim();
-  if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v.endsWith(v[0]))
-    return v.slice(1, -1);
-  return v;
-}
-
-/** config.env, or the older sigil one when only that exists. */
-function readConfigEnv(): Record<string, string> {
-  for (const app of ['agento11y', 'sigil']) {
-    let text: string;
-    try {
-      text = readFileSync(path.join(configRoot(), app, 'config.env'), 'utf8');
-    } catch {
-      continue;
-    }
-    const env: Record<string, string> = {};
-    for (const raw of text.split(/\r?\n/)) {
-      const line = raw.trim().replace(/^export\s+/, '');
-      if (!line || line.startsWith('#')) continue;
-      const eq = line.indexOf('=');
-      if (eq <= 0) continue;
-      env[line.slice(0, eq).trim()] = unquote(line.slice(eq + 1));
-    }
-    return env;
-  }
-  return {};
-}
-
-type Settings = {
-  get(suffix: string): string | undefined;
-  plain(key: string): string | undefined;
-};
-
-function loadSettings(): Settings {
-  const file = readConfigEnv();
-  const lookup = (key: string) => {
-    const shell = process.env[key]?.trim();
-    if (shell) return shell;
-    const saved = file[key]?.trim();
-    return saved || undefined;
-  };
-  return {
-    get: (suffix) => lookup(`AGENTO11Y_${suffix}`) ?? lookup(`SIGIL_${suffix}`),
-    plain: lookup,
-  };
-}
-
-function isTrue(value: string | undefined): boolean {
-  return ['1', 'true', 'yes', 'on'].includes(
-    (value ?? '').trim().toLowerCase(),
-  );
-}
-
-function parseHeaders(raw: string | undefined): Record<string, string> {
-  const headers: Record<string, string> = {};
-  for (const pair of (raw ?? '').split(',')) {
-    const eq = pair.indexOf('=');
-    if (eq <= 0) continue;
-    const key = pair.slice(0, eq).trim();
-    const value = pair.slice(eq + 1).trim();
-    if (key && value) headers[key] = value;
-  }
-  return headers;
-}
-
-function otlpHeaders(
-  settings: Settings,
-  tenant: string,
-  token: string,
-): Record<string, string> {
-  const headers = parseHeaders(settings.plain('OTEL_EXPORTER_OTLP_HEADERS'));
-  const hasAuth = Object.keys(headers).some(
-    (key) => key.toLowerCase() === 'authorization',
-  );
-  if (tenant && token && !hasAuth) {
-    headers.Authorization = `Basic ${Buffer.from(`${tenant}:${token}`).toString('base64')}`;
-  }
-  return headers;
-}
-
-function isLoopbackHttp(endpoint: string): boolean {
-  try {
-    const url = new URL(endpoint);
-    const host = url.hostname.replace(/^\[|\]$/g, '');
-    return (
-      url.protocol === 'http:' &&
-      (host === 'localhost' || host === '::1' || host.startsWith('127.'))
-    );
-  } catch {
-    return false;
-  }
-}
-
-type Otlp = {metricsUrl: string; headers: Record<string, string>};
-
-async function localReceiver(settings: Settings): Promise<string> {
-  const bin = settings.get('BIN') ?? 'agento11y';
-  const {stdout} = await promisify(execFile)(
-    bin,
-    ['local', 'status', '--json'],
-    {timeout: 5_000},
-  );
-  const status = JSON.parse(stdout) as {running?: boolean; endpoint?: string};
-  if (!status.running || typeof status.endpoint !== 'string') {
-    throw new Error('no agento11y local receiver is running');
-  }
-  if (!isLoopbackHttp(status.endpoint)) {
-    throw new Error(
-      `refusing local receiver ${status.endpoint}: not an http loopback address`,
-    );
-  }
-  return status.endpoint.replace(/\/+$/, '');
-}
-
-/** Where to send metrics, or undefined when agento11y-pi wouldn't send any. */
-async function resolveOtlp(settings: Settings): Promise<Otlp | undefined> {
-  if (isTrue(settings.get('LOCAL'))) {
-    const receiver = await localReceiver(settings);
-    const tenant = settings.get('AUTH_TENANT_ID') ?? 'local';
-    const token =
-      settings.get('OTEL_AUTH_TOKEN') ?? settings.get('AUTH_TOKEN') ?? 'local';
-    return {
-      metricsUrl: `${receiver}/otlp/v1/metrics`,
-      headers: otlpHeaders(settings, tenant, token),
-    };
-  }
-  if (!settings.get('ENDPOINT')) return undefined;
-  const endpoint =
-    settings.get('OTEL_EXPORTER_OTLP_ENDPOINT') ??
-    settings.plain('OTEL_EXPORTER_OTLP_ENDPOINT');
-  if (!endpoint) return undefined;
-  const tenant = settings.get('AUTH_TENANT_ID') ?? '';
-  const token =
-    settings.get('OTEL_AUTH_TOKEN') ?? settings.get('AUTH_TOKEN') ?? '';
-  return {
-    metricsUrl: `${endpoint.replace(/\/+$/, '')}/v1/metrics`,
-    headers: otlpHeaders(settings, tenant, token),
-  };
-}
-
-// ── Tags, as agento11y-pi resolves them ─────────────────────────────────────
-
-const AUTO_TAGS = {user: 'user', repo: 'repo', branch: 'git.branch'} as const;
-type AutoTag = keyof typeof AUTO_TAGS;
-const MAX_AUTO_TAG_LENGTH = 128;
-
-function runGit(args: string[], cwd: string): string | undefined {
-  try {
-    const out = execFileSync('git', args, {
-      cwd,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      encoding: 'utf8',
-      timeout: 1_000,
-    }).trim();
-    return out || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function gitBranch(cwd: string): string | undefined {
-  const branch = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], cwd);
-  if (branch !== 'HEAD') return branch;
-  return runGit(['rev-parse', '--short=12', 'HEAD'], cwd);
-}
-
-const trimRepoName = (name: string) => name.replace(/\.git$/, '');
-const stripTrailingSlashes = (s: string) => s.replace(/\/+$/, '');
-
-function repoFromRemoteUrl(raw: string | undefined): string | undefined {
-  const url = (raw ?? '').trim();
-  if (!url) return undefined;
-  if (url.startsWith('file://')) {
-    return trimRepoName(
-      path.basename(stripTrailingSlashes(url.slice('file://'.length))),
-    );
-  }
-  let repoPath: string;
-  const scheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.exec(url);
-  const colon = url.indexOf(':');
-  const slash = url.indexOf('/');
-  if (scheme) {
-    const rest = url.slice(scheme[0].length);
-    const pathStart = rest.indexOf('/');
-    if (pathStart === -1) return undefined;
-    repoPath = rest.slice(pathStart + 1);
-  } else if (colon > 0 && (slash === -1 || colon < slash)) {
-    // scp-like: git@host:owner/repo.git
-    repoPath = url.slice(colon + 1);
-  } else {
-    return trimRepoName(path.basename(stripTrailingSlashes(url)));
-  }
-  repoPath = stripTrailingSlashes(repoPath).replace(/^\/+/, '');
-  return repoPath ? trimRepoName(repoPath) : undefined;
-}
-
-function repoFromGitDir(cwd: string): string | undefined {
-  const raw = runGit(['rev-parse', '--git-common-dir'], cwd);
-  if (!raw) return undefined;
-  const gitDir = path.isAbsolute(raw) ? raw : path.resolve(cwd, raw);
-  let base = path.basename(gitDir);
-  if (base === '.git') base = path.basename(path.dirname(gitDir));
-  base = trimRepoName(base);
-  return base && base !== '.' && base !== '/' ? base : undefined;
-}
-
-function gitRepo(cwd: string): string | undefined {
-  return (
-    repoFromRemoteUrl(runGit(['config', '--get', 'remote.origin.url'], cwd)) ??
-    repoFromGitDir(cwd)
-  );
-}
-
-function autoTagValue(
-  tag: AutoTag,
-  settings: Settings,
-  cwd: string,
-): string | undefined {
-  switch (tag) {
-    case 'user':
-      if (settings.get('USER_ID')) return settings.get('USER_ID');
-      try {
-        return os.userInfo().username;
-      } catch {
-        return undefined;
-      }
-    case 'repo':
-      return gitRepo(cwd);
-    case 'branch':
-      return gitBranch(cwd);
-  }
-}
-
-/** The automatic tags AGENTO11Y_AUTO_CODING_AGENT_TAGS and its _NAMES turn on. */
-function enabledAutoTags(settings: Settings): AutoTag[] {
-  if (!isTrue(settings.get('AUTO_CODING_AGENT_TAGS'))) return [];
-  const all = Object.keys(AUTO_TAGS) as AutoTag[];
-  const names = settings.get('AUTO_CODING_AGENT_TAGS_NAMES');
-  if (names === undefined) return all;
-  const chosen = new Set(
-    names.split(',').map((name) => name.trim().toLowerCase()),
-  );
-  return chosen.has('all') ? all : all.filter((tag) => chosen.has(tag));
-}
-
-/** AGENTO11Y_TAGS plus the automatic tags, as agento11y.tag.* attributes. */
-function resolveTags(settings: Settings, cwd: string): Attributes {
-  const tags: Record<string, string> = {};
-  // Explicit tags: the SDK keeps a pair with an empty value; the automatic
-  // tags skip only keys with a value.
-  const explicitKeys = new Set<string>();
-  for (const part of (settings.get('TAGS') ?? '').split(',')) {
-    const eq = part.indexOf('=');
-    if (eq <= 0) continue;
-    const key = part.slice(0, eq).trim();
-    const value = part.slice(eq + 1).trim();
-    if (!key) continue;
-    tags[key] = value;
-    if (value) explicitKeys.add(key);
-  }
-  for (const tag of enabledAutoTags(settings)) {
-    const key = AUTO_TAGS[tag];
-    if (explicitKeys.has(key)) continue;
-    const value = Array.from((autoTagValue(tag, settings, cwd) ?? '').trim())
-      .slice(0, MAX_AUTO_TAG_LENGTH)
-      .join('');
-    if (value) tags[key] = value;
-  }
-  return Object.fromEntries(
-    Object.entries(tags)
-      .map(([key, value]) => [key.trim(), value.trim()] as const)
-      .filter(([key]) => key)
-      .map(([key, value]) => [`agento11y.tag.${key}`, value]),
-  );
-}
-
 // ── Pipeline ────────────────────────────────────────────────────────────────
 
 interface Instruments {
@@ -404,94 +94,33 @@ interface Instruments {
   run: Histogram;
 }
 
-class Telemetry {
-  private started:
-    | Promise<{provider: MeterProvider; instruments: Instruments} | undefined>
-    | undefined;
-  private closed = false;
-  private tags: Attributes = {};
-
-  /** Sets the tags; call it before the first child records anything. */
-  setTags(tags: Attributes): void {
-    this.tags = tags;
-  }
-
-  /** The instruments, or undefined when metrics are off or couldn't start. */
-  async instruments(): Promise<Instruments | undefined> {
-    if (this.closed) return undefined;
-    this.started ??= this.start().catch(() => undefined);
-    return (await this.started)?.instruments;
-  }
-
-  private async start() {
-    const settings = loadSettings();
-    const otlp = await resolveOtlp(settings);
-    if (!otlp || this.closed) return undefined;
-    const provider = new MeterProvider({
-      resource: defaultResource().merge(
-        resourceFromAttributes({
-          'service.name': SCOPE,
-          'service.instance.id': randomUUID(),
-        }),
-      ),
-      readers: [
-        new PeriodicExportingMetricReader({
-          exporter: new OTLPMetricExporter({
-            url: otlp.metricsUrl,
-            headers: otlp.headers,
-          }),
-          exportIntervalMillis: EXPORT_INTERVAL_MS,
-          exportTimeoutMillis: EXPORT_INTERVAL_MS,
-        }),
-      ],
-    });
-    const meter = provider.getMeter(SCOPE);
-    const version = settings.get('AGENT_VERSION') ?? VERSION;
-    const instruments: Instruments = {
-      identity: {
-        'gen_ai.agent.name': settings.get('AGENT_NAME') ?? 'pi',
-        ...(version ? {'gen_ai.agent.version': version} : {}),
-        ...this.tags,
-      },
-      duration: meter.createHistogram('gen_ai.client.operation.duration', {
-        description: 'GenAI operation duration.',
-        unit: 's',
-        advice: {explicitBucketBoundaries: DURATION_BUCKETS},
-      }),
-      tokens: meter.createHistogram('gen_ai.client.token.usage', {
-        description: 'Number of input and output tokens used.',
-        unit: '{token}',
-        advice: {explicitBucketBoundaries: TOKEN_BUCKETS},
-      }),
-      ttft: meter.createHistogram('gen_ai.client.time_to_first_token', {
-        unit: 's',
-        advice: {explicitBucketBoundaries: DURATION_BUCKETS},
-      }),
-      toolCalls: meter.createHistogram(
-        'gen_ai.client.tool_calls_per_operation',
-        {unit: 'count'},
-      ),
-      run: meter.createHistogram('pi.subagent.run.duration', {
-        description:
-          'Duration of one subagent run, from its start to when it settles.',
-        unit: 's',
-        advice: {explicitBucketBoundaries: RUN_BUCKETS},
-      }),
-    };
-    return {provider, instruments};
-  }
-
-  async flush(): Promise<void> {
-    const started = await this.started;
-    await started?.provider.forceFlush().catch(() => undefined);
-  }
-
-  async shutdown(): Promise<void> {
-    this.closed = true;
-    const started = await this.started;
-    await started?.provider.shutdown().catch(() => undefined);
-  }
-}
+const subagentPipeline = (): Pipeline<Instruments> =>
+  createPipeline<Instruments>((meter, {identity}) => ({
+    identity,
+    duration: meter.createHistogram('gen_ai.client.operation.duration', {
+      description: 'GenAI operation duration.',
+      unit: 's',
+      advice: {explicitBucketBoundaries: DURATION_BUCKETS},
+    }),
+    tokens: meter.createHistogram('gen_ai.client.token.usage', {
+      description: 'Number of input and output tokens used.',
+      unit: '{token}',
+      advice: {explicitBucketBoundaries: TOKEN_BUCKETS},
+    }),
+    ttft: meter.createHistogram('gen_ai.client.time_to_first_token', {
+      unit: 's',
+      advice: {explicitBucketBoundaries: DURATION_BUCKETS},
+    }),
+    toolCalls: meter.createHistogram('gen_ai.client.tool_calls_per_operation', {
+      unit: 'count',
+    }),
+    run: meter.createHistogram('pi.subagent.run.duration', {
+      description:
+        'Duration of one subagent run, from its start to when it settles.',
+      unit: 's',
+      advice: {explicitBucketBoundaries: RUN_BUCKETS},
+    }),
+  }));
 
 // ── Error categories, as agento11y-pi's SDK assigns them ────────────────────
 
@@ -606,7 +235,7 @@ function recordGeneration(
 }
 
 /** The factory every child loads. */
-function childTelemetry(telemetry: Telemetry): ExtensionFactory {
+function childTelemetry(telemetry: Pipeline<Instruments>): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     // pi-shared loads this inside the `dispatch` call that started the child.
     const dispatch = currentDispatch();
@@ -715,12 +344,12 @@ function childTelemetry(telemetry: Telemetry): ExtensionFactory {
 // ── Parent side ─────────────────────────────────────────────────────────────
 
 export default function (pi: ExtensionAPI) {
-  const telemetry = new Telemetry();
+  const telemetry = subagentPipeline();
   const factory = childTelemetry(telemetry);
   childExtensions().set(CHILD_EXTENSION, factory);
 
   pi.on('session_start', () => {
-    telemetry.setTags(resolveTags(loadSettings(), process.cwd()));
+    telemetry.captureTags(process.cwd());
   });
 
   pi.on('session_shutdown', async () => {
