@@ -673,7 +673,7 @@ say that they exist.
 
 ## 16. Where the code doesn't yet meet this document
 
-Kept current until empty. As of 2026-12-12:
+Kept current until empty. As of 2026-12-13:
 
 - **S6.2, S12.1** When only `thread append` keeps failing while everything
   else about Delta works, the session reconnects, fails and starts over
@@ -712,6 +712,14 @@ Kept current until empty. As of 2026-12-12:
   after it is sent until a new run in pi takes the thread over, or
   somebody else's turn does and then ends. Found by reading the code; no
   test shows it.
+- **S8.5** Quitting pi interactively while `/delta unshare` waits for
+  Delta shows no warning that the thread may still be visible to the
+  organization. Seen once against Delta on pi 1.9.1, on a thread that was
+  already private, with the command's `thread status` held back three
+  seconds by a wrapper in front of `delta` and pi quit one second after
+  the command. A `pi -p` stopped with SIGTERM while the command waited for
+  a `thread status` held back by the same wrapper, on the same thread,
+  printed the warning.
 - **S12.1** When `thread watch` keeps exiting right after it becomes
   ready, the footer can show the session as syncing for a moment each time
   the watch comes back, between showing it not connected: when the session
@@ -791,9 +799,69 @@ Kept current until empty. As of 2026-12-12:
 ## 17. What has been checked against Delta itself
 
 Everything above is covered by tests that run against a stand-in for `delta`.
-Against the real service, through pi, as of 2026-12-11:
+Against the real service, through pi, as of 2026-12-13:
 
 - **Checked:**
+  - On pi 1.9.1, on 2026-12-13, in one run on one account:
+    - Again: the footer going from not connected through connecting to
+      syncing in about two seconds; exiting with none of the session's
+      `delta` processes left; the session lock (S3.4); a `manual` session
+      sending nothing until `/delta share private`, which then sent the
+      earlier turn (S5.4); a pause, with a turn said while paused arriving
+      once after `/delta resume` (section 9); `/new` (S13.4);
+      organization mode, with `/delta unshare` confirming the thread
+      private (S8.5); running without `delta` (S3.5); and a pi killed while
+      a reply streamed, after which the thread kept the text streamed
+      before the kill (L15.2) and the resumed session recorded nothing
+      twice and went on in the same thread.
+    - When the idle session's `thread append` was stopped, the footer
+      showed not connected for about a second and then syncing again, with
+      nothing sent.
+    - When `worktree mount` was stopped, the footer stayed on syncing, the
+      files were mounted again about two seconds later with no notice on
+      the screen afterwards (S5.6), and edit attribution then named the
+      session's thread.
+    - Streamed thinking (S5.3): in one of two replies, part of the thinking
+      reached the thread before the reply ended; in both, the thread then
+      held the finished thinking once.
+    - A reply stopped with Escape while it streamed ended in the thread as
+      the stopped message, once, apart from blank space at its ends.
+    - A `bash` wrapper given as `deltaBinary` in `delta.json` ran the
+      watch, `thread append` and `worktree mount`, and a normal exit left
+      none of its processes. After pi was killed, `thread append` and
+      `worktree mount` ended with their wrappers within 0.2 seconds, and
+      the watch and its wrapper ran on until the next pi stopped them
+      before it connected (S13.3). The same held for wrappers in `dash`,
+      `zsh` and `ksh`, looked at five seconds after the kill.
+    - The S8.5 warning when pi is shutting down, without a UI: a `pi -p`
+      stopped with SIGTERM while `/delta unshare` waited for a
+      `thread status` that a wrapper in front of `delta` held back three
+      seconds, on a thread that was already private, printed that the
+      thread may still be visible. For an interactive quit, see
+      section 16.
+    - How long Delta takes to report whether a turn is running once a watch
+      has started (S6.4), with watches run by hand: 0.13 to 0.15 seconds in
+      six runs while the Delta app was running. When it wasn't, the first
+      watch failed as disconnected after 1.0 to 1.6 seconds, and one
+      started straight after reported 2.3 to 3.0 seconds after the first
+      began (three runs).
+    - Network loss for `delta` alone, made by a wrapper given as
+      `deltaBinary` that ran `delta` under a macOS sandbox profile denying
+      remote connections, with the Delta app's background process started
+      again under it: the footer showed not connected, and `auth status`
+      failed as retryable, so the session counted as offline rather than
+      signed out (S6.2); `/delta share` with the organization failed with its
+      message and a pointer to `/delta status`; the tries to reconnect grew
+      to about one a minute. Once the network was back, two sessions
+      reconnected without the user, after about 5 and 41 seconds; the turn
+      queued while offline arrived once, and file sync and edit attribution
+      worked again.
+    - A stopped Delta app: with no window open, the app's background
+      process was stopped with SIGTERM while a session synced. The footer
+      showed not connected at once, pi's next try started the app again
+      within a second, and about three seconds after the stop the footer
+      showed syncing. About five and a half seconds after the stop its
+      files were mounted again, and its next turn was recorded once.
   - On pi 1.9.1, on 2026-12-11, in a short run: a turn with a tool call,
     recorded once each and in order, and finished; the footer going from
     not connected through connecting to syncing (S12.1); resuming the
@@ -811,8 +879,8 @@ Against the real service, through pi, as of 2026-12-11:
     extensions, and the rest of the run, including the one subagent, had it
     loaded. The tool-call turn, the footer going to syncing and the first
     exit ran without it. No subagent was run without it. Everything else in
-    this list was checked on pi 1.8.0, and only the parts named in this
-    entry were done again on 1.9.1.
+    this list was checked on pi 1.8.0, and only the parts named in the two
+    entries on pi 1.9.1 were done again on 1.9.1.
   - Recording, resume, crash recovery, takeover, others' activity, pause,
     the session lock, `/reload`, `/new`, file sync, and exit times with and
     without syncing (S13.2).
@@ -857,28 +925,46 @@ Against the real service, through pi, as of 2026-12-11:
   and edit attribution work again (S6.2, S9.4, S12.1); only `thread append`
   failing (see section 16); and the warning that a thread may still be
   visible when an unshare fails before, at or after `thread unshare` (S8.5).
-  Real network loss, a stopped Delta app and a real sign-out weren't tried.
+  Network loss and a stopped Delta app were since tried against Delta
+  itself (above); a real sign-out wasn't (below).
 - **Checked only with a stand-in that holds `delta`'s answer back:** a
   sharing command that finds the session has continued in a new thread
   (S8.9). Against Delta the two would have to coincide by chance.
-- **Not yet checked:** the footer after an idle session's `thread append`
-  is running again, the message of a share that fails, and `/delta status`
-  not naming a teammate's turn while offline (all three fixed after the
-  runs on pi 1.8.0, and not tried in the run on 1.9.1); clearing the
-  streamed text of a run that failed, streamed thinking (S5.3); unsharing a
-  thread that was shared from the Delta app (it was shared with the `delta`
-  tool instead), unsharing where Delta has the thread but answers that it
-  isn't shared, the S8.5 warning when Delta hasn't finished uploading the
-  thread or when pi is shutting down; a wrapper given as `deltaBinary` in
-  `delta.json` (it was put on `PATH` as `delta`), stopping a wrapper's
-  processes when pi exits without shutting down, a wrapper in `dash`,
-  `zsh`, `ksh` or `mksh`; file sync being started again while the session
-  stays connected (S5.6); how long Delta takes to report whether a turn is
-  running in the thread once the watch has started, which decides how long
-  pi's exit waits for that report (S6.4); a session that has recorded
-  nothing of its own making its thread for a recorded subagent
-  (S11.13); and, on pi 1.9,
-  whatever the 1.9.1 entry above doesn't name.
+- **Not yet checked:**
+  - Clearing the streamed text of a run that failed (S5.3): on pi 1.9.1 a
+    reply stopped with Escape ends with its text, and a model error partway
+    through a reply wasn't tried.
+  - Unsharing a thread that was shared from the Delta app, which needs the
+    app's window and someone at the machine.
+  - Unsharing where Delta has the thread but answers that it isn't shared,
+    which the run couldn't produce.
+  - The S8.5 warning when Delta hasn't finished uploading the thread: a
+    session started offline makes no thread until it reconnects, and
+    uploads finished before any unshare.
+  - A wrapper in `mksh`, which wasn't installed.
+  - `/delta status` not naming a teammate's turn while offline: the run
+    had one account, so no teammate's turn was running. That
+    `/delta status` named none while offline, with records queued,
+    therefore shows nothing.
+  - A session that has recorded nothing of its own making its thread for a
+    recorded subagent (S11.13), left out because everything about
+    subagents was deferred for this run.
+  - A real sign-out: Delta's help shows that signing in again needs a
+    person at a browser, or the account's access token, which the run was
+    not to read.
+  - On pi 1.9: takeover, others' activity, recording again after a refusal
+    (S6.5), waiting for a teammate's turn (S6.6), continuing in a new
+    thread (S6.7), invitations (S8.6), subagents beyond the one of
+    2026-12-11 (section 11), and whatever else neither entry on pi 1.9.1
+    names. None of these was checked in the run of 2026-12-13, which did
+    again on 1.9.1 only what its entry above names; the kill and resume
+    there met no refusal, so S6.5 wasn't reached.
+- **Seen on 2026-12-13 and not described here:** `/delta unshare` in an
+  organization-mode session that had no thread yet (it had started
+  offline) said that the session had no thread, and the thread made once
+  it reconnected was private. While the Delta app's background process
+  wasn't running, the first `delta` command often failed as disconnected,
+  which Delta marked retryable, and one run straight after worked.
 - **Seen once and not explained:** attaching the checkout to the new thread
   of S6.7 failed straight after the thread was created (Delta answered that
   remote synchronization wasn't enabled). The session carried on without
