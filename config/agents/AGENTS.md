@@ -44,6 +44,9 @@ message, read `~/.agents/guidance/commits.md`.
 Before writing or changing code, its comments or its names, read
 `~/.agents/guidance/coding-standards.md`.
 
+Before writing or changing TypeScript, also read
+`~/.agents/guidance/typescript.md`.
+
 ## Tests
 
 Before writing or changing tests, or reading test results, read
