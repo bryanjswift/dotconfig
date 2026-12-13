@@ -23,6 +23,7 @@ tool's own `--help` output are fine to use.
 | ----------------------- | ------------------------------------------------------------------------------------------ |
 | `index.ts`              | Wiring only: pi events in, calls to the controller out.                                    |
 | `session.ts`            | The controller for one session: connecting, the thread, sending, sharing, pausing, status. |
+| `session-types.ts`      | The controller's public types: what it needs from pi, its options, timings and reports.    |
 | `connection.ts`         | Rules over a session's state: whether it may send, what it shows, whether exit waits.      |
 | `role.ts`               | What differs between a session's controller and a subagent's, asked wherever they differ.  |
 | `role-session.ts`       | That difference for a pi session's own controller.                                         |
