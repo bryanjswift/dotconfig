@@ -283,15 +283,15 @@ When requirements conflict, the earlier one wins.
   the organization's visibility, the waits between its tries included; the
   choice is saved all the same, and that creation isn't changed. `/delta share`
   with the organization or privately saves that visibility the same way, and
-  with people's addresses leaves the saved visibility as it was; it then tries
-  to create the thread (S8.4). A `/delta share` that ends with no thread reports
-  failure and keeps the saved visibility and the request to sync, so the session
-  may create the thread later without the command being run again; its message
-  says which visibility a thread the session creates from then on will have.
-  `/delta status` shows the visibility saved for new threads when the mode is
-  known and that visibility differs from the one the mode gives, and, while the
-  session has no thread, a thread creation that is under way, with the
-  visibility it asks for.
+  with people's addresses leaves the saved visibility as it was, before it goes
+  on as S8.4 says. A `/delta share` that ends with no thread reports failure and
+  keeps the saved visibility and the request to sync, so the session may create
+  the thread later without the command being run again; its message says which
+  visibility a thread the session creates from then on will have. `/delta
+  status` shows the visibility saved for new threads when the mode is known and
+  that visibility differs from the one the mode gives, and, while the session
+  has no thread, a thread creation that is under way, with the visibility it
+  asks for.
 
 ## 9. Pausing
 

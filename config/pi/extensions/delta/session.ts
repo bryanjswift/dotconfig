@@ -631,7 +631,7 @@ export class DeltaSession {
   private readonly sharing: ShareHost;
   /**
    * The visibility a thread creation under way asks for: set from before
-   * its first `thread create` until its last has returned, so also during
+   * its first `thread create` until its tries have ended, so also during
    * the waits between tries, which ask for the same visibility.
    */
   private creating: 'private' | 'organization' | undefined;
