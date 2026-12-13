@@ -32,13 +32,10 @@
 // so. Free-text or per-call values, such as the task's label or the tool
 // call's id, stay off the metrics: each distinct value is a new series.
 //
-// Every point also gets agento11y-pi's agento11y.tag.* attributes: the tags
-// AGENTO11Y_TAGS sets, and the user, repo and git.branch tags that
-// AGENTO11Y_AUTO_CODING_AGENT_TAGS (narrowed by its _NAMES setting) adds for
-// any key AGENTO11Y_TAGS doesn't set. Like agento11y-pi, this works them out
-// once, at the parent's `session_start`, from the process's working
-// directory, so a child in a worktree still reports the parent's repo and
-// branch.
+// Every point also gets agento11y-pi's agento11y.tag.* attributes (see
+// lib/agento11y-tags.ts), worked out once, at the parent's `session_start`,
+// from the process's working directory, so a child in a worktree still
+// reports the parent's repo and branch.
 //
 // The copied semantics come from agento11y-pi 0.28.0 (and its SDK). An update
 // can change them without breaking anything here; the pi-subagent-telemetry
@@ -54,10 +51,8 @@
 // by every child, and shuts down with the parent session. Children are
 // disposed without `session_shutdown`, so each child run ends with a flush.
 
-import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {realpathSync} from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import type {AssistantMessage} from '@earendil-works/pi-ai';
 import {
@@ -77,12 +72,8 @@ import {
   MeterProvider,
   PeriodicExportingMetricReader,
 } from '@opentelemetry/sdk-metrics';
-import {
-  isTrue,
-  loadSettings,
-  resolveOtlp,
-  type Settings,
-} from './lib/agento11y-settings.ts';
+import {loadSettings, resolveOtlp} from './lib/agento11y-settings.ts';
+import {resolveTags} from './lib/agento11y-tags.ts';
 import {
   claimDispatchTask,
   currentDispatch,
@@ -106,142 +97,6 @@ const TOKEN_BUCKETS = [
 const RUN_BUCKETS = [
   1, 2, 5, 10, 20, 30, 60, 120, 180, 300, 600, 900, 1200, 1800, 3600,
 ];
-
-// ── Tags, as agento11y-pi resolves them ─────────────────────────────────────
-
-const AUTO_TAGS = {user: 'user', repo: 'repo', branch: 'git.branch'} as const;
-type AutoTag = keyof typeof AUTO_TAGS;
-const MAX_AUTO_TAG_LENGTH = 128;
-
-function runGit(args: string[], cwd: string): string | undefined {
-  try {
-    const out = execFileSync('git', args, {
-      cwd,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      encoding: 'utf8',
-      timeout: 1_000,
-    }).trim();
-    return out || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function gitBranch(cwd: string): string | undefined {
-  const branch = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], cwd);
-  if (branch !== 'HEAD') return branch;
-  return runGit(['rev-parse', '--short=12', 'HEAD'], cwd);
-}
-
-const trimRepoName = (name: string) => name.replace(/\.git$/, '');
-const stripTrailingSlashes = (s: string) => s.replace(/\/+$/, '');
-
-function repoFromRemoteUrl(raw: string | undefined): string | undefined {
-  const url = (raw ?? '').trim();
-  if (!url) return undefined;
-  if (url.startsWith('file://')) {
-    return trimRepoName(
-      path.basename(stripTrailingSlashes(url.slice('file://'.length))),
-    );
-  }
-  let repoPath: string;
-  const scheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.exec(url);
-  const colon = url.indexOf(':');
-  const slash = url.indexOf('/');
-  if (scheme) {
-    const rest = url.slice(scheme[0].length);
-    const pathStart = rest.indexOf('/');
-    if (pathStart === -1) return undefined;
-    repoPath = rest.slice(pathStart + 1);
-  } else if (colon > 0 && (slash === -1 || colon < slash)) {
-    // scp-like: git@host:owner/repo.git
-    repoPath = url.slice(colon + 1);
-  } else {
-    return trimRepoName(path.basename(stripTrailingSlashes(url)));
-  }
-  repoPath = stripTrailingSlashes(repoPath).replace(/^\/+/, '');
-  return repoPath ? trimRepoName(repoPath) : undefined;
-}
-
-function repoFromGitDir(cwd: string): string | undefined {
-  const raw = runGit(['rev-parse', '--git-common-dir'], cwd);
-  if (!raw) return undefined;
-  const gitDir = path.isAbsolute(raw) ? raw : path.resolve(cwd, raw);
-  let base = path.basename(gitDir);
-  if (base === '.git') base = path.basename(path.dirname(gitDir));
-  base = trimRepoName(base);
-  return base && base !== '.' && base !== '/' ? base : undefined;
-}
-
-function gitRepo(cwd: string): string | undefined {
-  return (
-    repoFromRemoteUrl(runGit(['config', '--get', 'remote.origin.url'], cwd)) ??
-    repoFromGitDir(cwd)
-  );
-}
-
-function autoTagValue(
-  tag: AutoTag,
-  settings: Settings,
-  cwd: string,
-): string | undefined {
-  switch (tag) {
-    case 'user':
-      if (settings.get('USER_ID')) return settings.get('USER_ID');
-      try {
-        return os.userInfo().username;
-      } catch {
-        return undefined;
-      }
-    case 'repo':
-      return gitRepo(cwd);
-    case 'branch':
-      return gitBranch(cwd);
-  }
-}
-
-/** The automatic tags AGENTO11Y_AUTO_CODING_AGENT_TAGS and its _NAMES turn on. */
-function enabledAutoTags(settings: Settings): AutoTag[] {
-  if (!isTrue(settings.get('AUTO_CODING_AGENT_TAGS'))) return [];
-  const all = Object.keys(AUTO_TAGS) as AutoTag[];
-  const names = settings.get('AUTO_CODING_AGENT_TAGS_NAMES');
-  if (names === undefined) return all;
-  const chosen = new Set(
-    names.split(',').map((name) => name.trim().toLowerCase()),
-  );
-  return chosen.has('all') ? all : all.filter((tag) => chosen.has(tag));
-}
-
-/** AGENTO11Y_TAGS plus the automatic tags, as agento11y.tag.* attributes. */
-function resolveTags(settings: Settings, cwd: string): Attributes {
-  const tags: Record<string, string> = {};
-  // Explicit tags: the SDK keeps a pair with an empty value; the automatic
-  // tags skip only keys with a value.
-  const explicitKeys = new Set<string>();
-  for (const part of (settings.get('TAGS') ?? '').split(',')) {
-    const eq = part.indexOf('=');
-    if (eq <= 0) continue;
-    const key = part.slice(0, eq).trim();
-    const value = part.slice(eq + 1).trim();
-    if (!key) continue;
-    tags[key] = value;
-    if (value) explicitKeys.add(key);
-  }
-  for (const tag of enabledAutoTags(settings)) {
-    const key = AUTO_TAGS[tag];
-    if (explicitKeys.has(key)) continue;
-    const value = Array.from((autoTagValue(tag, settings, cwd) ?? '').trim())
-      .slice(0, MAX_AUTO_TAG_LENGTH)
-      .join('');
-    if (value) tags[key] = value;
-  }
-  return Object.fromEntries(
-    Object.entries(tags)
-      .map(([key, value]) => [key.trim(), value.trim()] as const)
-      .filter(([key]) => key)
-      .map(([key, value]) => [`agento11y.tag.${key}`, value]),
-  );
-}
 
 // ── Pipeline ────────────────────────────────────────────────────────────────
 
