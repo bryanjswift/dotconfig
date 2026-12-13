@@ -45,14 +45,9 @@ and the details stay in `SKILL.md`. It holds:
 
 ## Where a skill lives
 
-- `config/agents/skills` holds skills shared across harnesses, including any
-  skill that targets T3 Code, whose agents load skills from there. A shared
-  skill is active once it's linked as the
-  [README](../../README.md#coding-agents) describes; link it
-  when its edits are done.
-- `config/pi/skills` holds skills that only pi runs (see
-  [`config/pi/README.md`](../../config/pi/README.md#skills)).
-- `.agents/skills` holds skills for working in this repository only.
+An adapted skill goes where any other skill would; "Where a skill lives" in
+[`agent-guidance.md`](agent-guidance.md#where-a-skill-lives) says which folder
+that is.
 
 ## Harness reference
 

@@ -3,6 +3,11 @@
 Before writing or changing code, its comments or its names, read
 `CODING_STANDARDS.md`.
 
+# Agent guidance
+
+Before writing or changing agent guidance or a skill, read
+`docs/agents/agent-guidance.md`.
+
 # Adapted skills
 
 Before adapting a skill from another repository, read

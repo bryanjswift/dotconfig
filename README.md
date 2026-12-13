@@ -239,14 +239,11 @@ reads `config.env`. Claude Code reads it too, through the
 
 ### Skills for working in this repository
 
-Skills that agents use when working in this repository live in
-`.agents/skills/`, separate from the shared skills in
-`config/agents/skills`. `pi-subagents-maintenance`, `pi-subagent-telemetry` and
-`update-adapted-skills` belong to this repository and are committed. The
-rest come from other repositories through the
-[`skills`](https://skills.sh) CLI: `skills-lock.json` lists them and pins
-each one to a source commit and content hash, and the installed copies
-are gitignored.
+This repository's own skills are committed (see [where a skill
+lives](docs/agents/agent-guidance.md#where-a-skill-lives)). The
+[`skills`](https://skills.sh) CLI installs the others from `skills-lock.json`,
+which pins each to a source commit and content hash. The installed copies are
+gitignored.
 
     # restore every skill in skills-lock.json
     npx skills install
