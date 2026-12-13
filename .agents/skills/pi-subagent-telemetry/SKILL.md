@@ -1,6 +1,6 @@
 ---
 name: pi-subagent-telemetry
-description: Keep config/pi's subagent-telemetry.ts matching @grafana/agento11y-pi, so subagents' OpenTelemetry metrics add up with pi's own. Use when updating @grafana/agento11y-pi, pi or @nicknisi/pi-subagents; when subagent metrics in Grafana are missing or differ from the parent session's; or when changing subagent-telemetry.ts or the dispatch context it reads.
+description: Keep config/pi's subagent-telemetry.ts matching @grafana/agento11y-pi, so subagents' OpenTelemetry metrics add up with pi's own. Use when updating @grafana/agento11y-pi, pi or @nicknisi/pi-subagents; when subagent metrics in Grafana are missing or differ from the parent session's; or when changing subagent-telemetry.ts, the lib/agento11y-*.ts files it sends through, or the dispatch context it reads.
 ---
 
 # Keeping subagent telemetry matched to agento11y-pi
@@ -9,6 +9,13 @@ description: Keep config/pi's subagent-telemetry.ts matching @grafana/agento11y-
 the session it's loaded into. Subagents from `@nicknisi/pi-subagents` run as
 separate sessions in the same process without it, so
 `config/pi/extensions/subagent-telemetry.ts` records their metrics instead.
+It sends them through `config/pi/extensions/lib/agento11y-settings.ts`,
+`agento11y-tags.ts` and `agento11y-pipeline.ts`, which copy how agento11y-pi
+reads its settings, works out its tags and builds its resource, scope and
+exporter, and which any extension in that folder can use to send metrics of
+its own to the same place. A change to those files can change what every
+extension that uses them sends, which is why the replay check under Checking is
+run after one.
 `config/pi/extensions/subagents.ts` runs each `dispatch` call inside
 `config/pi/extensions/lib/dispatch-context.ts`, which tells each child the
 task that started it.
@@ -17,14 +24,26 @@ Paths are relative to the repository root.
 
 ## Derive from agento11y-pi as installed
 
-The current `subagent-telemetry.ts` was written against agento11y-pi 0.28.0.
-Treat it as one past answer, possibly stale, never as the reference. The
+The current `subagent-telemetry.ts` and `lib/agento11y-*.ts` were written
+against the agento11y-pi version their header comments name. Treat them as
+one past answer, possibly stale, never as the reference. The
 reference is what the installed agento11y-pi does now: read its code and work
 out, from first principles, every metric it records, and when, how and with
 what. Then make the extension meet the objectives below for that behaviour,
-restructuring or rewriting it as freely as the new behaviour calls for. Its
-header comment should describe the result, including the agento11y-pi
-version it was matched against.
+restructuring or rewriting them as freely as the new behaviour calls for. Their
+comments should describe the result: each file's header comment names the
+agento11y-pi version it was matched against, and the doc comments on its
+exports say what they do. What each file copies:
+
+- `lib/agento11y-settings.ts`: where settings are read from and their
+  precedence, local mode, and when metrics are exported at all (objective 4).
+- `lib/agento11y-tags.ts`: the `agento11y.tag.*` attributes and when they are
+  worked out (objective 1).
+- `lib/agento11y-pipeline.ts`: the resource, scope, export interval and the
+  agent name and version attributes (objectives 1 and 4).
+- `subagent-telemetry.ts`: the metric names, units, buckets and attributes,
+  and the error categories (objective 1), and everything about subagents
+  (objectives 2, 3, 5 and 6).
 
 ## Objectives
 
@@ -93,6 +112,36 @@ only when it comes from something the children didn't do in this run, such
 as a skill load. Cover what the run doesn't exercise, such as error and
 aborted outcomes, `origin=other`, and any new agento11y-pi behaviour, by
 reading the code paths or by extending the script's tasks.
+
+To compare what `subagent-telemetry.ts` sends, after a change to it or to the
+`lib/` files it uses, with what it sent before, with no model, pi or network:
+
+```sh
+node .agents/skills/pi-subagent-telemetry/scripts/replay-metrics.mjs --baseline <rev>
+```
+
+It loads the extension from `<rev>` (default `HEAD`) and from the working
+tree through pi's own extension loader, plays the same events through both
+with a faked clock, and compares what a receiver on `127.0.0.1` got for each of
+a list of settings cases (`--list`; cloud and local mode, `AGENTO11Y_*` and
+`SIGIL_*` names, `config.env` against the environment, tags, a session
+replaced and reloaded). The environment is empty apart from made-up settings,
+and the local-mode cases call a stub, never `agento11y`. It exits 0 when
+nothing differs, 1 with a diff of the first differences and 2 when it can't
+tell.
+
+What it observes: the requests that the flush at each child run's end, one
+call of the export interval's own callback, and the shutdown send (path,
+headers, and every metric point with timestamps masked), which receiver got
+them and at which step, the calls local mode makes to its stub, and which
+long timers the pipeline registers with what delay. It does not let the 15 s
+timer run, so how the interval fires on its own is not observed, only what its
+callback does when called. A body that isn't JSON makes a case inconclusive,
+and so do a baseline that sent nothing where its settings call for requests
+and a `--baseline` whose `config/pi/extensions` is the same as the working
+tree's (the default `HEAD` on a clean checkout compares nothing). It compares
+two revisions of this repository, so it can't tell whether the extension still
+matches agento11y-pi; `compare-metrics.mjs` does that.
 
 You're done when `npm run check` passes, the script reports no differences
 (or only differences you've explained as above), and you've checked every

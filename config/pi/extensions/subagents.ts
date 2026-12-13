@@ -2,9 +2,9 @@
 // every subagent runs this package's guardrails, require-gpg-unlocked.ts and
 // pi-automode, plus pi-exa's web tools when the parent has them.
 //
-// The package starts children with no extensions. A local patch (see
-// ../patches/README.md) adds an operator-set `extensionPaths` option, which is
-// resolved again for every spawn and every resumed run:
+// The package starts children with no extensions unless it's given an
+// `extensionPaths` list. This extension passes a function, which the package
+// calls again for every spawn and every resumed run:
 //
 // - require-gpg-unlocked.ts is found next to this file.
 // - pi-automode is found through the file the parent loaded it from, the
@@ -13,11 +13,14 @@
 // - pi-exa is found the same way, through the source of its `deep_search_exa`
 //   tool, the one tool it registers whatever its MCP server returns.
 //
-// The guardrails fail closed. If the patch isn't applied, this extension
-// throws at load and `dispatch` doesn't exist, rather than running children
-// without guardrails. If either guardrail can't be found when a child starts,
-// that child doesn't start. pi-exa isn't a guardrail: without it, children
-// start without web tools.
+// The guardrails fail closed. Versions of the package before 0.9.0 ignore
+// `extensionPaths`, so if an older one is installed, this extension throws at
+// load and `dispatch` doesn't exist, rather than running children without
+// guardrails. If either guardrail can't be found when a child starts, that
+// child doesn't start. pi-exa isn't a guardrail: if the parent doesn't have
+// it, children start without web tools. The package also refuses to start a
+// child when any listed extension fails to load, so a broken pi-exa stops
+// every child.
 //
 // A child sees pi-exa's tools only when its `dispatch` tool list names them.
 // pi-exa applies its own settings (pi-exa.json, such as `/exa-disable` or
@@ -43,7 +46,7 @@
 // prompt rules and the refusal, with what children get here; it only changes
 // text, not how `dispatch` behaves. A passage the package no longer contains
 // is left as it is, without an error, so after a package update the
-// pi-subagents-patch skill's check-dispatch-text.mjs checks every `from`
+// pi-subagents-maintenance skill's check-dispatch-text.mjs checks every `from`
 // against the package.
 //
 // Every `dispatch` call also runs inside runInDispatch() from
@@ -78,7 +81,7 @@
 //
 // Neither kind of rule covers `bash`, whose commands go to the classifier.
 
-import {existsSync, mkdirSync, realpathSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, realpathSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -88,8 +91,37 @@ import {runInDispatch} from './lib/dispatch-context.ts';
 
 const here = path.dirname(realpathSync(fileURLToPath(import.meta.url)));
 const gpgCheck = path.join(here, 'require-gpg-unlocked.ts');
+const packageJson = path.join(
+  here,
+  '..',
+  'node_modules',
+  '@nicknisi',
+  'pi-subagents',
+  'package.json',
+);
+// The first version of the package with the `extensionPaths` option.
+const EXTENSION_PATHS_VERSION = [0, 9, 0];
 const AUTOMODE_TOOL = 'automode_inspect';
 const EXA_TOOL = 'deep_search_exa';
+
+function installedVersion(): string {
+  const {version} = JSON.parse(readFileSync(packageJson, 'utf8')) as {
+    version?: unknown;
+  };
+  return typeof version === 'string' ? version : 'unknown';
+}
+
+// Compares major.minor.patch. A version that doesn't parse fails, so an
+// unreadable version keeps `dispatch` off.
+function atLeast(version: string, minimum: number[]): boolean {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (!match) return false;
+  for (let i = 0; i < minimum.length; i++) {
+    const part = Number(match[i + 1]);
+    if (part !== minimum[i]) return part > minimum[i];
+  }
+  return true;
+}
 
 function toolSource(pi: ExtensionAPI, name: string): string | undefined {
   const source = pi.getAllTools().find((tool) => tool.name === name)
@@ -123,7 +155,7 @@ type Rewrite = {from: string; to: string};
 
 // Each `from` is exact text from the package's `dispatch` tool, with the
 // description's source lines joined by single spaces.
-// Exported for the pi-subagents-patch skill's check-dispatch-text.mjs.
+// Exported for the pi-subagents-maintenance skill's check-dispatch-text.mjs.
 export const DISPATCH_TEXT: {
   description: Rewrite[];
   promptGuidelines: Rewrite[];
@@ -228,10 +260,11 @@ function withDispatchText(pi: ExtensionAPI): ExtensionAPI {
 }
 
 export default function (pi: ExtensionAPI) {
-  if (piSubagents.OPERATOR_EXTENSION_PATHS_PATCH !== 1) {
+  const version = installedVersion();
+  if (!atLeast(version, EXTENSION_PATHS_VERSION)) {
     throw new Error(
-      '@nicknisi/pi-subagents is missing the extensionPaths patch, so its subagents would run ' +
-        'without guardrails. Run `npm ci` in config/pi; see patches/README.md there.',
+      `@nicknisi/pi-subagents ${version} ignores extensionPaths, so its subagents would run ` +
+        `without guardrails. It needs ${EXTENSION_PATHS_VERSION.join('.')} or later: run \`npm ci\` in config/pi.`,
     );
   }
   process.env.PI_SUBAGENTS_DIR ??= path.join(

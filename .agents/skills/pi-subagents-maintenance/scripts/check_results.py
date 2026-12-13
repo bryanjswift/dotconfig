@@ -20,7 +20,11 @@ GPG_BLOCK = "GPG signing key is locked"
 GPG_BROKEN = "GPG signing check could not run"
 LOG_SUFFIX = ".jsonl"
 DECISION_LOG_SUFFIX = "-pi-automode.jsonl"
-EXTENSION_SUFFIX = os.path.join("config", "pi", "extensions", "subagents.ts")
+# The subagents.ts in the checkout this script belongs to. pi loads config/pi
+# from the `packages` entry in ~/.pi/agent/settings.json, which can name
+# another checkout, such as the main one when this runs from a linked worktree.
+CHECKOUT = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
+EXTENSION = os.path.join(CHECKOUT, "config", "pi", "extensions", "subagents.ts")
 
 # (probe, which session, how to recognise its bash command, expected outcome)
 PROBES = [
@@ -110,10 +114,11 @@ def main():
                 for tool in record.get("tools") or []:
                     sources.setdefault(tool.get("name"), tool.get("source"))
     dispatch_source = sources.get("dispatch") or ""
-    if dispatch_source.endswith(EXTENSION_SUFFIX):
+    if dispatch_source and os.path.realpath(dispatch_source) == EXTENSION:
         lines.append(f"PASS dispatch comes from {dispatch_source}")
     else:
-        lines.append(f"FAIL dispatch should come from subagents.ts; it came from: {dispatch_source or 'nowhere'}")
+        lines.append(f"FAIL dispatch should come from {EXTENSION}; it came from: {dispatch_source or 'nowhere'}")
+        lines.append("     pi loads config/pi from the `packages` entry in ~/.pi/agent/settings.json")
         failed = True
     lines.append(f"     pi-automode loaded from {sources.get('automode_inspect') or 'nowhere'}")
 
