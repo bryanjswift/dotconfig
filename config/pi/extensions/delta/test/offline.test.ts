@@ -849,6 +849,7 @@ describe('a failure that needs the user, after one that could pass', () => {
             calls,
           );
           fake.script({signedOut: true});
+          const before = Date.now();
           await share();
           await waitFor(
             () => session.status().connection === 'signed_out',
@@ -861,12 +862,14 @@ describe('a failure that needs the user, after one that could pass', () => {
           assert.equal(armed.cleared, true, 'the armed try was not called off');
           assert.equal(armed.entered, false, 'the armed try ran');
           assert.equal(s.reconnect.timer, undefined);
-          // The signed-out wait, set when it was found: no later than that
-          // wait from now, so earlier than the armed try's time.
+          // The signed-out wait, set when it was found: that wait from a
+          // moment between asking to share and now, so earlier than the
+          // armed try's time.
           const at = s.reconnect.at as number;
           assert.ok(
-            at <= now + timing.reconnectDelayMs,
-            `the time to connect from: ${at}, now ${now}`,
+            at >= before + timing.reconnectDelayMs &&
+              at <= now + timing.reconnectDelayMs,
+            `the time to connect from: ${at}, between ${before} and ${now}`,
           );
           assert.ok(at < armedAt, `${at} not before the armed ${armedAt}`);
           assert.equal(s.connectQueued, false);
@@ -889,6 +892,7 @@ describe('a failure that needs the user, after one that could pass', () => {
           // `delta` can't be run from here on, as while it is replaced.
           chmodSync(fake.binary, 0o644);
           try {
+            const before = Date.now();
             await share();
             await waitFor(
               () => s.conn === 'not_installed',
@@ -903,11 +907,13 @@ describe('a failure that needs the user, after one that could pass', () => {
             assert.equal(armed.entered, false, 'the armed try ran');
             assert.equal(s.reconnect.timer, handle);
             // New triggers wait the launch failure's wait from when it was
-            // found, which is earlier than the armed try's time.
+            // found, a moment between asking to share and now, which is
+            // earlier than the armed try's time.
             const at = s.reconnect.at as number;
             assert.ok(
-              at <= now + timing.reconnectDelayMs * 10,
-              `the time to connect from: ${at}, now ${now}`,
+              at >= before + timing.reconnectDelayMs * 10 &&
+                at <= now + timing.reconnectDelayMs * 10,
+              `the time to connect from: ${at}, between ${before} and ${now}`,
             );
             assert.ok(at < armedAt, `${at} not before the armed ${armedAt}`);
           } finally {

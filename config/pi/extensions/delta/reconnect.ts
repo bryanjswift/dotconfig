@@ -9,8 +9,8 @@
 // triggers wait a time while a try already armed stays armed; or it tries
 // again by itself later. Deciding to wait for a time or for the user calls
 // off a try an earlier failure armed. `maybeConnect` reads the time; a
-// connection started any other way doesn't. Rules about the connection that read nothing else stay in
-// `connection.ts`; this holds a timer.
+// connection started any other way doesn't. Rules about the connection
+// that read nothing else stay in `connection.ts`; this holds a timer.
 
 import {backoff, type SenderTiming} from './sender.ts';
 import type {Timing} from './session-types.ts';
@@ -40,10 +40,10 @@ export class ReconnectSchedule {
   at = 0;
   /**
    * The try to reconnect armed by `retryLater`. `notBefore` and
-   * `untilAsked` call it off and forget the handle, `mayConnectNow` and
-   * `triggersWait` leave it; `resumed` and `cancel`
-   * clear it without forgetting the handle, so a handle here doesn't mean
-   * a try is still to come.
+   * `untilAsked` call it off and forget the handle; `mayConnectNow` and
+   * `triggersWait` leave it; `resumed` and `cancel` clear it without
+   * forgetting the handle, so a handle here doesn't mean a try is still to
+   * come.
    */
   timer: ReturnType<typeof setTimeout> | undefined;
   /** Tries to reconnect since the connection was last stable. */
