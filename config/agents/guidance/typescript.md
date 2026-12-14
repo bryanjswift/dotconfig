@@ -1,8 +1,6 @@
 # TypeScript
 
-What applies to TypeScript alone. The rules for every language are in
-[`coding-standards.md`](coding-standards.md) and
-[`testing.md`](testing.md).
+See also [coding standards](coding-standards.md) and [testing](testing.md).
 
 ## Type assertions
 

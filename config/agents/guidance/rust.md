@@ -1,7 +1,6 @@
 # Rust
 
-What applies to Rust alone. The rules for every language are in
-[`coding-standards.md`](coding-standards.md) and [`testing.md`](testing.md).
+See also [coding standards](coding-standards.md) and [testing](testing.md).
 
 ## Skills
 
@@ -20,9 +19,6 @@ one. Pass `--no-fail-fast` to `cargo test`, so one run shows the failures in
 every test file rather than stopping after the first that fails.
 
 ## How the general rules apply
-
-Every general rule applies to Rust, keeping side effects apart included. These
-are the ones whose Rust form isn't obvious.
 
 - **Documenting:** doc blocks are `///` comments, on private items too. A
   field of an enum variant is a field.
