@@ -34,7 +34,10 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "recommended"
+      "preset": "recommended",
+      "nursery": {
+        "useExhaustiveSwitchCases": "error"
+      }
     }
   },
   "javascript": {
