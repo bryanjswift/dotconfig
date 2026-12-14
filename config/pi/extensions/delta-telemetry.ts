@@ -6,9 +6,8 @@
 // and fixed words, to the event bus pi shares among a session's extensions
 // (`pi.events`), on CHANNEL. This extension listens there and turns the
 // entries it reads into the `pi.delta.*` metrics in METRICS. It imports
-// nothing of the Delta extension: the entries' types and fields are read as
-// the Delta extension documents them (its README's "Diagnostic log" and its
-// SPEC.md, S12.5 to S12.8).
+// nothing of the Delta extension. See delta/SPEC.md, section 11, for the
+// diagnostic log and delta/DIAGNOSTICS.md for the events and their fields.
 //
 // Left out: `mode` entries (configuration, not behaviour; pi.delta.entries
 // counts them), which entry types a `log` rotation is, the append process's
@@ -41,11 +40,10 @@
 //
 // The listener trusts an entry to be a plain object, and defends only
 // against fields of the wrong shape and errors thrown while reading it: it
-// catches everything, since S12.7 has the Delta extension stop giving
-// entries to the bus once giving one throws. It only converts and queues;
-// starting the pipeline, which can run `git` for the tags and `agento11y`
-// in local mode, happens after it has returned. Exporting failures stay
-// silent.
+// catches everything so a bad entry can't interrupt the publisher. The
+// listener only converts and queues. The pipeline starts after the listener
+// returns because startup can run `git` for the tags and `agento11y` in
+// local mode. Exporting failures stay silent.
 //
 // State lives in the factory's closure, not in this module, because pi runs
 // the same factory again after `/new` and `/resume` (see the pipeline's
@@ -138,8 +136,7 @@ const METRICS = {
     unit: '{change}',
     description: "Changes of a Delta controller's own connection state.",
   },
-  // The wait the log noted, which S12.8 says can be longer than the session
-  // waited.
+  // The planned delay, not the elapsed wait (delta/DIAGNOSTICS.md, retry).
   retry: {
     name: 'pi.delta.retry.wait',
     kind: 'histogram',
@@ -161,9 +158,8 @@ const METRICS = {
     description: 'Duration of one-shot delta commands.',
     buckets: SECONDS,
   },
-  // A histogram of the counts the entries carried, not a gauge: the log
-  // notes the count only with an entry written for another reason (S12.5),
-  // so the last count seen need not be the current one.
+  // A histogram, not a gauge: queued is a snapshot at the time of an
+  // event, not necessarily the current count (delta/DIAGNOSTICS.md, state).
   queued: {
     name: 'pi.delta.records.queued',
     kind: 'histogram',
@@ -918,8 +914,7 @@ export default function (pi: ExtensionAPI) {
         });
       }
     } catch {
-      // S12.7: an entry that throws here would stop the Delta extension
-      // giving any more.
+      // Keep listener failures from reaching the publisher.
     }
   };
 
