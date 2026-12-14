@@ -70,11 +70,15 @@ List Python versions available with `pyenv install -l`.
 [shfmt](https://github.com/mvdan/sh) before each commit, and type-checks
 `config/pi` when a staged change there adds, changes or deletes a TypeScript
 or JSON file. It only reports problems, and it skips a tool that isn't
-installed, with a message. Git runs it once this clone points at
-`.githooks`:
+installed, with a message. Biome is the version `package.json` pins, and
+Node.js and npm the versions `.prototools` pins for
+[proto](https://moonrepo.dev/proto). Git runs the hook once this clone points
+at `.githooks`:
 
-    brew install biome shellcheck shfmt
+    brew install shellcheck shfmt
     cd ~/Documents/code/dotconfig
+    proto install
+    npm ci
     git config core.hooksPath .githooks
 
 ## bash_login

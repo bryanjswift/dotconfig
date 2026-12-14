@@ -21,9 +21,11 @@
 #   NODE_MAJOR (default 26) in /usr/local, or ~/.local when that isn't
 #   writable. On Linux that build needs libatomic, which is installed when
 #   it's missing.
-# - pi, at the version config/pi pins in devDependencies, and Biome, at the
-#   version biome.json's $schema names, with `npm install -g`. When npm's
-#   global prefix isn't writable they go in ~/.local instead.
+# - pi, at the version config/pi pins in devDependencies, with
+#   `npm install -g`. When npm's global prefix isn't writable it goes in
+#   ~/.local instead.
+# - The root's dependencies (`npm ci`), which include the Biome that the
+#   pre-commit hook runs, at the version package.json pins.
 # - config/pi's dependencies (`npm ci`, which also applies its patches), and
 #   config/pi registered as a pi package (`pi install`).
 # - Links into ~/.agents for the shared AGENTS.md and guidance directory.
@@ -400,7 +402,7 @@ ensure_node() {
     return 1
   fi
   info "node $(node --version), npm $(npm --version)"
-  warn_if_shadowed node "this Node.js, pi and Biome"
+  warn_if_shadowed node "this Node.js and pi"
   return 0
 }
 
@@ -485,22 +487,10 @@ install_pi() {
     || fail "couldn't install pi $want"
 }
 
-install_biome() {
-  step "Biome"
-  local want
-  want=$(sed -n 's#.*biomejs.dev/schemas/\([0-9.]*\)/schema.json.*#\1#p' \
-    "$repo/biome.json")
-  if [ -z "$want" ]; then
-    fail "biome.json's \$schema doesn't name a Biome version"
-    return
-  fi
-  prefer_local_bin biome
-  if have biome && biome --version 2>/dev/null | grep -q "$want"; then
-    info "biome $want"
-    warn_if_shadowed biome "Biome $want"
-    return
-  fi
-  npm_global biome "@biomejs/biome@$want" || fail "couldn't install Biome $want"
+install_root_dependencies() {
+  step "Root dependencies"
+  (cd "$repo" && npm ci --no-fund --no-audit) \
+    || fail "npm ci failed at the repository root; the pre-commit hook will skip Biome"
 }
 
 install_pi_package() {
@@ -598,7 +588,7 @@ if ! ensure_node; then
   exit 1
 fi
 install_pi
-install_biome
+install_root_dependencies
 install_pi_package
 trust_project
 link_pi_config
@@ -609,13 +599,18 @@ configure_git_hooks
 check_pi_package
 
 step "Summary"
-for cmd in node npm pi biome shellcheck shfmt jq gpg; do
+for cmd in node npm pi shellcheck shfmt jq gpg; do
   if have "$cmd"; then
     info "$cmd: $(command -v "$cmd")"
   else
     info "$cmd: missing"
   fi
 done
+if [ -x "$repo/node_modules/.bin/biome" ]; then
+  info "biome: $repo/node_modules/.bin/biome"
+else
+  info "biome: missing"
+fi
 if ((${#failed_steps[@]} > 0)); then
   printf '\nsetup: %d step(s) failed:\n' "${#failed_steps[@]}" >&2
   printf '  - %s\n' "${failed_steps[@]}" >&2

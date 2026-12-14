@@ -1,0 +1,7 @@
+{
+  "name": "dotconfig",
+  "private": true,
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10"
+  }
+}

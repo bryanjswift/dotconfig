@@ -5,7 +5,8 @@
 #
 #   git config core.hooksPath .githooks
 #
-# - Biome checks the file types biome.json selects.
+# - Biome checks the file types biome.json selects. It's the version
+#   package.json pins, which `npm ci` installs at the root.
 # - ShellCheck and shfmt check shell scripts: *.sh, *.bash, the sourced
 #   *.bashrc fragments and bash_login, and any file with a sh, bash, dash or
 #   ksh shebang. Files without a shebang are checked as bash. ShellCheck
@@ -31,13 +32,14 @@ skip() {
 }
 
 # Biome finds the staged files itself and applies biome.json's includes.
-if command -v biome >/dev/null 2>&1; then
-  if ! biome check --staged --no-errors-on-unmatched; then
-    printf 'pre-commit: fix with: biome check --write --staged, then stage the changes.\n' >&2
+biome=node_modules/.bin/biome
+if [[ -x $biome ]]; then
+  if ! "$biome" check --staged --no-errors-on-unmatched; then
+    printf 'pre-commit: fix with: %s check --write --staged, then stage the changes.\n' "$biome" >&2
     status=1
   fi
 else
-  skip biome
+  printf 'pre-commit: the pinned Biome is not installed, so it was skipped. Install it with: npm ci\n' >&2
 fi
 
 shell_files=()

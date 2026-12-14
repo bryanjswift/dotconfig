@@ -11,6 +11,9 @@
 /AGENTS.local.md
 /CLAUDE.local.md
 
+# Dependencies package.json installs, such as the pinned Biome.
+/node_modules/
+
 # pi's MCP servers for this project, which name a personal Grafana stack.
 /.pi/mcp.json
 
