@@ -12,6 +12,8 @@ import {isTrue, type Settings} from './agento11y-settings.ts';
 
 const AUTO_TAGS = {user: 'user', repo: 'repo', branch: 'git.branch'} as const;
 type AutoTag = keyof typeof AUTO_TAGS;
+const isAutoTag = (name: string): name is AutoTag =>
+  Object.hasOwn(AUTO_TAGS, name);
 const MAX_AUTO_TAG_LENGTH = 128;
 
 function runGit(args: string[], cwd: string): string | undefined {
@@ -104,7 +106,7 @@ function autoTagValue(
 /** The automatic tags AGENTO11Y_AUTO_CODING_AGENT_TAGS and its _NAMES turn on. */
 function enabledAutoTags(settings: Settings): AutoTag[] {
   if (!isTrue(settings.get('AUTO_CODING_AGENT_TAGS'))) return [];
-  const all = Object.keys(AUTO_TAGS) as AutoTag[];
+  const all = Object.keys(AUTO_TAGS).filter(isAutoTag);
   const names = settings.get('AUTO_CODING_AGENT_TAGS_NAMES');
   if (names === undefined) return all;
   const chosen = new Set(

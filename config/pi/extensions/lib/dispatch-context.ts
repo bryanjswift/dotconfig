@@ -15,6 +15,7 @@
 // comes before expansion.
 
 import {AsyncLocalStorage} from 'node:async_hooks';
+import {isRecord} from './is-record.ts';
 
 /** The fields of one `dispatch` task that its child reads. */
 export interface DispatchTask {
@@ -32,28 +33,27 @@ export interface DispatchCall {
 const STORAGE = Symbol.for('dotconfig/pi/dispatch-context');
 
 function storage(): AsyncLocalStorage<DispatchCall> {
-  const g = globalThis as {[STORAGE]?: AsyncLocalStorage<DispatchCall>};
-  g[STORAGE] ??= new AsyncLocalStorage<DispatchCall>();
-  return g[STORAGE];
+  const existing: unknown = Reflect.get(globalThis, STORAGE);
+  if (existing instanceof AsyncLocalStorage) return existing;
+  const created = new AsyncLocalStorage<DispatchCall>();
+  Reflect.set(globalThis, STORAGE, created);
+  return created;
 }
 
 function toTask(value: unknown): DispatchTask {
-  const raw = (value && typeof value === 'object' ? value : {}) as Record<
-    string,
-    unknown
-  >;
+  if (!isRecord(value)) return {task: ''};
   return {
-    task: typeof raw.task === 'string' ? raw.task : '',
-    ...(typeof raw.profile === 'string' ? {profile: raw.profile} : {}),
-    ...(typeof raw.background === 'boolean'
-      ? {background: raw.background}
+    task: typeof value.task === 'string' ? value.task : '',
+    ...(typeof value.profile === 'string' ? {profile: value.profile} : {}),
+    ...(typeof value.background === 'boolean'
+      ? {background: value.background}
       : {}),
   };
 }
 
 /** Runs `fn`, one `dispatch` call's execution, with `params` as its call. */
 export function runInDispatch<T>(params: unknown, fn: () => T): T {
-  const tasks = (params as {tasks?: unknown} | undefined)?.tasks;
+  const tasks = isRecord(params) ? params.tasks : undefined;
   const call: DispatchCall = {
     tasks: Array.isArray(tasks) ? tasks.map(toTask) : [],
     claimed: new Set(),

@@ -66,6 +66,7 @@ import {
   currentDispatch,
   type DispatchTask,
 } from './lib/dispatch-context.ts';
+import {isRecord} from './lib/is-record.ts';
 
 const CHILD_EXTENSION = 'dotconfig-subagent-telemetry';
 
@@ -182,7 +183,7 @@ function subagentAttributes(
 }
 
 function isAssistant(message: unknown): message is AssistantMessage {
-  return (message as {role?: unknown} | undefined)?.role === 'assistant';
+  return isRecord(message) && message.role === 'assistant';
 }
 
 function modelAttributes(message: AssistantMessage | undefined): Attributes {

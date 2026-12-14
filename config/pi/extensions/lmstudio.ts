@@ -27,16 +27,32 @@ import type {
   ExtensionAPI,
   ProviderModelConfig,
 } from '@earendil-works/pi-coding-agent';
+import {isRecord} from './lib/is-record.ts';
 
 const PROVIDER_ID = 'lmstudio';
 const SERVER_URL = 'http://ncase.home.arpa:1234';
 /** The server answers in tens of milliseconds; this bounds startup when it's off. */
 const STARTUP_TIMEOUT_MS = 1_000;
 
-type ReasoningOption = 'off' | 'on' | 'low' | 'medium' | 'high' | 'xhigh';
+const REASONING_OPTIONS = [
+  'off',
+  'on',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+] as const;
+type ReasoningOption = (typeof REASONING_OPTIONS)[number];
+const isReasoningOption = (value: unknown): value is ReasoningOption =>
+  REASONING_OPTIONS.some((option) => option === value);
+
+const MODEL_TYPES = ['llm', 'embedding', 'decision'] as const;
+type ModelType = (typeof MODEL_TYPES)[number];
+const isModelType = (value: unknown): value is ModelType =>
+  MODEL_TYPES.some((type) => type === value);
 
 interface LmStudioModel {
-  type: 'llm' | 'embedding' | 'decision';
+  type: ModelType;
   key: string;
   display_name: string;
   loaded_instances: Array<{
@@ -47,6 +63,66 @@ interface LmStudioModel {
     vision?: boolean;
     reasoning?: {allowed_options: ReasoningOption[]};
   };
+}
+
+type LoadedInstance = LmStudioModel['loaded_instances'][number];
+
+/** The loaded instance `value` describes, as a list of none or one. */
+function toLoadedInstances(value: unknown): LoadedInstance[] {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'string' ||
+    !isRecord(value.config) ||
+    typeof value.config.context_length !== 'number'
+  ) {
+    return [];
+  }
+  return [
+    {id: value.id, config: {context_length: value.config.context_length}},
+  ];
+}
+
+/** The capabilities `value` describes; reasoning options LM Studio adds later are left out. */
+function toCapabilities(value: unknown): LmStudioModel['capabilities'] {
+  if (!isRecord(value)) return undefined;
+  const reasoning = value.reasoning;
+  return {
+    ...(typeof value.vision === 'boolean' ? {vision: value.vision} : {}),
+    ...(isRecord(reasoning) && Array.isArray(reasoning.allowed_options)
+      ? {
+          reasoning: {
+            allowed_options:
+              reasoning.allowed_options.filter(isReasoningOption),
+          },
+        }
+      : {}),
+  };
+}
+
+/**
+ * The model `value` describes, as a list of none or one: a model missing a
+ * field this extension reads is left out.
+ */
+function toLmStudioModels(value: unknown): LmStudioModel[] {
+  if (
+    !isRecord(value) ||
+    !isModelType(value.type) ||
+    typeof value.key !== 'string' ||
+    typeof value.display_name !== 'string' ||
+    !Array.isArray(value.loaded_instances)
+  ) {
+    return [];
+  }
+  const capabilities = toCapabilities(value.capabilities);
+  return [
+    {
+      type: value.type,
+      key: value.key,
+      display_name: value.display_name,
+      loaded_instances: value.loaded_instances.flatMap(toLoadedInstances),
+      ...(capabilities ? {capabilities} : {}),
+    },
+  ];
 }
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh'] as const;
@@ -110,8 +186,11 @@ async function fetchModels(
   if (!response.ok) {
     throw new Error(`LM Studio returned HTTP ${response.status}`);
   }
-  const payload = (await response.json()) as {models: LmStudioModel[]};
-  return toPiModels(payload.models);
+  const payload: unknown = await response.json();
+  if (!isRecord(payload) || !Array.isArray(payload.models)) {
+    throw new Error('LM Studio returned no list of models');
+  }
+  return toPiModels(payload.models.flatMap(toLmStudioModels));
 }
 
 export default async function (pi: ExtensionAPI): Promise<void> {

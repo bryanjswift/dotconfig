@@ -88,6 +88,7 @@ import {fileURLToPath} from 'node:url';
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
 import * as piSubagents from '../node_modules/@nicknisi/pi-subagents/index.ts';
 import {runInDispatch} from './lib/dispatch-context.ts';
+import {isRecord} from './lib/is-record.ts';
 
 const here = path.dirname(realpathSync(fileURLToPath(import.meta.url)));
 const gpgCheck = path.join(here, 'require-gpg-unlocked.ts');
@@ -105,10 +106,10 @@ const AUTOMODE_TOOL = 'automode_inspect';
 const EXA_TOOL = 'deep_search_exa';
 
 function installedVersion(): string {
-  const {version} = JSON.parse(readFileSync(packageJson, 'utf8')) as {
-    version?: unknown;
-  };
-  return typeof version === 'string' ? version : 'unknown';
+  const manifest: unknown = JSON.parse(readFileSync(packageJson, 'utf8'));
+  return isRecord(manifest) && typeof manifest.version === 'string'
+    ? manifest.version
+    : 'unknown';
 }
 
 // Compares major.minor.patch. A version that doesn't parse fails, so an
@@ -218,17 +219,25 @@ function rewrite(text: string, rewrites: Rewrite[]): string {
 }
 
 // Rewrites every string in a tool result: the model reads `content`, and the
-// TUI renders each task's error from `details`.
+// TUI renders each task's error from `details`. It returns a copy of the same
+// shape with only strings changed, which TypeScript can't express, so each
+// branch asserts the type it was given.
 function rewriteDeep<T>(value: T): T {
-  if (typeof value === 'string')
+  if (typeof value === 'string') {
+    // biome-ignore lint/nursery/noUnsafeTypeAssertion: a string rewritten is still a string
     return rewrite(value, DISPATCH_TEXT.result) as T;
-  if (Array.isArray(value)) return value.map(rewriteDeep) as T;
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
+  } else if (Array.isArray(value)) {
+    // biome-ignore lint/nursery/noUnsafeTypeAssertion: the same array, each item rewritten in kind
+    return value.map(rewriteDeep) as T;
+  } else if (value && typeof value === 'object') {
+    const copy = Object.fromEntries(
       Object.entries(value).map(([key, item]) => [key, rewriteDeep(item)]),
-    ) as T;
+    );
+    // biome-ignore lint/nursery/noUnsafeTypeAssertion: the same keys, each value rewritten in kind
+    return copy as T;
+  } else {
+    return value;
   }
-  return value;
 }
 
 // The package registers `dispatch` at load and again on `session_start`, so

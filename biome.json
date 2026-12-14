@@ -36,6 +36,7 @@
     "rules": {
       "preset": "recommended",
       "nursery": {
+        "noUnsafeTypeAssertion": "error",
         "useExhaustiveSwitchCases": "error"
       }
     }
