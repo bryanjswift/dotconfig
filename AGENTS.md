@@ -1,15 +1,19 @@
-# Commits
+# Agent guidance
 
-Before planning commits or writing a commit message, read
-`config/agents/commits.md`.
+Before writing or changing agent guidance or a skill, read
+`docs/agents/agent-guidance.md`.
 
-# Coding standards
+# Merging
 
-Before writing or changing code, its comments or its names, read
-`CODING_STANDARDS.md`.
+Before merging a branch into `main`, read `docs/agents/merging.md`.
 
 # Adapted skills
 
 Before adapting a skill from another repository, read
-`config/agents/skill-adaptation-notes.md`. To update adapted skills from
+`docs/agents/skill-adaptation-notes.md`. To update adapted skills from
 upstream, ask the user to run `/skill:update-adapted-skills`.
+
+---
+
+If `AGENTS.local.md` exists, read it before starting work. It contains the
+current developer's personal preferences.

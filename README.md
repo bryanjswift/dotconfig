@@ -67,12 +67,18 @@ List Python versions available with `pyenv install -l`.
 
 [.githooks/pre-commit](.githooks/pre-commit) checks staged files with
 [Biome](https://biomejs.dev), [ShellCheck](https://www.shellcheck.net) and
-[shfmt](https://github.com/mvdan/sh) before each commit. It only reports
-problems, and it skips a tool that isn't installed, with a message. Git
-runs it once this clone points at `.githooks`:
+[shfmt](https://github.com/mvdan/sh) before each commit, and type-checks
+`config/pi` when a staged change there adds, changes or deletes a TypeScript
+or JSON file. It only reports problems, and it skips a tool that isn't
+installed, with a message. Biome is the version `package.json` pins, and
+Node.js and npm the versions `.prototools` pins for
+[proto](https://moonrepo.dev/proto). Git runs the hook once this clone points
+at `.githooks`:
 
-    brew install biome shellcheck shfmt
+    brew install shellcheck shfmt
     cd ~/Documents/code/dotconfig
+    proto install
+    npm ci
     git config core.hooksPath .githooks
 
 ## bash_login
@@ -103,21 +109,26 @@ if `.bash_login` doesn't already exist.
     echo "[include]" > ~/.gitconfig
     # Source the gitconfig file from dotfiles
     echo "  path = Documents/code/dotconfig/config/gitconfig" >> ~/.gitconfig
-    # Copy a global gitignore file into place
-    cp ~/Documents/code/dotconfig/config/gitignore ~/.gitignore
+    # Link the global gitignore file to where git reads it
+    mkdir -p ~/.config/git
+    ln -s ~/Documents/code/dotconfig/config/gitignore ~/.config/git/ignore
 
 ## coding agents
 
 [config/agents/AGENTS.md](config/agents/AGENTS.md) holds instructions shared
 by every coding agent harness. `~/.agents/AGENTS.md` links to it, and each
 harness's global instructions file links to `~/.agents/AGENTS.md`, so moving
-dotconfig means fixing one link. Claude Code doesn't read a global
+dotconfig means fixing the links in `~/.agents`, not each harness's. The
+longer guidance it points to lives in
+[config/agents/guidance](config/agents/guidance), which `~/.agents/guidance`
+links to. Claude Code doesn't read a global
 `AGENTS.md`; `~/.claude/CLAUDE.md` imports it with `@~/.agents/AGENTS.md`
 and keeps Claude-specific instructions itself.
 
     # Link the shared agent instructions into ~/.agents
     mkdir -p ~/.agents
     ln -s ~/Documents/code/dotconfig/config/agents/AGENTS.md ~/.agents/AGENTS.md
+    ln -s ~/Documents/code/dotconfig/config/agents/guidance ~/.agents/guidance
     # Link each harness's global instructions to ~/.agents/AGENTS.md
     mkdir -p ~/.codex ~/.config/delta ~/.gemini ~/.pi/agent
     ln -s ~/.agents/AGENTS.md ~/.codex/AGENTS.md
@@ -232,14 +243,11 @@ reads `config.env`. Claude Code reads it too, through the
 
 ### Skills for working in this repository
 
-Skills that agents use when working in this repository live in
-`.agents/skills/`, separate from the shared skills in
-`config/agents/skills`. `pi-subagents-maintenance`, `pi-subagent-telemetry` and
-`update-adapted-skills` belong to this repository and are committed. The
-rest come from other repositories through the
-[`skills`](https://skills.sh) CLI: `skills-lock.json` lists them and pins
-each one to a source commit and content hash, and the installed copies
-are gitignored.
+This repository's own skills are committed (see [where a skill
+lives](docs/agents/agent-guidance.md#where-a-skill-lives)). The
+[`skills`](https://skills.sh) CLI installs the others from `skills-lock.json`,
+which pins each to a source commit and content hash. The installed copies are
+gitignored.
 
     # restore every skill in skills-lock.json
     npx skills install

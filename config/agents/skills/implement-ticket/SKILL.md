@@ -52,21 +52,14 @@ hiding behind a seam, then start without waiting.
 
 ## 4. Work through the plan
 
-If the `tdd` skill is installed, load it and follow it, with two changes:
+Follow the project's testing guidance and `~/.agents/guidance/testing.md`.
+If the `tdd` skill is installed, load it and follow it, choosing the seams
+under test yourself without confirming them with the user. Use the testing
+guidance for what counts as red and how to check each assertion.
 
-- Choose the seams under test yourself, without confirming them with the
-  user first.
-- A valid red fails on behaviour, with its imports resolving. A missing
-  function isn't a valid red; a stub with the needed signature that throws
-  is.
-
-Without `tdd`, test the way the repository's guidance says.
-
-Commit each work-plan item when it's done, following the repository's
-commit guidance. To change a commit you've already made, add a `fixup!` or
-`amend!` commit for it. Leave rewriting history to the user's direction: no
-rebase, no `git commit --amend`, no reset. Keep commits local; push only
-when the user tells you to.
+Commit each work-plan item when it's done. Follow the project's commit
+guidance and `~/.agents/guidance/commits.md` for new commits and fixes.
+Leave history intact and commits local unless the user directs otherwise.
 
 Carry on through the whole plan. As you go, note friction for the report:
 each workaround, retry or blocked step. Stop only when you need guidance or

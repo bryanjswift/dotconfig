@@ -2,9 +2,19 @@
 
 One logical change per commit; put other work in its own commit.
 
-Until a branch is merged, fold each fix into the commit it fixes, reworking
-the branch's history as far as that takes, so its log shows each change as it
-finally stands.
+Until a branch is merged, each fix belongs in the commit it fixes, so the
+branch's log shows each change as it finally stands. Make each fix as a
+commit on top of the branch that targets the commit it fixes, HEAD included,
+so it can be reviewed before it's folded in:
+
+- `git commit --fixup=<sha>` to change the target's patch;
+- `git commit --fixup=amend:<sha>` when its message has to change too;
+- `git commit --fixup=reword:<sha>` to change its message alone.
+
+A fix uses only code that exists at the commit it targets, since it becomes
+part of that commit. Leave the fixup commits in place and run the autosquash
+only when I ask for it; a trial autosquash on a throwaway branch shows nothing
+the real one won't. Use `git commit --amend` only when I ask for it by name.
 
 Each commit is true on its own: its code, comments and docs refer only to what
 exists at that commit. A sentence naming a file that a later commit adds
@@ -21,6 +31,9 @@ without the work plan, the issue or the neighbouring commits. In the present
 tense, say why the change is needed, how it addresses that (skip this for
 obvious patches), and what effects it has, including side effects. Describe
 the changes as a group, as tersely as that allows; the diff shows the details.
+
+Keep the subject to at most 80 characters, and hard-wrap the body at 72,
+including when passing the message with `git commit -m`.
 
 Draft from the diff as it stands (the staged diff, or the working copy if
 nothing is staged), then check the draft against it:

@@ -50,10 +50,6 @@ For each diff, in the order they come back:
    user. Leave fixing the code to the workers.
 3. Commit it, following implement-ticket's commit rules.
 
-When a commit lands out of the order the ticket's story needs, such as before
-the commit that adds what it uses, note where it belongs. Reordering waits
-for the user's rebase.
-
 When a worker stops for the user, discard its diff, settle what it needs with
 the user, then dispatch the step again with the answer.
 
@@ -61,5 +57,4 @@ the user, then dispatch the step again with the answer.
 
 Report in implement-ticket's format, combining your own friction with every
 worker's, and every worker's calls, testing seams and seams hiding guesses.
-Before them, list each step's model and thinking level. Just before the seams
-hiding guesses, list the commits that need reordering and where each belongs.
+Before them, list each step's model and thinking level.

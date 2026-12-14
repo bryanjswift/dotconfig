@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 An adapted skill is one with a `SOURCE.md` beside its `SKILL.md`. Read
 "Recording the source" in
-[`config/agents/skill-adaptation-notes.md`](../../../config/agents/skill-adaptation-notes.md)
+[`docs/agents/skill-adaptation-notes.md`](../../../docs/agents/skill-adaptation-notes.md)
 first: it says what a `SOURCE.md` holds and what its pins mean.
 
 ## 1. Find the adapted skills

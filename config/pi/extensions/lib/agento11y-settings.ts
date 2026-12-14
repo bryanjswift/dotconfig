@@ -10,6 +10,7 @@ import {readFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
+import {isRecord} from './is-record.ts';
 
 function configRoot(): string {
   const xdg = (process.env.XDG_CONFIG_HOME ?? '').trim();
@@ -132,8 +133,12 @@ async function localReceiver(settings: Settings): Promise<string> {
     ['local', 'status', '--json'],
     {timeout: 5_000},
   );
-  const status = JSON.parse(stdout) as {running?: boolean; endpoint?: string};
-  if (!status.running || typeof status.endpoint !== 'string') {
+  const status: unknown = JSON.parse(stdout);
+  if (
+    !isRecord(status) ||
+    !status.running ||
+    typeof status.endpoint !== 'string'
+  ) {
     throw new Error('no agento11y local receiver is running');
   }
   if (!isLoopbackHttp(status.endpoint)) {

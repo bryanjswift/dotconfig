@@ -25,6 +25,7 @@ import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
+import {isRecord} from './is-record.ts';
 
 const SDK = '@anthropic-ai/claude-agent-sdk';
 const DIST_TAGS_URL =
@@ -46,9 +47,18 @@ function installedSdk(): Installed {
     ),
   );
   const entry = fromSubscription.resolve(SDK);
-  return JSON.parse(
+  const manifest: unknown = JSON.parse(
     readFileSync(join(dirname(entry), 'package.json'), 'utf8'),
-  ) as Installed;
+  );
+  if (!isRecord(manifest) || typeof manifest.version !== 'string') {
+    throw new Error(`${SDK}'s package.json has no version`);
+  }
+  return {
+    version: manifest.version,
+    ...(typeof manifest.claudeCodeVersion === 'string'
+      ? {claudeCodeVersion: manifest.claudeCodeVersion}
+      : {}),
+  };
 }
 
 /** `x.y.z` only; anything else isn't compared. */
@@ -76,8 +86,8 @@ async function latestVersion(signal: AbortSignal): Promise<string> {
   if (!response.ok) {
     throw new Error(`npm returned HTTP ${response.status}`);
   }
-  const tags = (await response.json()) as {latest?: unknown};
-  if (typeof tags.latest !== 'string') {
+  const tags: unknown = await response.json();
+  if (!isRecord(tags) || typeof tags.latest !== 'string') {
     throw new Error('npm returned no latest tag');
   }
   return tags.latest;

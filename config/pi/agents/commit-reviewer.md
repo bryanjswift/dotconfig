@@ -7,8 +7,9 @@ tools: read, grep, find, ls
 The task contains a diff, a draft commit message and, usually, the paths of
 the commit guidance files to review against. Read those files. If the task
 names none, read the repository's root AGENTS.md and the commit guidance it
-points to. If you still find no commit guidance, say so in your reply's first
-line, and review against the list below alone.
+points to, and the shared commit guidance in `~/.agents/guidance/commits.md`.
+If you still find no commit guidance, say so in your reply's first line, and
+review against the list below alone.
 
 Where project guidance conflicts with more general commit rules, follow the
 project guidance.

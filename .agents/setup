@@ -8,24 +8,29 @@
 #
 # It installs, links or configures:
 #
-# - git, jq, gpg, curl, ShellCheck and shfmt with the system's package
-#   manager (Homebrew on macOS; apt-get, dnf, yum, zypper, pacman or apk on
+# - git, jq, gpg, curl, unzip, gzip, xz, ShellCheck and shfmt with the
+#   system's package manager (Homebrew on macOS; apt-get, dnf, yum, zypper, pacman or apk on
 #   Linux), using sudo when it isn't root. Only missing commands are
 #   installed, plus the CA certificates that apt-get would leave out and
 #   that curl and git need for HTTPS. With pacman it doesn't refresh the
 #   package lists, because Arch doesn't support installing against newer
 #   lists than the installed packages; run `pacman -Syu` first if pacman
 #   can't find a package. --no-packages skips this step.
-# - Node.js, when `node` is missing or older than pi needs (MIN_NODE below):
-#   Homebrew's or apk's package, or else the official nodejs.org build of
-#   NODE_MAJOR (default 26) in /usr/local, or ~/.local when that isn't
-#   writable. On Linux that build needs libatomic, which is installed when
-#   it's missing.
-# - pi, at the version config/pi pins in devDependencies, and Biome, at the
-#   version biome.json's $schema names, with `npm install -g`. When npm's
-#   global prefix isn't writable they go in ~/.local instead.
+# - proto, when it's missing: PROTO_VERSION below, with proto's install
+#   script, into PROTO_HOME (default ~/.proto) and without changing a shell
+#   profile. It needs curl, git, unzip, gzip and xz.
+# - Node.js and npm, at the versions .prototools pins, with `proto install`.
+#   The same versions become proto's global default, so pi finds them
+#   outside this checkout too. On Linux, Node.js needs libatomic, which is
+#   installed when it's missing.
+# - pi, at the version config/pi pins in devDependencies, with
+#   `npm install -g`. When npm's global prefix isn't writable it goes in
+#   ~/.local instead.
+# - The root's dependencies (`npm ci`), which include the Biome that the
+#   pre-commit hook runs, at the version package.json pins.
 # - config/pi's dependencies (`npm ci`, which also applies its patches), and
 #   config/pi registered as a pi package (`pi install`).
+# - Links into ~/.agents for the shared AGENTS.md and guidance directory.
 # - Links into ~/.pi/agent for pi's keybindings, APPEND_SYSTEM.md, subagent
 #   profiles and extension config files, and for the shared AGENTS.md
 #   through ~/.agents/AGENTS.md.
@@ -59,9 +64,10 @@
 
 set -u
 
-# pi's own engines field.
+# pi's own engines field, checked against the Node.js .prototools pins.
 MIN_NODE=22.19.0
-NODE_MAJOR=${NODE_MAJOR:-26}
+PROTO_VERSION=0.64.0
+proto_home=${PROTO_HOME:-$HOME/.proto}
 
 script_dir=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(cd "$script_dir/.." && pwd -P)
@@ -196,6 +202,12 @@ package_for() {
         *) echo shellcheck ;;
       esac
       ;;
+    xz)
+      case $pm in
+        apt-get) echo xz-utils ;;
+        *) echo xz ;;
+      esac
+      ;;
     *) echo "$cmd" ;;
   esac
 }
@@ -242,7 +254,7 @@ install_system_packages() {
   fi
 
   local missing=() cmd
-  for cmd in git jq gpg curl shellcheck shfmt; do
+  for cmd in git jq gpg curl unzip gzip xz shellcheck shfmt; do
     have "$cmd" || missing+=("$cmd")
   done
 
@@ -257,7 +269,7 @@ install_system_packages() {
     packages+=(ca-certificates)
   fi
   if ((${#packages[@]} == 0)); then
-    info "git, jq, gpg, curl, shellcheck and shfmt are installed"
+    info "git, jq, gpg, curl, unzip, gzip, xz, shellcheck and shfmt are installed"
     return
   fi
   if [ -z "$pm" ]; then
@@ -305,101 +317,71 @@ install_libatomic() {
   pm_install "$pm" "$package"
 }
 
-# Installs the latest NODE_MAJOR release from nodejs.org into a prefix,
-# after checking it against the release's SHASUMS256.txt.
-install_node_from_nodejs_org() {
-  local os arch
-  case $(uname -s) in
-    Darwin) os=darwin ;;
-    Linux) os=linux ;;
-    *) return 1 ;;
-  esac
-  case $(uname -m) in
-    x86_64 | amd64) arch=x64 ;;
-    arm64 | aarch64) arch=arm64 ;;
-    *) return 1 ;;
-  esac
+# Puts proto's shims and binary first on PATH for the rest of this script,
+# and installs proto PROTO_VERSION when it's missing. A proto already there
+# is left as it is, whatever its version.
+ensure_proto() {
+  step "proto"
+  export PATH="$proto_home/shims:$proto_home/bin:$PATH"
+  hash -r
+  if have proto; then
+    info "$(proto --version)"
+    warn_if_shadowed proto "proto"
+    return 0
+  fi
   if ! have curl; then
-    warn "curl is needed to download Node.js"
+    warn "curl is needed to download proto"
     return 1
   fi
 
-  local prefix=/usr/local
-  if ! { [ "$(id -u)" -eq 0 ] || [ -w "$prefix" ]; }; then
-    prefix="$HOME/.local"
+  local tmp status
+  tmp=$(mktemp) || return 1
+  if ! curl -fsSL -o "$tmp" https://moonrepo.dev/install/proto.sh; then
+    rm -f "$tmp"
+    return 1
   fi
+  info "installing proto $PROTO_VERSION into $proto_home"
+  PROTO_HOME=$proto_home bash "$tmp" "$PROTO_VERSION" --yes --no-profile
+  status=$?
+  rm -f "$tmp"
+  hash -r
+  [ "$status" -eq 0 ] && have proto || return 1
+  warn_if_shadowed proto "proto"
+}
 
-  local base="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x"
-  local tmp sums file expected actual
-  tmp=$(mktemp -d) || return 1
-  sums=$(curl -fsSL "$base/SHASUMS256.txt") || {
-    rm -rf "$tmp"
-    return 1
-  }
-  file=$(printf '%s\n' "$sums" \
-    | awk -v want="-${os}-${arch}.tar.gz" '$2 ~ want"$" { print $2; exit }')
-  expected=$(printf '%s\n' "$sums" \
-    | awk -v want="$file" '$2 == want { print $1; exit }')
-  if [ -z "$file" ] || ! curl -fsSL -o "$tmp/$file" "$base/$file"; then
-    rm -rf "$tmp"
-    return 1
-  fi
-  if have sha256sum; then
-    actual=$(sha256sum "$tmp/$file" | awk '{print $1}')
-  else
-    actual=$(shasum -a 256 "$tmp/$file" | awk '{print $1}')
-  fi
-  if [ "$actual" != "$expected" ]; then
-    warn "checksum mismatch for $file"
-    rm -rf "$tmp"
-    return 1
-  fi
-
-  info "installing ${file%.tar.gz} into $prefix"
-  mkdir -p "$prefix" \
-    && tar -xz --strip-components=1 --exclude='*/CHANGELOG.md' \
-      --exclude='*/LICENSE' --exclude='*/README.md' -C "$prefix" -f "$tmp/$file"
-  local status=$?
-  rm -rf "$tmp"
-  export PATH="$prefix/bin:$PATH"
-  if [ "$status" -eq 0 ] \
-    && "$prefix/bin/node" --version 2>&1 | grep -q libatomic; then
-    install_libatomic
-  fi
-  return "$status"
+# prototools_version <tool>: the version .prototools pins for <tool>.
+prototools_version() {
+  sed -n "s/^$1 *= *\"\\(.*\\)\"/\\1/p" "$repo/.prototools"
 }
 
 ensure_node() {
-  step "Node.js (>= $MIN_NODE)"
-  # An earlier run without root put Node.js in ~/.local, which the caller's
-  # PATH needn't include.
-  if ! node_is_usable && [ -x "$HOME/.local/bin/node" ]; then
-    export PATH="$HOME/.local/bin:$PATH"
-    hash -r
+  if ! ensure_proto; then
+    printf 'setup: proto is needed to install Node.js and could not be installed; install it (https://moonrepo.dev/docs/proto/install) and run this again.\n' >&2
+    return 1
   fi
 
-  if ! node_is_usable; then
-    if have node; then
-      info "node $(node --version) is older than $MIN_NODE"
+  step "Node.js and npm from .prototools"
+  (cd "$repo" && proto install) || fail "proto install failed in $repo"
+  local tool version
+  for tool in node npm; do
+    version=$(prototools_version "$tool")
+    if [ -z "$version" ]; then
+      fail ".prototools doesn't pin $tool"
+    elif ! proto pin "$tool" "$version" --to global >/dev/null; then
+      fail "couldn't make $tool $version proto's global default"
     fi
-    local pm
-    pm=$(detect_package_manager)
-    case $pm in
-      brew) brew install node ;;
-      apk) as_root apk add --no-cache nodejs npm ;;
-    esac
-    # Distribution packages other than these are usually older than pi
-    # needs, so the rest use nodejs.org's build.
-    node_is_usable || install_node_from_nodejs_org
-    hash -r
+  done
+  hash -r
+  if node --version 2>&1 | grep -q libatomic; then
+    install_libatomic
   fi
 
   if ! node_is_usable; then
-    printf 'setup: Node.js %s or newer is needed and could not be installed; install it and run this again.\n' "$MIN_NODE" >&2
+    printf 'setup: Node.js %s or newer is needed and could not be installed; check the version .prototools pins and run this again.\n' "$MIN_NODE" >&2
     return 1
   fi
   info "node $(node --version), npm $(npm --version)"
-  warn_if_shadowed node "this Node.js, pi and Biome"
+  warn_if_shadowed node "this Node.js and pi"
   return 0
 }
 
@@ -484,22 +466,10 @@ install_pi() {
     || fail "couldn't install pi $want"
 }
 
-install_biome() {
-  step "Biome"
-  local want
-  want=$(sed -n 's#.*biomejs.dev/schemas/\([0-9.]*\)/schema.json.*#\1#p' \
-    "$repo/biome.json")
-  if [ -z "$want" ]; then
-    fail "biome.json's \$schema doesn't name a Biome version"
-    return
-  fi
-  prefer_local_bin biome
-  if have biome && biome --version 2>/dev/null | grep -q "$want"; then
-    info "biome $want"
-    warn_if_shadowed biome "Biome $want"
-    return
-  fi
-  npm_global biome "@biomejs/biome@$want" || fail "couldn't install Biome $want"
+install_root_dependencies() {
+  step "Root dependencies"
+  (cd "$repo" && npm ci --no-fund --no-audit) \
+    || fail "npm ci failed at the repository root; the pre-commit hook will skip Biome"
 }
 
 install_pi_package() {
@@ -534,6 +504,7 @@ link_pi_config() {
   link "$pi_package/agents" "$pi_agent_dir/agents"
   link "$pi_package/claude-sdk.json" "$pi_agent_dir/claude-sdk.json"
   link "$pi_package/pi-exa.json" "$pi_agent_dir/pi-exa.json"
+  link "$repo/config/agents/guidance" "$HOME/.agents/guidance"
   link "$repo/config/agents/AGENTS.md" "$HOME/.agents/AGENTS.md"
   link "$HOME/.agents/AGENTS.md" "$pi_agent_dir/AGENTS.md"
 }
@@ -596,7 +567,7 @@ if ! ensure_node; then
   exit 1
 fi
 install_pi
-install_biome
+install_root_dependencies
 install_pi_package
 trust_project
 link_pi_config
@@ -607,13 +578,18 @@ configure_git_hooks
 check_pi_package
 
 step "Summary"
-for cmd in node npm pi biome shellcheck shfmt jq gpg; do
+for cmd in node npm pi shellcheck shfmt jq gpg; do
   if have "$cmd"; then
     info "$cmd: $(command -v "$cmd")"
   else
     info "$cmd: missing"
   fi
 done
+if [ -x "$repo/node_modules/.bin/biome" ]; then
+  info "biome: $repo/node_modules/.bin/biome"
+else
+  info "biome: missing"
+fi
 if ((${#failed_steps[@]} > 0)); then
   printf '\nsetup: %d step(s) failed:\n' "${#failed_steps[@]}" >&2
   printf '  - %s\n' "${failed_steps[@]}" >&2

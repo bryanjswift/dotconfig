@@ -80,6 +80,8 @@
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
 import type {Attributes, Counter, Histogram} from '@opentelemetry/api';
 import {createPipeline, type Pipeline} from './lib/agento11y-pipeline.ts';
+import {assertNever} from './lib/assert-never.ts';
+import {isRecord} from './lib/is-record.ts';
 
 const CHANNEL = 'delta:diagnostics';
 
@@ -283,33 +285,45 @@ const METRICS = {
 } as const satisfies Record<string, MetricDef>;
 
 type MetricKey = keyof typeof METRICS;
+const isMetricKey = (name: string): name is MetricKey =>
+  Object.hasOwn(METRICS, name);
 
 /** One value for one instrument, waiting to be recorded. */
 type Measurement = readonly [MetricKey, number, Attributes];
 
+/** A metric's instrument, tagged with its kind, which says how to record. */
+type Instrument =
+  | {kind: 'counter'; counter: Counter}
+  | {kind: 'histogram'; histogram: Histogram};
+
 interface Instruments {
   identity: Attributes;
-  instruments: Record<MetricKey, Counter | Histogram>;
+  /** Has an instrument for every metric in METRICS. */
+  instruments: ReadonlyMap<MetricKey, Instrument>;
 }
 
 const deltaPipeline = (): Pipeline<Instruments> =>
   createPipeline<Instruments>(
     (meter, {identity}) => {
-      const instruments = {} as Record<MetricKey, Counter | Histogram>;
-      for (const [key, def] of Object.entries(METRICS) as Array<
-        [MetricKey, MetricDef]
-      >) {
+      const instruments = new Map<MetricKey, Instrument>();
+      for (const key of Object.keys(METRICS).filter(isMetricKey)) {
+        const def = METRICS[key];
         const options = {
           description: def.description,
           unit: def.unit,
-          ...(def.buckets
-            ? {advice: {explicitBucketBoundaries: def.buckets}}
+          ...('buckets' in def
+            ? {advice: {explicitBucketBoundaries: [...def.buckets]}}
             : {}),
         };
-        instruments[key] =
+        instruments.set(
+          key,
           def.kind === 'counter'
-            ? meter.createCounter(def.name, options)
-            : meter.createHistogram(def.name, options);
+            ? {kind: 'counter', counter: meter.createCounter(def.name, options)}
+            : {
+                kind: 'histogram',
+                histogram: meter.createHistogram(def.name, options),
+              },
+        );
       }
       return {identity, instruments};
     },
@@ -317,10 +331,21 @@ const deltaPipeline = (): Pipeline<Instruments> =>
   );
 
 function record(m: Instruments, [key, value, attributes]: Measurement): void {
-  const instrument = m.instruments[key];
+  const instrument = m.instruments.get(key);
+  // The pipeline makes an instrument for every metric, so nothing is dropped
+  // here in practice.
+  if (instrument === undefined) return;
   const all = {...m.identity, ...attributes};
-  if (METRICS[key].kind === 'counter') (instrument as Counter).add(value, all);
-  else (instrument as Histogram).record(value, all);
+  switch (instrument.kind) {
+    case 'counter':
+      instrument.counter.add(value, all);
+      return;
+    case 'histogram':
+      instrument.histogram.record(value, all);
+      return;
+    default:
+      assertNever(instrument);
+  }
 }
 
 // ── Reading entries ─────────────────────────────────────────────────────────
@@ -576,9 +601,6 @@ function controller(
   return found;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 /**
  * The measurements one entry gives. A field of the wrong type gives none of
  * the measurements it's needed for, and a word that isn't known is `other`.
@@ -591,11 +613,12 @@ function measure(reader: Reader, entry: unknown): Measurement[] {
     'pi.delta.role':
       typeof entry.subagent === 'string' ? 'subagent' : 'session',
   };
-  if (entry.v !== 1 || typeof entry.type !== 'string' || !TYPES.has(entry.type))
+  const type = entry.type;
+  if (entry.v !== 1 || typeof type !== 'string' || !TYPES.has(type))
     return [['entries', 1, {...role, ...unknownType}]];
   const e = entry;
   const out: Measurement[] = [
-    ['entries', 1, {...role, 'pi.delta.entry.type': e.type as string}],
+    ['entries', 1, {...role, 'pi.delta.entry.type': type}],
   ];
   const add = (key: MetricKey, value: number | undefined, attrs = {}) => {
     if (value !== undefined) out.push([key, value, {...role, ...attrs}]);
