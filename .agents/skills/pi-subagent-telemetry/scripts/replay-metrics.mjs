@@ -43,9 +43,9 @@
 //   (the default HEAD on a clean checkout), there is nothing to compare, and
 //   the script says so and exits 2 instead of printing PASS.
 //
-// It loads pi's loader by path (dist/core/extensions/loader.js in
-// config/pi/node_modules), which pi doesn't export. When pi moves it, the
-// script says so and exits 2.
+// It loads pi's loader by path (dist/core/extensions/loader.js in the
+// @earendil-works/pi-coding-agent that config/pi resolves), which pi doesn't
+// export. When pi moves it, the script says so and exits 2.
 //
 // Usage: node replay-metrics.mjs [--baseline <rev>] [--case <name>]... [--list]
 //        [--print]  (also prints what the working tree sent, for each case)
@@ -55,6 +55,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import {findPackageJSON} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -64,7 +65,9 @@ const SELF = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(SELF), '../../../..');
 const EXTENSION = 'subagent-telemetry.ts';
 const CHILD_EXTENSION = 'dotconfig-subagent-telemetry';
-const LOADER = 'node_modules/@earendil-works/pi-coding-agent/dist/core';
+const PI_CODING_AGENT = '@earendil-works/pi-coding-agent';
+/** pi's core modules, relative to its package folder. */
+const LOADER = 'dist/core';
 const INCONCLUSIVE = 2;
 
 // ── Cases ───────────────────────────────────────────────────────────────────
@@ -384,8 +387,8 @@ async function driver(args) {
 
 async function compareAll(opts, chosen, scratch, running) {
   const current = path.join(ROOT, 'config/pi');
-  if (!fs.existsSync(path.join(current, 'node_modules'))) {
-    throw new Error('config/pi/node_modules is missing; run npm ci there.');
+  if (piCodingAgentDir(current) === undefined) {
+    throw new Error(`${PI_CODING_AGENT} is missing; run npm ci in config/pi.`);
   }
   const baseline = exportRevision(opts.baseline, scratch, current);
   if (
@@ -747,6 +750,23 @@ function refuseUnlessIsolated(work) {
   }
 }
 
+/**
+ * The folder of the pi-coding-agent that `piDir`'s package.json resolves, or
+ * undefined when it resolves none.
+ */
+function piCodingAgentDir(piDir) {
+  try {
+    const packageJson = findPackageJSON(
+      PI_CODING_AGENT,
+      pathToFileURL(path.join(piDir, 'package.json')),
+    );
+    return packageJson === undefined ? undefined : path.dirname(packageJson);
+  } catch (error) {
+    if (error?.code === 'ERR_MODULE_NOT_FOUND') return undefined;
+    throw error;
+  }
+}
+
 async function worker([caseName, piDir, work]) {
   refuseUnlessIsolated(work);
   const c = CASES.find((x) => x.name === caseName);
@@ -994,18 +1014,23 @@ async function worker([caseName, piDir, work]) {
   }
 
   // pi's own loader, and the dispatch context the way subagents.ts uses it.
+  const agentDir = piCodingAgentDir(piDir);
+  if (agentDir === undefined) {
+    giveUp(`${PI_CODING_AGENT} is missing; run npm ci in config/pi.`);
+  }
+  const core = path.join(agentDir, LOADER);
   let loader;
   let eventBusModule;
   try {
     loader = await import(
-      pathToFileURL(path.join(piDir, LOADER, 'extensions/loader.js')).href
+      pathToFileURL(path.join(core, 'extensions/loader.js')).href
     );
     eventBusModule = await import(
-      pathToFileURL(path.join(piDir, LOADER, 'event-bus.js')).href
+      pathToFileURL(path.join(core, 'event-bus.js')).href
     );
   } catch (error) {
     giveUp(
-      `pi's extension loader isn't where this check expects it (config/pi/${LOADER}/extensions/loader.js): ${error.message}`,
+      `pi's extension loader isn't where this check expects it (${PI_CODING_AGENT}/${LOADER}/extensions/loader.js): ${error.message}`,
     );
   }
   for (const name of [

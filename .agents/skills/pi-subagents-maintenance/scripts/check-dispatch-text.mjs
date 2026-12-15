@@ -17,6 +17,7 @@
 // Exit status: 0 every passage matched and was rewritten, 1 otherwise.
 
 import {mkdtempSync, rmSync} from 'node:fs';
+import {createRequire, findPackageJSON} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -29,12 +30,19 @@ const piDir = path.join(root, 'config', 'pi');
 const stateDir = mkdtempSync(path.join(os.tmpdir(), 'check-dispatch-text-'));
 process.env.PI_SUBAGENTS_DIR = stateDir;
 
-// pi loads extensions through jiti; use the copy pinned with config/pi's pi packages.
-const {createJiti} = await import(
-  pathToFileURL(path.join(piDir, 'node_modules', 'jiti', 'lib', 'jiti.mjs'))
-    .href
+// pi loads extensions through jiti; use the copy that config/pi's pinned
+// pi-coding-agent depends on.
+const piPackage = pathToFileURL(path.join(piDir, 'package.json')).href;
+const piCodingAgent = findPackageJSON(
+  '@earendil-works/pi-coding-agent',
+  piPackage,
 );
-const jiti = createJiti(pathToFileURL(path.join(piDir, 'package.json')).href);
+if (piCodingAgent === undefined) {
+  console.error("Check couldn't run: run npm ci in config/pi.");
+  process.exit(1);
+}
+const {createJiti} = createRequire(piCodingAgent)('jiti');
+const jiti = createJiti(piPackage);
 
 async function dispatchText(load) {
   const tools = [];
@@ -68,9 +76,8 @@ async function dispatchText(load) {
 
 let failed = false;
 try {
-  const pkg = await jiti.import(
-    path.join(piDir, 'node_modules', '@nicknisi', 'pi-subagents', 'index.ts'),
-  );
+  // The same entry subagents.ts imports.
+  const pkg = await jiti.import('@nicknisi/pi-subagents');
   const ext = await jiti.import(path.join(piDir, 'extensions', 'subagents.ts'));
   const original = await dispatchText((pi) => pkg.default(pi));
   const rewritten = await dispatchText((pi) => ext.default(pi));

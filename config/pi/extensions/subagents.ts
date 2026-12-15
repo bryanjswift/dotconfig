@@ -82,30 +82,34 @@
 // Neither kind of rule covers `bash`, whose commands go to the classifier.
 
 import {existsSync, mkdirSync, readFileSync, realpathSync} from 'node:fs';
+import {findPackageJSON} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
-import * as piSubagents from '../node_modules/@nicknisi/pi-subagents/index.ts';
+import piSubagents from '@nicknisi/pi-subagents';
 import {runInDispatch} from './lib/dispatch-context.ts';
 import {isRecord} from './lib/is-record.ts';
 
 const here = path.dirname(realpathSync(fileURLToPath(import.meta.url)));
 const gpgCheck = path.join(here, 'require-gpg-unlocked.ts');
-const packageJson = path.join(
-  here,
-  '..',
-  'node_modules',
-  '@nicknisi',
-  'pi-subagents',
-  'package.json',
-);
+const PI_SUBAGENTS = '@nicknisi/pi-subagents';
 // The first version of the package with the `extensionPaths` option.
 const EXTENSION_PATHS_VERSION = [0, 9, 0];
 const AUTOMODE_TOOL = 'automode_inspect';
 const EXA_TOOL = 'deep_search_exa';
 
+/**
+ * The version of the copy of the package that the import above resolves to.
+ * The package's `exports` doesn't list its package.json, so Node finds it
+ * through the package's entry. It's `unknown` when Node finds no package.json
+ * or the one it finds has no version.
+ */
 function installedVersion(): string {
+  const packageJson = findPackageJSON(PI_SUBAGENTS, import.meta.url);
+  if (packageJson === undefined) {
+    return 'unknown';
+  }
   const manifest: unknown = JSON.parse(readFileSync(packageJson, 'utf8'));
   return isRecord(manifest) && typeof manifest.version === 'string'
     ? manifest.version
@@ -283,7 +287,7 @@ export default function (pi: ExtensionAPI) {
     'pi-subagents',
   );
   mkdirSync(process.env.PI_SUBAGENTS_DIR, {recursive: true, mode: 0o700});
-  piSubagents.default(withDispatchText(pi), {
+  piSubagents(withDispatchText(pi), {
     extensionPaths: () => childExtensions(pi),
   });
 }

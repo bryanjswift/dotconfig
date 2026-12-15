@@ -87,8 +87,8 @@ node .agents/skills/pi-subagents-maintenance/scripts/check-dispatch-text.mjs
 
 It exits 0 when every passage matched and was rewritten, and 1 otherwise.
 For each passage it reports as missing, find the package's new wording in
-`node_modules/@nicknisi/pi-subagents/index.ts` and update that `from`, and
-its `to` if the meaning changed. Then read the package's whole `dispatch`
+the entry `subagents.ts` imports, `@nicknisi/pi-subagents`'s `dist/index.js`,
+and update that `from`, and its `to` if the meaning changed. Then read the package's whole `dispatch`
 description, `promptGuidelines` and refusal message for new text that
 contradicts what children get here, such as which tools or extensions they
 have, and add a rewrite for it. You're done when the check passes and none

@@ -108,7 +108,11 @@
 import {spawn, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import {registerHooks, syncBuiltinESMExports} from 'node:module';
+import {
+  findPackageJSON,
+  registerHooks,
+  syncBuiltinESMExports,
+} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -245,6 +249,23 @@ for (const order of ['first', 'after', 'no-end']) {
 
 // ── Driver ──────────────────────────────────────────────────────────────────
 
+/**
+ * Whether Node can find, from the pipeline's folder, the packages it imports
+ * from config/pi's dependencies: pi's own, and the OpenTelemetry SDK.
+ */
+function pipelineInstalled() {
+  const from = pathToFileURL(PIPELINE);
+  try {
+    return [
+      '@earendil-works/pi-coding-agent',
+      '@opentelemetry/sdk-metrics',
+    ].every((name) => findPackageJSON(name, from) !== undefined);
+  } catch (error) {
+    if (error?.code === 'ERR_MODULE_NOT_FOUND') return false;
+    throw error;
+  }
+}
+
 async function driver(args) {
   const chosenNames = [];
   for (let i = 0; i < args.length; i++) {
@@ -266,8 +287,10 @@ async function driver(args) {
     console.error('Unknown case; --list shows the names.');
     process.exit(INCONCLUSIVE);
   }
-  if (!fs.existsSync(path.join(PI_DIR, 'node_modules'))) {
-    console.error('config/pi/node_modules is missing; run npm ci there.');
+  if (!pipelineInstalled()) {
+    console.error(
+      "The pipeline's dependencies are missing; run npm ci in config/pi.",
+    );
     process.exit(INCONCLUSIVE);
   }
 

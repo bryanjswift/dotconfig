@@ -1,6 +1,6 @@
 // Loads pi-claude-subscription (the `claude-sdk` provider: Claude models through
-// the Claude Agent SDK on the Claude subscription login) from this package's
-// node_modules, so a local patch can change it. See ../patches/README.md.
+// the Claude Agent SDK on the Claude subscription login) as a dependency of this
+// package, so a local patch can change it. See ../patches/README.md.
 //
 // The published package registers its models from a snapshot of pi's Anthropic
 // catalog bundled with each release, and adds newer models only on
@@ -23,7 +23,7 @@
 // provider and run separate Claude Code process pools.
 
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
-import subscription from '../node_modules/pi-claude-subscription/src/index.ts';
+import subscription from 'pi-claude-subscription/src/index.ts';
 import {registerClaudeSdkUpdateCheck} from './lib/claude-sdk-update-check.ts';
 
 export default function (pi: ExtensionAPI): ReturnType<typeof subscription> {

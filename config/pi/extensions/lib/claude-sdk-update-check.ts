@@ -1,7 +1,7 @@
 /**
  * Says when npm's `latest` tag for `@anthropic-ai/claude-agent-sdk` is newer
- * than the copy `pi-claude-subscription` loads from this package's
- * node_modules. claude-subscription.ts sets it up alongside the provider, so
+ * than the copy `pi-claude-subscription` loads, as a dependency of this
+ * package. claude-subscription.ts sets it up alongside the provider, so
  * the check loads, and is removed, with the provider.
  *
  * The SDK bundles the `claude` binary that the `claude-sdk` provider runs.
@@ -22,12 +22,13 @@
  */
 
 import {readFileSync} from 'node:fs';
-import {createRequire} from 'node:module';
+import {createRequire, findPackageJSON} from 'node:module';
 import {dirname, join} from 'node:path';
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
 import {isRecord} from './is-record.ts';
 
 const SDK = '@anthropic-ai/claude-agent-sdk';
+const SUBSCRIPTION = 'pi-claude-subscription';
 const DIST_TAGS_URL =
   'https://registry.npmjs.org/-/package/@anthropic-ai%2fclaude-agent-sdk/dist-tags';
 /** Bounds how long the background request can stay open. */
@@ -40,12 +41,11 @@ interface Installed {
 
 /** The SDK copy that pi-claude-subscription resolves, wherever npm put it. */
 function installedSdk(): Installed {
-  const fromSubscription = createRequire(
-    new URL(
-      '../../node_modules/pi-claude-subscription/package.json',
-      import.meta.url,
-    ),
-  );
+  const subscription = findPackageJSON(SUBSCRIPTION, import.meta.url);
+  if (subscription === undefined) {
+    throw new Error(`${SUBSCRIPTION} isn't installed`);
+  }
+  const fromSubscription = createRequire(subscription);
   const entry = fromSubscription.resolve(SDK);
   const manifest: unknown = JSON.parse(
     readFileSync(join(dirname(entry), 'package.json'), 'utf8'),
