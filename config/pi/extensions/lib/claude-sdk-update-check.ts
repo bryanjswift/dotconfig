@@ -7,8 +7,8 @@
  * The SDK bundles the `claude` binary that the `claude-sdk` provider runs.
  * That binary is kept, rather than the `claude` on `$PATH`, so it changes
  * only when package-lock.json does. Updating it is
- * `npm update @anthropic-ai/claude-agent-sdk` in config/pi, with a look at
- * the lockfile diff (see ../../patches/README.md). This check is the
+ * `npm update @anthropic-ai/claude-agent-sdk` at the repository root, with a
+ * look at the lockfile diff (see ../../patches/README.md). This check is the
  * reminder to do that.
  *
  * It compares with npm's `latest` tag, not with the `claude` on `$PATH`.
@@ -116,7 +116,8 @@ export function registerClaudeSdkUpdateCheck(pi: ExtensionAPI): void {
         ctx.ui.notify(
           `${SDK} ${latest} is on npm's latest tag; config/pi has ` +
             `${installed.version}${bundled}. Run ` +
-            `\`npm update ${SDK}\` in config/pi and check the lockfile diff.`,
+            `\`npm update ${SDK}\` at the repository root and check the ` +
+            'lockfile diff.',
           'warning',
         );
       } catch {

@@ -388,7 +388,9 @@ async function driver(args) {
 async function compareAll(opts, chosen, scratch, running) {
   const current = path.join(ROOT, 'config/pi');
   if (piCodingAgentDir(current) === undefined) {
-    throw new Error(`${PI_CODING_AGENT} is missing; run npm ci in config/pi.`);
+    throw new Error(
+      `${PI_CODING_AGENT} is missing; run npm ci at the repository root.`,
+    );
   }
   const baseline = exportRevision(opts.baseline, scratch, current);
   if (
@@ -555,10 +557,16 @@ function exportRevision(rev, scratch, current) {
   const untar = spawnSync('tar', ['-x', '-C', dir], {input: archive.stdout});
   if (untar.status !== 0) throw new Error("tar can't unpack the baseline.");
   const piDir = path.join(dir, 'config/pi');
-  fs.symlinkSync(
-    path.join(current, 'node_modules'),
-    path.join(piDir, 'node_modules'),
-  );
+  // The baseline uses the working tree's installed packages, in the same
+  // places: config/pi is a workspace of the root package, so npm installs its
+  // packages at the root, and in config/pi only one whose version conflicts
+  // with the root's.
+  for (const [from, to] of [
+    [path.join(ROOT, 'node_modules'), path.join(dir, 'node_modules')],
+    [path.join(current, 'node_modules'), path.join(piDir, 'node_modules')],
+  ]) {
+    if (fs.existsSync(from)) fs.symlinkSync(from, to);
+  }
   return piDir;
 }
 
@@ -1016,7 +1024,7 @@ async function worker([caseName, piDir, work]) {
   // pi's own loader, and the dispatch context the way subagents.ts uses it.
   const agentDir = piCodingAgentDir(piDir);
   if (agentDir === undefined) {
-    giveUp(`${PI_CODING_AGENT} is missing; run npm ci in config/pi.`);
+    giveUp(`${PI_CODING_AGENT} is missing; run npm ci at the repository root.`);
   }
   const core = path.join(agentDir, LOADER);
   let loader;

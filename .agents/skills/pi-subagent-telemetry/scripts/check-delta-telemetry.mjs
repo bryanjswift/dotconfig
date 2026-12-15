@@ -289,7 +289,7 @@ async function driver(args) {
   }
   if (!pipelineInstalled()) {
     console.error(
-      "The pipeline's dependencies are missing; run npm ci in config/pi.",
+      "The pipeline's dependencies are missing; run npm ci at the repository root.",
     );
     process.exit(INCONCLUSIVE);
   }

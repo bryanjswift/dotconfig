@@ -38,7 +38,7 @@ const piCodingAgent = findPackageJSON(
   piPackage,
 );
 if (piCodingAgent === undefined) {
-  console.error("Check couldn't run: run npm ci in config/pi.");
+  console.error("Check couldn't run: run npm ci at the repository root.");
   process.exit(1);
 }
 const {createJiti} = createRequire(piCodingAgent)('jiti');

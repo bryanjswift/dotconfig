@@ -36,8 +36,8 @@ Since 0.9.0, the package:
 
 - **Updating `@nicknisi/pi-subagents`:**
   1. Set the new version, exact, in `config/pi/package.json` and run
-     `npm install` in `config/pi`. It stays exact because that is the
-     version `subagents.ts` is tested against.
+     `npm install` at the repository root. It stays exact because that is
+     the version `subagents.ts` is tested against.
   2. Read the package's `CHANGELOG.md`, and `@nicknisi/pi-shared`'s if its
      version changed too, for every release since the old version. Look for
      changes to the three behaviours above, and for any new way for a task
@@ -47,7 +47,8 @@ Since 0.9.0, the package:
      longer has `extensionPaths`.
   4. Run both checks below.
 - **Updating pi:** update the pinned pi packages as `config/pi/README.md`
-  describes, run `npm run check`, then run the guardrail check below. The
+  describes, run `npm run check` in `config/pi`, then run the guardrail
+  check below. The
   package builds subagents from pi's SDK (`createAgentSession`,
   `DefaultResourceLoader`, `DefaultPackageManager`), so a pi update can
   change how children load extensions.
@@ -116,8 +117,8 @@ pi loads `config/pi` from the `packages` entry in
 `~/.pi/agent/settings.json`, normally the main checkout, whichever checkout
 the script runs from. The report fails when `dispatch` came from another
 checkout. To check a change in a linked worktree, tell the user to run
-`npm ci` in the worktree's `config/pi`, point that entry at it for the run,
-and point it back afterwards; or to run the check from the main checkout
+`npm ci` at the worktree's root, point that entry at its `config/pi` for the
+run, and point it back afterwards; or to run the check from the main checkout
 once the change is there.
 
 The subagent's commands are harmless on purpose. In an earlier version, the
@@ -126,6 +127,6 @@ Keep commands that the classifier might treat as dangerous out of the
 subagent's task.
 
 The check doesn't cover resuming interrupted runs; verify that by reading
-the package's code: the `session_start` handler in
-`node_modules/@nicknisi/pi-subagents/index.ts` and `spawnChild()` in
-`node_modules/@nicknisi/pi-shared/subagents.ts`.
+the package's code, in the repository root's `node_modules`: the
+`session_start` handler in `@nicknisi/pi-subagents/index.ts` and
+`spawnChild()` in `@nicknisi/pi-shared/subagents.ts`.

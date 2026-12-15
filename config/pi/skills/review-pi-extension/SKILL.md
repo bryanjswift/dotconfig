@@ -71,8 +71,10 @@ decides the version:
 `npm view <name>@<version> version dist.integrity` must succeed; a package
 or version that doesn't exist fails. Record `dist.integrity`.
 
-Look for installed copies in `~/.pi/agent/npm/node_modules/<name>` and in
-`node_modules/<name>` of each local-path package in `settings.json`. If
+Look for installed copies in `~/.pi/agent/npm/node_modules/<name>` and, for
+each local-path package in `settings.json`, in the first `node_modules/<name>`
+in its folder or a folder above it, the copy Node loads. A package that is an
+npm workspace, such as `config/pi`, has its copies in its workspace root. If
 copies with different versions turn up, list them and ask which to review.
 
 | Version given | Installed copy         | Review                             |

@@ -15,7 +15,8 @@
 #   such as && and | at the start of a continuation line.
 # - config/pi's `check` script type-checks all of config/pi when a staged
 #   change there adds, changes or deletes a TypeScript or JSON file. It needs
-#   config/pi's dependencies, which `npm ci` installs there.
+#   config/pi's dependencies, which `npm ci` installs at the root, since
+#   config/pi is a workspace of the root package.
 #
 # A tool that isn't installed is skipped with a message, and the commit goes
 # ahead. The checks read each file as it is in the working tree, so a file
@@ -87,10 +88,10 @@ fi
 
 if grep -qE '\.(ts|json)$' \
   < <(git diff --cached --name-only --diff-filter=ACMRD -- config/pi); then
-  if [[ -x config/pi/node_modules/.bin/tsc ]]; then
-    npm --prefix config/pi run --silent check || status=1
+  if [[ -x node_modules/.bin/tsc ]]; then
+    npm run --silent --workspace config/pi check || status=1
   else
-    printf 'pre-commit: config/pi has no dependencies installed, so its type check was skipped. Install them with: (cd config/pi && npm ci)\n' >&2
+    printf 'pre-commit: config/pi has no dependencies installed, so its type check was skipped. Install them with: npm ci\n' >&2
   fi
 fi
 

@@ -1,7 +1,14 @@
 {
   "name": "dotconfig",
   "private": true,
+  "workspaces": [
+    "config/pi"
+  ],
+  "scripts": {
+    "postinstall": "patch-package --patch-dir config/pi/patches --error-on-fail --error-on-warn"
+  },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10"
+    "@biomejs/biome": "2.6.10",
+    "patch-package": "8.0.1"
   }
 }

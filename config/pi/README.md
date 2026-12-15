@@ -14,8 +14,8 @@ The examples below assume this repository is checked out at
 - `claude-subscription.ts` loads
   [`pi-claude-subscription`](https://github.com/jkeskikangas/pi-claude-subscription),
   the `claude-sdk` provider for Claude models on the Claude subscription,
-  from `node_modules` with a local patch that lists Claude models newer than
-  the package's bundled snapshot when pi starts. The patch is described in
+  as a dependency of this package, with a local patch that lists Claude
+  models newer than the package's bundled snapshot when pi starts. The patch is described in
   [`patches/README.md`](patches/README.md); it needs `npm ci` (see Setup),
   and the package must not also be listed in pi's `packages`. It also runs
   `lib/claude-sdk-update-check.ts`, which warns once per pi launch when npm's
@@ -154,17 +154,24 @@ Install the package's dependencies and register the package once per
 machine:
 
 ```sh
-cd ~/Documents/code/dotconfig/config/pi
+cd ~/Documents/code/dotconfig
 npm ci
 pi install ~/Documents/code/dotconfig/config/pi
 ```
 
+This package is an npm workspace of the repository's root package, so
+`npm ci` at the root installs its dependencies, in the root's
+`node_modules`, along with the root's own. Run npm commands for this package
+at the root, or here, where npm acts on the root's lockfile; to add a
+dependency, run `npm install <name> -w config/pi` at the root.
+
 pi doesn't install dependencies for a local package, and `subagents.ts` and
-`claude-subscription.ts` import their packages from `node_modules`. `npm ci`
-also applies the patches in `patches/`. Without it, those two fail to load:
-`dispatch` and the `claude-sdk` provider aren't available, and the other
-extensions still load. Run `npm ci` again after pulling changes to
-`package-lock.json` or `patches/`.
+`claude-subscription.ts` import their packages by name, which Node finds in
+the root's `node_modules`. `npm ci` also applies the patches in `patches/`.
+Without it, those two fail to load: `dispatch` and the `claude-sdk` provider
+aren't available, and the other extensions still load. Run `npm ci` at the
+root again after pulling changes to the root `package-lock.json` or
+`patches/`.
 
 This adds the package to `packages` in `~/.pi/agent/settings.json`. pi loads
 it in place, so edits here take effect after `/reload` or in a new session.
@@ -227,11 +234,13 @@ options and where in the item the new key goes.
 ## Type-checking
 
 pi runs the TypeScript directly, so this is only for development. After
-`npm ci` (see Setup):
+`npm ci` (see Setup), in this folder:
 
 ```sh
 npm run check
 ```
+
+or `npm run check -w config/pi` at the repository root.
 
 The pi packages are pinned in `devDependencies` to the installed pi version,
 so they provide the matching types. Update those pins when pi is upgraded.

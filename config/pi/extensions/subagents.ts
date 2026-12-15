@@ -277,7 +277,7 @@ export default function (pi: ExtensionAPI) {
   if (!atLeast(version, EXTENSION_PATHS_VERSION)) {
     throw new Error(
       `@nicknisi/pi-subagents ${version} ignores extensionPaths, so its subagents would run ` +
-        `without guardrails. It needs ${EXTENSION_PATHS_VERSION.join('.')} or later: run \`npm ci\` in config/pi.`,
+        `without guardrails. It needs ${EXTENSION_PATHS_VERSION.join('.')} or later: run \`npm ci\` at the repository root.`,
     );
   }
   process.env.PI_SUBAGENTS_DIR ??= path.join(
