@@ -26,10 +26,11 @@
 # - pi, at the version config/pi pins in devDependencies, with
 #   `npm install -g`. When npm's global prefix isn't writable it goes in
 #   ~/.local instead.
-# - The root's dependencies (`npm ci`), which include the Biome that the
-#   pre-commit hook runs, at the version package.json pins.
-# - config/pi's dependencies (`npm ci`, which also applies its patches), and
-#   config/pi registered as a pi package (`pi install`).
+# - This checkout's dependencies, pi trust and project skills, with
+#   .agents/prepare. Its header comment lists what it does. The dependencies
+#   include the Biome that the pre-commit hook runs, at the version
+#   package.json pins.
+# - config/pi registered as a pi package (`pi install`).
 # - Links into ~/.agents for the shared AGENTS.md and guidance directory.
 # - Links into ~/.pi/agent for pi's keybindings, APPEND_SYSTEM.md, subagent
 #   profiles and extension config files, and for the shared AGENTS.md
@@ -39,18 +40,14 @@
 # - Skills restored from config/agents/skills-lock.json and linked alongside
 #   config/agents/skills into ~/.agents/skills (pi) and ~/.claude/skills
 #   (Claude Code). Removes obsolete links owned by this checkout.
-# - When the root skills-lock.json lists project skills, restores them into
-#   .agents/skills and links them into .claude/skills.
-# - pi's trust in this repository, saved in pi's trust.json, so pi loads
-#   its .agents/skills and .pi resources without asking.
 # - The clone's git hooks (core.hooksPath=.githooks).
 #
 # It finishes with `npm run check` in config/pi.
 #
 # It doesn't include config/gitconfig, which turns on commit signing, and it
 # never replaces a file or directory that isn't a symbolic link. It can be
-# run again: tools and links already in place are left alone, while `npm ci`,
-# `pi install`, the skills restore and the type-check run every time.
+# run again: tools and links already in place are left alone, while
+# .agents/prepare, `pi install` and the type-check run every time.
 #
 # It doesn't install pi-automode, whose classifier settings aren't in this
 # repository, so subagents.ts can't start subagents: on a machine set up only
@@ -467,34 +464,18 @@ install_pi() {
     || fail "couldn't install pi $want"
 }
 
-install_root_dependencies() {
-  step "Root dependencies"
-  (cd "$repo" && npm ci --no-fund --no-audit) \
-    || fail "npm ci failed at the repository root; the pre-commit hook will skip Biome"
+prepare_checkout() {
+  step "Checkout (.agents/prepare)"
+  bash "$script_dir/prepare" \
+    || fail ".agents/prepare failed; without the dependencies, the pre-commit hook skips Biome and subagents.ts and claude-subscription.ts won't load"
 }
 
-install_pi_package() {
-  step "config/pi dependencies and pi package"
-  (cd "$pi_package" && npm ci --no-fund --no-audit) \
-    || fail "npm ci failed in config/pi; subagents.ts and claude-subscription.ts won't load"
+register_pi_package() {
+  step "pi package"
   if have pi; then
     pi install "$pi_package" </dev/null || fail "pi install $pi_package failed"
   else
     fail "pi isn't installed, so config/pi wasn't registered as a pi package"
-  fi
-}
-
-# Uses the pi that `npm ci` installs in config/pi, so it needs that step.
-trust_project() {
-  step "pi project trust"
-  if (cd "$pi_package" && node --input-type=module -e '
-    import {ProjectTrustStore, getAgentDir} from "@earendil-works/pi-coding-agent";
-    const store = new ProjectTrustStore(getAgentDir());
-    if (store.get(process.argv[1]) !== true) store.set(process.argv[1], true);
-  ' "$repo"); then
-    info "pi trusts $repo"
-  else
-    fail "couldn't save pi's trust in $repo; run /trust in pi there"
   fi
 }
 
@@ -532,22 +513,6 @@ link_shared_skills() {
     || fail "couldn't install the shared agent skills"
 }
 
-# Frozen installs reject empty lockfiles. Skip only an empty collection,
-# not a missing or unreadable lockfile.
-restore_locked_skills() {
-  step "Project skills from skills-lock.json"
-  local count
-  if ! count=$(node -p 'Object.keys(require(process.argv[1]).skills).length' "$repo/skills-lock.json"); then
-    fail "couldn't read the project skills in skills-lock.json"
-  elif [ "$count" = 0 ]; then
-    info "no project skills to restore"
-  else
-    (cd "$repo" && DO_NOT_TRACK=1 npx -y skills install --frozen-lockfile \
-      -a pi -a claude-code </dev/null) \
-      || fail "couldn't restore the skills in skills-lock.json"
-  fi
-}
-
 configure_git_hooks() {
   step "git hooks"
   if git -C "$repo" config core.hooksPath .githooks; then
@@ -571,13 +536,11 @@ if ! ensure_node; then
   exit 1
 fi
 install_pi
-install_root_dependencies
-install_pi_package
-trust_project
+prepare_checkout
+register_pi_package
 link_pi_config
 create_claude_instructions
 link_shared_skills
-restore_locked_skills
 configure_git_hooks
 check_pi_package
 
