@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+#
+# Prepares a checkout of this repository, such as a new worktree, for work.
+# It assumes .agents/setup has already set up the machine, and .agents/setup
+# runs it for its own checkout. Run it from anywhere; it finds the checkout
+# from its own path:
+#
+#   bash dotconfig/.agents/prepare
+#
+# In order, it:
+#
+# - Links AGENTS.local.md and CLAUDE.local.md to the main checkout's copies,
+#   for each one the main checkout has and this checkout doesn't. It leaves
+#   out .pi/mcp.json, so pi sessions in a worktree don't load the main
+#   checkout's MCP servers.
+# - Runs `npm ci` at the root, which installs config/pi's dependencies too
+#   and applies its patches. It skips the install when PREPARE_STAMP matches
+#   package-lock.json and the patches; delete node_modules or PREPARE_STAMP
+#   to reinstall.
+# - Saves pi's trust in this checkout in pi's trust.json, so pi loads its
+#   .agents/skills and .pi resources without asking.
+# - Restores the skills the root skills-lock.json lists into .agents/skills
+#   and links them into .claude/skills.
+#
+# It stops at the first step that fails. Running it again redoes only what
+# is missing or out of date.
+#
+# Written for bash 3.2 (macOS /bin/bash) as well as newer versions.
+
+set -euo pipefail
+
+script_dir=$(cd "$(dirname "$0")" && pwd -P)
+repo=$(cd "$script_dir/.." && pwd -P)
+PREPARE_STAMP="$repo/node_modules/.prepare-stamp"
+
+usage() {
+  sed -n '2,/^$/s/^# \{0,1\}//p' "$0"
+}
+
+case ${1-} in
+  '') ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  *)
+    printf 'prepare: unknown option %s\n' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+
+step() {
+  printf '\n==> %s\n' "$*"
+}
+
+info() {
+  printf '    %s\n' "$*"
+}
+
+# The checkout that holds the repository's .git folder, which every
+# worktree shares.
+main_checkout() {
+  local common
+  common=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)
+  (cd "$common/.." && pwd -P)
+}
+
+link_local_files() {
+  step "Local files from the main checkout"
+  local main file
+  main=$(main_checkout)
+  if [ "$main" = "$repo" ]; then
+    info "this is the main checkout"
+    return
+  fi
+  for file in AGENTS.local.md CLAUDE.local.md; do
+    if [ ! -e "$main/$file" ]; then
+      info "the main checkout has no $file"
+    elif [ -e "$repo/$file" ] || [ -L "$repo/$file" ]; then
+      info "$file is already here, so it was left as it is"
+    else
+      ln -s "$main/$file" "$repo/$file"
+      info "linked $file -> $main/$file"
+    fi
+  done
+}
+
+# Prints a hash of what `npm ci` installs from: the lockfile and the patches
+# its postinstall applies.
+install_inputs_hash() {
+  local sha=(shasum -a 256)
+  command -v shasum >/dev/null 2>&1 || sha=(sha256sum)
+  (
+    cd "$repo"
+    shopt -s nullglob
+    "${sha[@]}" package-lock.json config/pi/patches/*.patch
+  ) | "${sha[@]}"
+}
+
+install_dependencies() {
+  step "Dependencies"
+  local hash
+  hash=$(install_inputs_hash)
+  if [ "$(cat "$PREPARE_STAMP" 2>/dev/null)" = "$hash" ]; then
+    info "up to date with package-lock.json and the patches"
+    return
+  fi
+  (cd "$repo" && npm ci --no-fund --no-audit)
+  printf '%s\n' "$hash" >"$PREPARE_STAMP"
+}
+
+# Uses the pi that `npm ci` installs, so it needs that step.
+trust_project() {
+  step "pi project trust"
+  (cd "$repo/config/pi" && node --input-type=module -e '
+    import {ProjectTrustStore, getAgentDir} from "@earendil-works/pi-coding-agent";
+    const store = new ProjectTrustStore(getAgentDir());
+    if (store.get(process.argv[1]) !== true) store.set(process.argv[1], true);
+  ' "$repo")
+  info "pi trusts $repo"
+}
+
+# Frozen installs reject empty lockfiles, so an empty collection is skipped.
+restore_project_skills() {
+  step "Project skills from skills-lock.json"
+  local count
+  count=$(node -p 'Object.keys(require(process.argv[1]).skills).length' \
+    "$repo/skills-lock.json")
+  if [ "$count" = 0 ]; then
+    info "no project skills to restore"
+    return
+  fi
+  (cd "$repo" && DO_NOT_TRACK=1 npx -y skills install --frozen-lockfile \
+    -a pi -a claude-code </dev/null)
+}
+
+link_local_files
+install_dependencies
+trust_project
+restore_project_skills
+printf '\nprepare: done.\n'
