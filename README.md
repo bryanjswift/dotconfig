@@ -173,6 +173,25 @@ lists what it changes.
 
     bash ~/Documents/code/dotconfig/.agents/setup
 
+[.agents/prepare](.agents/prepare) does the part of that setup that belongs
+to one checkout, such as a new worktree: it installs the dependencies,
+trusts the checkout in pi, restores the project skills and links
+`AGENTS.local.md` and `CLAUDE.local.md` from the main checkout.
+`.agents/setup` runs it too. Its header comment lists what it does.
+
+    bash .agents/prepare
+
+[t3.json](t3.json) has T3 Code run it in each worktree it creates, without
+holding the agent until it finishes. Depending on its settings, T3 Code may
+pick up the script only after **Import from t3.json** in the project's
+settings.
+
+pi trusts a folder when it or a folder above it is trusted, and `prepare`
+adds no trust entry for a checkout that's already trusted this way. To keep
+`trust.json` from collecting an entry for each worktree T3 Code creates,
+run pi's `/trust` once in one of them and trust its parent folder,
+`~/.t3/worktrees/dotconfig` by default.
+
 ### Agent observability
 
 [`agento11y`](https://github.com/grafana/agento11y) sends coding agent
@@ -254,7 +273,7 @@ alone, run `npx skills add <source> --skill <name>` from the repository root
 and commit the updated [skills-lock.json](skills-lock.json). The installed
 copies are gitignored.
 
-[.agents/setup](.agents/setup) skips the project restore when the root
+[.agents/prepare](.agents/prepare) skips the project restore when the root
 lockfile lists no skills. Otherwise it restores them into `.agents/skills/`
 and links them into `.claude/skills/`. To restore just those skills, run
 `npx skills install --frozen-lockfile -a pi -a claude-code` from the root.
