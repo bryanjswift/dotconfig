@@ -55,10 +55,16 @@ When requirements conflict, the earlier one wins.
 
 ## How to read and change this specification
 
+For what to build and verify before the first release, see
+[MILESTONES.md](MILESTONES.md).
+
 Each requirement in sections 3–16 carries one of these labels:
 
-- **Must** means the first release requires this behaviour. A shortfall is
-  a defect. List it against its ID in section 20 until fixed.
+- **Must** means the first release requires this behaviour. An intermediate
+  milestone may cover only part of a Must or leave it out entirely. Work
+  outside the milestone's scope is unfinished work, not a defect. A
+  shortfall in behaviour the milestone claims to deliver is a defect. List
+  it against its ID in section 20 until fixed.
 - **Should** means the extension tries. Falling short is not a defect or a
   reason to open an issue unless the owner asks.
 - **Later release** marks planned behaviour, not a first-release obligation.
