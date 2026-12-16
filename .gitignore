@@ -1,4 +1,4 @@
-# Agent skills are installed on demand from skills-lock.json (`npx skills install`).
+# Ignore skills restored from the root skills-lock.json, not this repo's own skills.
 .agents/skills/*
 !.agents/skills/pi-subagents-maintenance
 !.agents/skills/pi-subagent-telemetry
@@ -6,6 +6,10 @@
 !.agents/skills/update-adapted-skills
 # The skills CLI links those skills here for Claude Code.
 /.claude/skills/
+
+# Restored from config/agents/skills-lock.json.
+/config/agents/.agents/skills/
+/config/agents/.claude/skills/
 
 # A developer's own preferences for agents working in this repository.
 /AGENTS.local.md

@@ -36,10 +36,11 @@
 #   through ~/.agents/AGENTS.md.
 # - ~/.claude/CLAUDE.md, importing ~/.agents/AGENTS.md, when no CLAUDE.md is
 #   there. Claude Code doesn't read a global AGENTS.md itself.
-# - Links for each skill in config/agents/skills into ~/.agents/skills (pi)
-#   and ~/.claude/skills (Claude Code).
-# - The skills skills-lock.json pins, restored into .agents/skills and linked
-#   into .claude/skills.
+# - Skills restored from config/agents/skills-lock.json and linked alongside
+#   config/agents/skills into ~/.agents/skills (pi) and ~/.claude/skills
+#   (Claude Code). Removes obsolete links owned by this checkout.
+# - When the root skills-lock.json lists project skills, restores them into
+#   .agents/skills and links them into .claude/skills.
 # - pi's trust in this repository, saved in pi's trust.json, so pi loads
 #   its .agents/skills and .pi resources without asking.
 # - The clone's git hooks (core.hooksPath=.githooks).
@@ -526,22 +527,25 @@ create_claude_instructions() {
 }
 
 link_shared_skills() {
-  step "Shared skills from config/agents/skills"
-  local skill name
-  for skill in "$repo"/config/agents/skills/*/; do
-    [ -f "$skill/SKILL.md" ] || continue
-    skill=${skill%/}
-    name=$(basename "$skill")
-    link "$skill" "$HOME/.agents/skills/$name"
-    link "$skill" "$HOME/.claude/skills/$name"
-  done
+  step "Shared skills from config/agents"
+  node "$repo/scripts/install-agent-skills.mjs" \
+    || fail "couldn't install the shared agent skills"
 }
 
+# Frozen installs reject empty lockfiles. Skip only an empty collection,
+# not a missing or unreadable lockfile.
 restore_locked_skills() {
-  step "Skills pinned in skills-lock.json"
-  (cd "$repo" && DO_NOT_TRACK=1 npx -y skills install --frozen-lockfile \
-    -a pi -a claude-code </dev/null) \
-    || fail "couldn't restore the skills in skills-lock.json"
+  step "Project skills from skills-lock.json"
+  local count
+  if ! count=$(node -p 'Object.keys(require(process.argv[1]).skills).length' "$repo/skills-lock.json"); then
+    fail "couldn't read the project skills in skills-lock.json"
+  elif [ "$count" = 0 ]; then
+    info "no project skills to restore"
+  else
+    (cd "$repo" && DO_NOT_TRACK=1 npx -y skills install --frozen-lockfile \
+      -a pi -a claude-code </dev/null) \
+      || fail "couldn't restore the skills in skills-lock.json"
+  fi
 }
 
 configure_git_hooks() {

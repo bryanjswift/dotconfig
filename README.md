@@ -145,16 +145,20 @@ remote (or from the checkout's name when there's no remote), and what to
 do when that location doesn't exist. `~/.claude/CLAUDE.md` imports it with
 `@~/.agents/project-notes.md`.
 
-[config/agents/skills](config/agents/skills) holds skills shared by the
-harnesses. Link each one into `~/.agents/skills`, which pi reads, and into
-`~/.claude/skills` for Claude Code:
+[scripts/install-agent-skills.mjs](scripts/install-agent-skills.mjs) restores
+the skills pinned in [config/agents/skills-lock.json](config/agents/skills-lock.json)
+into `config/agents/.agents/skills/`. It links each of them and each skill
+maintained in [config/agents/skills](config/agents/skills) into
+`~/.agents/skills/` for pi and `~/.claude/skills/` for Claude Code.
 
-    mkdir -p ~/.agents/skills ~/.claude/skills
-    for skill in ~/Documents/code/dotconfig/config/agents/skills/*/; do
-      name=$(basename "$skill")
-      ln -s "${skill%/}" ~/.agents/skills/"$name"
-      ln -s "${skill%/}" ~/.claude/skills/"$name"
-    done
+    node ~/Documents/code/dotconfig/scripts/install-agent-skills.mjs
+
+Run the [skills CLI](https://skills.sh) from `config/agents/`, without
+`--global`, to change the personal collection. For example, use
+`npx skills add <source> --skill <name> -a pi` or `npx skills remove <name>`.
+Commit the updated lockfile and rerun the script after changing either
+collection. It removes obsolete links into this checkout and stops rather
+than replacing a skill installed by another tool.
 
 [config/pi](config/pi) is a pi package with pi's extensions and
 keybindings. pi doesn't load it until it's set up; see
@@ -244,19 +248,19 @@ reads `config.env`. Claude Code reads it too, through the
 
 ### Skills for working in this repository
 
-This repository's own skills are committed (see [where a skill
-lives](docs/agents/agent-guidance.md#where-a-skill-lives)). The
-[`skills`](https://skills.sh) CLI installs the others from `skills-lock.json`,
-which pins each to a source commit and content hash. The installed copies are
-gitignored.
+Skills written for this repository are committed in
+[.agents/skills](.agents/skills). To add an upstream skill for this project
+alone, run `npx skills add <source> --skill <name>` from the repository root
+and commit the updated [skills-lock.json](skills-lock.json). The installed
+copies are gitignored.
 
-    # restore every skill in skills-lock.json
-    npx skills install
+[.agents/setup](.agents/setup) skips the project restore when the root
+lockfile lists no skills. Otherwise it restores them into `.agents/skills/`
+and links them into `.claude/skills/`. To restore just those skills, run
+`npx skills install --frozen-lockfile -a pi -a claude-code` from the root.
 
-To add or remove one, run `npx skills add <source> --skill <name>` or
-`npx skills remove <name>` from the repository root and commit the
-updated `skills-lock.json`. pi loads a project's skills only once the
-project is trusted (`/trust`).
+pi loads project skills once the project is trusted (`/trust`). For skills
+shared across projects, see [coding agents](#coding-agents).
 
 # mutt and friends
 

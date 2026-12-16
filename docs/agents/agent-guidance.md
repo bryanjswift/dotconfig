@@ -13,11 +13,11 @@ this says where each kind lives here.
 
 ## Where a skill lives
 
-- `config/agents/skills` holds skills shared across harnesses, including any
-  skill that targets T3 Code, whose agents load skills from there. A shared
-  skill is active once it's linked as the
-  [README](../../README.md#coding-agents) describes; link it when its edits
-  are done.
+- `config/agents/skills` holds shared skills written or adapted here,
+  including skills for T3 Code, whose agents load skills from there.
+  For unmodified upstream skills shared across projects, manage
+  `config/agents/skills-lock.json` from `config/agents/`. After adding or
+  removing a shared skill, run the [installer](../../README.md#coding-agents).
 - `config/pi/skills` holds skills that only pi runs (see
   [`config/pi/README.md`](../../config/pi/README.md#skills)), and
   `config/pi/agents` holds the profiles pi's `dispatch` runs.
