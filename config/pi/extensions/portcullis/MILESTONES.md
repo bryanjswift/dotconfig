@@ -20,6 +20,10 @@ from selected pi and subagent sessions and produces a report. Never run a
 recorded command, tool or script. Keep the sessions and report local. Use
 made-up sessions for tests committed to the repository.
 
+When selecting sessions for replay, consult `portcullis/replay-cases.md`
+in the [project notes](SPEC.md#portcullis-extension-for-pi) if available.
+Revisit cases outside the current scope as rule coverage grows.
+
 ### Scope
 
 - Parse `bash` calls (S6.1–S6.3). Start with literal commands and pipelines.
@@ -63,6 +67,10 @@ as the replacement decision in S15.2.
 4. Rerun with the same inputs, rules and path context. Decisions and
    counts agree. The owner can trace a surprising result to the original
    call and see which rule or gap explains it.
+5. Identify recurring patterns in the sample and representative sessions
+   worth retaining as replay cases. Record them in `portcullis/replay-cases.md`
+   in the project notes for the owner's review. Explain what each case
+   would help evaluate.
 
 Use the report to choose the next rules to implement. No minimum allow
 rate is needed to finish this milestone.
