@@ -45,7 +45,7 @@ type CandidateSpec = readonly [provider: string, id: string];
 const FAST_MODEL_CANDIDATES: Record<string, readonly CandidateSpec[]> = {
   'openai-codex': [
     ['openai-codex', 'gpt-6-luna'],
-    ['openai-codex', 'gpt-6.1-terra'],
+    ['openai-codex', 'gpt-6.2-sol'],
     ['openai-codex', 'gpt-5.6-luna'],
   ],
   anthropic: [
