@@ -9,6 +9,7 @@ import {
 } from '../corpus.ts';
 import {HIDDEN} from './hidden.ts';
 import {PARSERS} from './parsers.ts';
+import {PRIOR_ART, PRIOR_ART_CONTROL} from './prior-art.ts';
 
 /** A group whose inputs are in the text file of the given name here. */
 function group(file: string, specs: SourcedCase[]): Corpus {
@@ -19,4 +20,6 @@ function group(file: string, specs: SourcedCase[]): Corpus {
 export const CORPUS: Corpus = corpus([
   group('parsers.txt', PARSERS),
   group('hidden.txt', HIDDEN),
+  group('prior-art.txt', PRIOR_ART),
+  {cases: PRIOR_ART_CONTROL, problems: []},
 ]);
