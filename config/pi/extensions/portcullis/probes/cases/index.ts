@@ -11,6 +11,7 @@ import {BASH_VERSIONS, BASH_VERSIONS_CONTROL} from './bash-versions.ts';
 import {HIDDEN} from './hidden.ts';
 import {PARSERS} from './parsers.ts';
 import {PRIOR_ART, PRIOR_ART_CONTROL} from './prior-art.ts';
+import {STRESS} from './stress.ts';
 
 /** A group whose inputs are in the text file of the given name here. */
 function group(file: string, specs: SourcedCase[]): Corpus {
@@ -25,4 +26,5 @@ export const CORPUS: Corpus = corpus([
   {cases: PRIOR_ART_CONTROL, problems: []},
   group('bash-versions.txt', BASH_VERSIONS),
   {cases: BASH_VERSIONS_CONTROL, problems: []},
+  {cases: STRESS, problems: []},
 ]);
