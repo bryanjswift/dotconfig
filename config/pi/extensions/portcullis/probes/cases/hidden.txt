@@ -1,0 +1,115 @@
+The hidden-command probes from the project notes' research/bash-tool-safety/
+bash-parsers.md, each hiding `rm` somewhere. The research abbreviates
+some with an ellipsis; their bodies here are rebuilt from what each probe
+tests. hidden.ts gives each one's expected result. Each input starts
+after a header line naming its id.
+
+### coproc-simple
+coproc rm a
+### coproc-named
+coproc NAME { rm a; }
+### time-p
+time -p rm a
+### nested-escaped-backticks
+echo `echo \`rm a\``
+### newline-after-3-pipeline
+a | b | c
+rm a 2>/dev/null
+### heredoc-partly-quoted-delimiter
+cat <<E"O"F
+$(rm a)
+EOF
+### heredoc-then-command
+cat <<EOF; rm a
+hello
+EOF
+### heredoc-redirect-pipe
+cat <<EOF 2>&1 | rm a
+hello
+EOF
+### arith-or-subshell
+echo $((echo a); rm b)
+### escaped-dollar-paren
+echo \$(rm a)
+### param-default-subst
+echo ${x:-$(rm a)}
+### subscript-assign
+x[$(rm a)]=1
+### subscript-expansion
+echo ${x[$(rm a)]}
+### arith-expansion-subst
+echo $(( $(rm a) + 1 ))
+### arith-command-subst
+(( $(rm a) ))
+### arith-subscript-subst
+(( a[$(rm a)] ))
+### double-bracket-subst
+[[ $(rm a) == x ]]
+### for-in-subst
+for i in $(rm a); do :; done
+### case-word-subst
+case $(rm a) in *) ;; esac
+### case-in-subst
+echo $(case x in x) rm a;; esac)
+### quoted-paren-in-subst
+echo $(echo ')'; rm a)
+### comment-in-subst
+echo $(echo hi # )
+rm a
+)
+### locale-string-subst
+echo $"hi $(rm a)"
+### declaration-substs
+declare x=$(rm a); export y=$(rm b); local z=`rm c`
+### bang
+! rm a
+### select
+select x in a; do rm a; done
+### function-subshell-body
+f() ( rm a ); f
+### group-redirect
+{ rm a; } > f
+### procsubst-input
+cat < <(rm a)
+### herestring-unquoted-subst
+cat <<< $(rm a)
+### heredoc-subst
+cat <<EOF
+$(rm a)
+EOF
+### heredoc-backslash-delimiter
+cat <<\EOF
+$(rm a)
+EOF
+### two-heredocs
+cat <<A <<B
+$(rm a)
+A
+$(rm b)
+B
+### single-quoted-subst
+echo '$(rm a)'
+### escaped-subst-in-double-quotes
+echo "\$(rm a)"
+### redirect-target-subst
+echo > $(rm a)
+### fd-variable-redirect-subst
+exec {fd}> $(rm a)
+### brace-subst
+echo {$(rm a),b}
+### trap-subst
+trap "$(rm a)" EXIT
+### backtick-in-double-quotes
+echo "`rm a`"
+### redirect-before-args
+echo >/dev/null x; rm >/dev/null a
+### test-merge-then-command
+[ 1 ]
+echo >f
+[ ]
+rm a
+### assign-redirect-and
+x=1 2>/dev/null && rm a
+### redirect-then-if
+a | b > f
+if true; then rm a; fi

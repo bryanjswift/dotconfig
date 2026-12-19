@@ -7,6 +7,7 @@ import {
   type SourcedCase,
   sourcedCases,
 } from '../corpus.ts';
+import {HIDDEN} from './hidden.ts';
 import {PARSERS} from './parsers.ts';
 
 /** A group whose inputs are in the text file of the given name here. */
@@ -15,4 +16,7 @@ function group(file: string, specs: SourcedCase[]): Corpus {
   return sourcedCases(text, specs);
 }
 
-export const CORPUS: Corpus = corpus([group('parsers.txt', PARSERS)]);
+export const CORPUS: Corpus = corpus([
+  group('parsers.txt', PARSERS),
+  group('hidden.txt', HIDDEN),
+]);
