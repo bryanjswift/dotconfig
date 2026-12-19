@@ -6,7 +6,7 @@ Neither intercepts live calls or replaces pi-automode.
 
 Plan work against one milestone's acceptance criteria. Where it names
 only part of a requirement, implement that part. Leave the rest for a
-later milestone, not the defect list. Changing a release requirement still
+later milestone; it isn't a defect. Changing a release requirement still
 needs the owner's decision under the
 [change process](SPEC.md#how-to-read-and-change-this-specification).
 

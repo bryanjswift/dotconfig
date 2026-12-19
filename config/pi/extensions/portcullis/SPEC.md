@@ -63,8 +63,8 @@ Each requirement in sections 3–16 carries one of these labels:
 - **Must** means the first release requires this behaviour. An intermediate
   milestone may cover only part of a Must or leave it out entirely. Work
   outside the milestone's scope is unfinished work, not a defect. A
-  shortfall in behaviour the milestone claims to deliver is a defect. List
-  it against its ID in section 20 until fixed.
+  shortfall in behaviour the milestone claims to deliver is a defect. File
+  it as described in section 20.
 - **Should** means the extension tries. Falling short is not a defect or a
   reason to open an issue unless the owner asks.
 - **Later release** marks planned behaviour, not a first-release obligation.
@@ -83,8 +83,8 @@ or release, priorities, limits or exclusions. Propose such a change in a
 **separate change request** and stop for the owner's decision. Explain why,
 what the user gains and loses, the costs to build, maintain and use it,
 which requirements it affects, and the alternatives, including no change.
-Do not bundle the decision with implementation. Defect entries can accompany
-code changes; remove the entry with the fix. Keep IDs stable. Never reuse a
+Do not bundle the decision with implementation. A defect doesn't need the
+owner's decision; its fix closes its issue. Keep IDs stable. Never reuse a
 retired ID.
 
 ## 3. Coverage
@@ -520,7 +520,10 @@ These need the owner's decision.
 
 ## 20. Known defects
 
-No implementation exists yet.
+Known defects are
+[open GitHub issues labelled `portcullis` and `bug`](https://github.com/bryanjswift/dotconfig/issues?q=is%3Aissue%20is%3Aopen%20label%3Aportcullis%20label%3Abug),
+not entries in this document. Each issue's title names the ID of the
+requirement the code falls short of. The fix closes the issue.
 
 ## Appendix A: read-only commands
 
