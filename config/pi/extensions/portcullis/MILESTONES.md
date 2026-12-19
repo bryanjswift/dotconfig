@@ -10,6 +10,10 @@ later milestone; it isn't a defect. Changing a release requirement still
 needs the owner's decision under the
 [change process](SPEC.md#how-to-read-and-change-this-specification).
 
+The code and its tests live in this folder. Run the tests with
+`node --test`. pi loads an extension folder that has an `index.ts` or a
+`package.json` with a `pi` field, so give it neither before Milestone 3.
+
 ## 1. Offline evaluator and replay
 
 **Question:** How much of the owner's actual work can a small set of
@@ -17,7 +21,8 @@ rules settle quickly, and which missing rules would help most?
 
 **Deliverable:** A repeatable local command that evaluates recorded calls
 from selected pi and subagent sessions and produces a report. Never run a
-recorded command, tool or script. Keep the sessions and report local. Use
+recorded command, tool or script. Keep the sessions and report local:
+write the report under `~/.pi/agent/portcullis/replay/`. Use
 made-up sessions for tests committed to the repository.
 
 When selecting sessions for replay, consult `portcullis/replay-cases.md`
