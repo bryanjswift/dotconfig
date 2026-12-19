@@ -1,0 +1,25 @@
+Syntax bash 4 and later added, which macOS's bash 3.2 rejects or reads
+differently, and quoting whose result depends on the version.
+bash-versions.ts gives each one's expected result and has the inputs with
+carriage returns. Each input starts after a header line naming its id.
+
+### append-both-streams
+echo hi &>> all.log
+### case-fall-through
+case x in x) echo a ;& y) echo b ;; esac
+### case-keep-matching
+case x in x) echo a ;;& x) echo b ;; esac
+### fd-variable-redirect
+exec {fd}> out.txt
+### uppercase-expansion
+x=a; echo ${x^^}
+### lowercase-expansion
+x=A; echo ${x,,}
+### prompt-expansion-subst
+x='$(rm a)'; echo ${x@P}
+### unicode-escape
+echo $'\u0041'
+### mapfile
+mapfile -t lines < input.txt
+### ansi-c-nul
+printf %s $'a\0b'

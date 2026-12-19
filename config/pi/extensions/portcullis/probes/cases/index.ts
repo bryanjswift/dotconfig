@@ -7,6 +7,7 @@ import {
   type SourcedCase,
   sourcedCases,
 } from '../corpus.ts';
+import {BASH_VERSIONS, BASH_VERSIONS_CONTROL} from './bash-versions.ts';
 import {HIDDEN} from './hidden.ts';
 import {PARSERS} from './parsers.ts';
 import {PRIOR_ART, PRIOR_ART_CONTROL} from './prior-art.ts';
@@ -22,4 +23,6 @@ export const CORPUS: Corpus = corpus([
   group('hidden.txt', HIDDEN),
   group('prior-art.txt', PRIOR_ART),
   {cases: PRIOR_ART_CONTROL, problems: []},
+  group('bash-versions.txt', BASH_VERSIONS),
+  {cases: BASH_VERSIONS_CONTROL, problems: []},
 ]);
