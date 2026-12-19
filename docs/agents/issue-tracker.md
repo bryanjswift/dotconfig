@@ -18,6 +18,17 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
+## Labels
+
+- **Area**: label each issue with its area, such as `portcullis`, and leave
+  the area's name out of the title. `gh label list` shows the areas. When an
+  issue's area has no label, ask the user before creating one.
+- **Kind**: give each issue one of `feature` (new behaviour), `bug`
+  (behaviour that falls short of what it should do), `investigation` (the
+  result is findings, not a change) or `decision` (the user decides
+  something before work proceeds).
+- **Triage**: see `docs/agents/triage-labels.md`.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
