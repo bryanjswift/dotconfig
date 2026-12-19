@@ -10,6 +10,7 @@ import {
   type Rewrite,
   type Word,
 } from '../split-call.ts';
+import type {SourcedCase} from './corpus.ts';
 import type {
   ExpectedCommand,
   ExpectedConstruct,
@@ -145,19 +146,33 @@ export function error(): ExpectedResult {
   return {type: 'error'};
 }
 
-/** What a case can leave out: its marks default to the common case. */
-type CaseSpec = Pick<ProbeCase, 'id' | 'source' | 'expected'> &
-  Partial<Pick<ProbeCase, 'shells' | 'probe' | 'seed'>>;
+/** The marks a case can leave out, to take their usual values. */
+type Defaulted = 'shells' | 'probe' | 'seed' | 'standIns';
 
 /**
- * A probe case. Bash 3.2 and 5 agree, the check runs it and seeds no files,
- * unless the spec says otherwise.
+ * The usual marks: the shells agree, and the check runs the input with no
+ * seeded files and no stand-ins beyond the commands its parts name.
  */
-export function probe(spec: CaseSpec): ProbeCase {
-  return {
-    shells: 'agree',
-    probe: 'run',
-    seed: [],
-    ...spec,
-  };
+const USUAL: Pick<ProbeCase, Defaulted> = {
+  shells: 'agree',
+  probe: 'run',
+  seed: [],
+  standIns: [],
+};
+
+/** A probe case, with its marks taking their usual values unless given. */
+export function probe(
+  spec: Omit<ProbeCase, Defaulted> & Partial<Pick<ProbeCase, Defaulted>>,
+): ProbeCase {
+  return {...USUAL, ...spec};
+}
+
+/**
+ * A case whose input its group's text file holds under the same id, with its
+ * marks taking their usual values unless given.
+ */
+export function listed(
+  spec: Omit<SourcedCase, Defaulted> & Partial<Pick<SourcedCase, Defaulted>>,
+): SourcedCase {
+  return {...USUAL, ...spec};
 }

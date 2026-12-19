@@ -36,6 +36,12 @@ export type ProbeCase = {
    * input, for the redirections that read them.
    */
   seed: string[];
+  /**
+   * Commands the input reaches only through a word bash works out at run
+   * time, such as `vi` in `"${EDITOR:-vi}"`. No part names them, so the case
+   * lists them for the check to give them stand-ins.
+   */
+  standIns: string[];
 };
 
 /**

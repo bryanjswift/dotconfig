@@ -1,0 +1,15 @@
+{
+  "cases": {
+    "BAD-double-pipe": "69acc538eec850eab5875c5ceeaca888f0a6fbf016eca7e1e95d508d2d65c0e2",
+    "PROBE-heredoc-backslash-line": "2e86e15b048e0d3a07bd5429d5698a9bed4e24b58d91026af0fafc07723f15bd",
+    "PROBE-redirect-mid-args": "2ac30ed05220f58505c343eef8e958a474c1d464d548282c1796ca5715c3c9e1",
+    "git-status": "bed7d74b0b79412818e3724842e3c3b7a47f8325b8dd90a1708e7684dd7fa078",
+    "heredoc-unquoted": "9b4df715a530ddae074cf0e5e5b34b8f07c51e24a562474f14fc051204cdb002",
+    "rg-pipe": "adf050c53dab3eb2e2cbe8a3cb58dc28741ced7eed577762eb8b94be02fed444"
+  },
+  "check": "636aab3222263fea06a2da1b9047226c32966ec1c08b819fcd9e4bab1546bdce",
+  "shells": {
+    "bash 3.2": "3.2.57(1)-release",
+    "bash 5": "5.3.20(1)-release"
+  }
+}

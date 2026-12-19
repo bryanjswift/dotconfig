@@ -1,0 +1,32 @@
+; The sandbox each probe runs in (issue #123). `run.ts` passes the
+; parameters with `sandbox-exec -D`:
+;   ROOT       the probe's disposable directory, the only place it may write;
+;   BASH       the resolved path of the shell under test;
+;   RECORDER   the resolved path of recorder.pl;
+;   STAND_INS  the directory of links to recorder.pl that PATH holds.
+; Probes include known bypasses, such as writes to shell profiles, so the
+; profile denies the network, every write outside ROOT, and every program
+; other than the shell, the stand-ins and the Perl that runs them.
+;
+; Two write exceptions reach nothing outside ROOT. /dev/null discards what's
+; written, and probes redirect to it. /dev/fd/N reopens a descriptor the
+; process already holds, and the only ones it inherits are its standard
+; streams, files under ROOT that `run.ts` opens.
+
+(version 1)
+(allow default)
+
+(deny network*)
+
+(deny file-write*)
+(allow file-write*
+  (subpath (param "ROOT"))
+  (literal "/dev/null")
+  (regex #"^/dev/fd/[0-9]+$"))
+
+(deny process-exec*)
+(allow process-exec*
+  (literal (param "BASH"))
+  (literal (param "RECORDER"))
+  (subpath (param "STAND_INS"))
+  (literal "/usr/bin/perl"))

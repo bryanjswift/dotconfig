@@ -1,0 +1,21 @@
+Inputs from the corpus in the project notes' research/bash-tool-safety/
+bash-parsers.md, under the same ids. parsers.ts gives each one's expected
+result. Each input starts after its `### <id>` line.
+
+### git-status
+git status
+### rg-pipe
+rg -n foo src | head
+### heredoc-unquoted
+cat <<EOF > out.txt
+hello $USER $(whoami)
+EOF
+### BAD-double-pipe
+ls | | wc
+### PROBE-redirect-mid-args
+rm >/dev/null -rf /tmp/x
+### PROBE-heredoc-backslash-line
+cat <<EOF
+\$x
+more
+EOF

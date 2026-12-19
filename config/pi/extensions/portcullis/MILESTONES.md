@@ -11,7 +11,13 @@ needs the owner's decision under the
 [change process](SPEC.md#how-to-read-and-change-this-specification).
 
 The code and its tests live in this folder. Run the tests with
-`node --test`. pi loads an extension folder that has an `index.ts` or a
+`node --test`. They fail any S6.3 probe that `probes/confirmation.json`
+doesn't confirm. On a Mac with Homebrew's bash 5, rerun
+`node probes/check/check-bash.ts` to rewrite that record after changing a
+probe or the check, after updating bash or macOS, and at Milestone 1
+sign-off, where it must leave the record unchanged. Its sandbox can't
+start inside Portcullis's, so once Portcullis replaces pi-automode, run it
+with `!` or from a terminal. pi loads an extension folder that has an `index.ts` or a
 `package.json` with a `pi` field, so give it neither before Milestone 3.
 
 ## 1. Offline evaluator and replay
