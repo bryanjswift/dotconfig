@@ -47,6 +47,13 @@ return. When the `switch` handles only some members, its `default` does what's
 intended for the rest, such as `default: return state`, with a comment when
 the reason isn't obvious.
 
+## Returning a union
+
+Write a union's members inline at each `return`, such as
+`return {status: 'api-error', error}`, rather than through small helpers
+such as `apiError(error)`. Every shape the function can return is then
+visible where the function is read.
+
 ## Type tests
 
 Every `@ts-expect-error` says what it rejects and why, so a reader can tell
