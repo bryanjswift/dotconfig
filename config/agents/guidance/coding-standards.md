@@ -71,6 +71,11 @@ bypass the check that makes a value valid. If the types still allow a
 failure, return it rather than stopping the program, even if you believe
 it can't happen.
 
+The reverse also holds: don't add runtime handling for a value the types
+rule out, such as a field typed `Validator | undefined` holding something
+that is neither. When handling it would make one piece of code differ from
+its siblings, mention the case instead of handling it.
+
 - Use a result type for either a value or one failure, so the two can't
   both be present or both be absent.
 - Model a condition or lifecycle with one type, such as a union or enum,
