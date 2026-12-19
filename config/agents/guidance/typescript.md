@@ -84,6 +84,11 @@ block, since the union's documentation should says what each case represents.
 Catch only the errors you mean to handle, such as
 `error instanceof YAMLParseError`, and re-throw the rest.
 
+Name a caught value `reason`, typed `unknown`, in `catch (reason)` and in
+parameters that receive one. Anything can be thrown, and `error` reads as
+an `Error` instance. Narrow with `instanceof Error` before reading `.name`
+or `.message`.
+
 ## Tests
 
 A test-first stub throws, such as `throw new Error('Not implemented')`, and
