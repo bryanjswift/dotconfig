@@ -103,6 +103,11 @@ because T3 Code's agents load skills from there.
   subagents, for independent advice on a design decision, then reports where
   they agree and disagree. `SOURCE.md` records the upstream skill it's
   adapted from.
+- [`council-rex`](skills/council-rex/SKILL.md) asks the same design council
+  to reconsider its advice in continuing pi conversations. It needs Rex and
+  Python 3. The [runner](skills/council-rex/scripts/council-rex.py) waits
+  for one answer at a time so the coordinator can check it while the other
+  members work.
 - `supervise-ticket` follows `implement-ticket`, but hands each step of the
   work plan to a `worker-bee` subagent (`agents/worker-bee.md`) and commits
   the diffs that come back.
@@ -113,6 +118,31 @@ because T3 Code's agents load skills from there.
   repository's `.pi/agents/` runs it as a subagent, so sessions started at
   the repository root can dispatch reviews in parallel and finish them
   from the result file each one writes.
+
+### Council Rex session IDs
+
+To associate a delegate with its coordinator, read the `id` in the pi
+session header. Match the **whole ID**, not a filename or an ID prefix:
+
+```text
+<coordinator>.council-rex.<invocation>.<seat>
+```
+
+Split at the last three dots (`id.rsplit('.', 3)` in Python):
+
+- `coordinator` is the coordinator's complete, case-sensitive `PI_SESSION_ID`.
+  It can itself contain dots. A missing ID stops the launch.
+- `council-rex` is literal. `invocation` is 16 random lowercase hexadecimal
+  digits shared by all members of one council. Group by coordinator and
+  invocation, since one coordinator can hold several councils.
+- `seat` is the member's one-based position in the launch model list, in
+  decimal without leading zeros. Seats never change or get renumbered when
+  a member fails. Read the model from the conversation, not the seat number.
+
+For example, `work.42.council-rex.5fc9a42701eab376.2` belongs to coordinator
+`work.42`. All rounds for that member use this one ID. The random answer
+IDs in reports, the separate brief reviewer and Rex's session and block IDs
+are not part of this convention.
 
 ## Profiles
 
