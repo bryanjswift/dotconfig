@@ -4,10 +4,12 @@ In a project that uses moon, build, test and run other tasks through its
 moon tasks, even for a quick check; a result from outside moon can differ from
 what the real task does.
 
-- Run moon as `./node_modules/.bin/moon`, the version pinned in
-  `package.json`. A globally installed moon may be a different version.
+- Follow the project's instructions for invoking moon. Otherwise use the
+  version its tool manager or package lockfile pins. If the pins disagree,
+  report the conflict rather than choosing one. A global `moon` on `PATH`
+  may be a different version.
 - Before running a `moon run` command, or writing one into docs, run
-  `./node_modules/.bin/moon project <id>` to see the project's resolved
+  `moon project <id>` with that executable to see the project's resolved
   tasks, rather than assuming their names. To change a task, its "Inherits
   from" list shows which `.moon/tasks/*.yml` file defines it.
 - Moon caches task results. When a task returns a cached result after you've
