@@ -29,6 +29,23 @@ then makes. Code review happens separately.
   delegate threads, which stay alive between rounds. So the brief carries
   all context, the answer has a length limit, and the parent passes the
   earlier answers into the next round itself, presenting them neutrally.
+- **Before round 1:** upstream gives each delegate "the request and
+  relevant context"; agreeing it first is the adaptation's own. A lean
+  toward an option gets into a brief from the user's request as well as
+  the coordinator's framing: one council's brief made leaving things in
+  place the clear default.
+  - The coordinator distils the request in its own neutral words, and the
+    user shapes it until they agree it. The user sees only the
+    distillation, because the whole brief is much longer than the part
+    they care about.
+  - A member from another provider reviews the distillation for a lean,
+    since a model from the coordinator's provider may share its blind
+    spots. Reviews repeat on every change until the user releases the
+    distillation; a clean review doesn't release it.
+  - The rest of the brief only names files and what they hold, so the
+    part nobody reviews has nothing to lean with.
+  - Options go in a random order so the first doesn't read as the main
+    one.
 - **Between rounds:** upstream passes nothing between rounds, so all of
   this is the adaptation's own.
   - Every earlier answer is anonymous, the delegate's own included, so a
