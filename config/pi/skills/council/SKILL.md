@@ -16,7 +16,7 @@ claim, and report where they agree and disagree.
 | Delegate     | Model                         |
 | ------------ | ----------------------------- |
 | Claude Fable | `claude-sdk/claude-fable-5-2` |
-| GPT Astra    | `openai-codex/gpt-6.2-astra`  |
+| GPT Astra    | `openai-codex/gpt-6.3-astra`  |
 | Gemini Neon  | `google/gemini-4-neon`        |
 
 If the user names other members, use those. Run each at `thinking: "high"`.
