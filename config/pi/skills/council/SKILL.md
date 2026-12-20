@@ -79,12 +79,19 @@ report without waiting for it, and add its answer when it arrives.
 
 ## 4. Run further rounds
 
-Each round is one answer from every delegate. Once a round's answers are
-all in and checked, start another round when the delegates disagree or one
-of them relied on a claim you found wrong. Stop when a round ends with
-every delegate on the same recommendation, with no delegate changing its
-recommendation, or after round 3. When delegates still disagree after round
-3, report, then ask the user whether to run more rounds.
+Each round is one answer from every delegate. Once a round's answers are all in
+and checked, start another round when the delegates disagree or one of them
+relied on a claim you found wrong. Stop when any of these holds after a
+round:
+
+- every delegate is on the same recommendation and none relied on a claim
+  you found wrong;
+- no delegate changed its recommendation and none relied on a claim you
+  found wrong;
+- it was round 3.
+
+When delegates still disagree after round 3, report, then ask the user
+whether to run more rounds.
 
 Give every answer its own letter, continuing the alphabet across rounds in
 the order the answers arrive: round 1's answers are A to C, round 2's are D
