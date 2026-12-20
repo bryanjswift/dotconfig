@@ -1,0 +1,8 @@
+{
+  "name": "@dotconfig/portcullis",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dotconfig/shared": "*"
+  }
+}

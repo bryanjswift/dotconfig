@@ -1,6 +1,6 @@
 ---
 name: pi-subagent-telemetry
-description: Keep config/pi's subagent-telemetry.ts matching @grafana/agento11y-pi, so subagents' OpenTelemetry metrics add up with pi's own. Use when updating @grafana/agento11y-pi, pi or @nicknisi/pi-subagents; when subagent metrics in Grafana are missing or differ from the parent session's; or when changing subagent-telemetry.ts, the lib/agento11y-*.ts files it sends through, or the dispatch context it reads.
+description: Keep packages/subagent-telemetry matching @grafana/agento11y-pi, so subagents' OpenTelemetry metrics add up with pi's own. Use when updating @grafana/agento11y-pi, pi or @nicknisi/pi-subagents; when subagent metrics in Grafana are missing or differ from the parent session's; or when changing subagent-telemetry, the packages/shared/src/agento11y-*.ts files it sends through, or the dispatch context it reads.
 ---
 
 # Keeping subagent telemetry matched to agento11y-pi
@@ -8,23 +8,23 @@ description: Keep config/pi's subagent-telemetry.ts matching @grafana/agento11y-
 `@grafana/agento11y-pi` records pi's OpenTelemetry metrics from the events of
 the session it's loaded into. Subagents from `@nicknisi/pi-subagents` run as
 separate sessions in the same process without it, so
-`config/pi/extensions/subagent-telemetry.ts` records their metrics instead.
-It sends them through `config/pi/extensions/lib/agento11y-settings.ts`,
+`packages/subagent-telemetry/src/index.ts` records their metrics instead.
+It sends them through `packages/shared/src/agento11y-settings.ts`,
 `agento11y-tags.ts` and `agento11y-pipeline.ts`, which copy how agento11y-pi
 reads its settings, works out its tags and builds its resource, scope and
-exporter, and which any extension in that folder can use to send metrics of
+exporter, and which any extension depending on `@dotconfig/shared` can use to send metrics of
 its own to the same place. A change to those files can change what every
 extension that uses them sends, which is why the replay check under Checking is
 run after one.
-`config/pi/extensions/subagents.ts` runs each `dispatch` call inside
-`config/pi/extensions/lib/dispatch-context.ts`, which tells each child the
+`packages/subagents/src/index.ts` runs each `dispatch` call inside
+`packages/shared/src/dispatch-context.ts`, which tells each child the
 task that started it.
 
 Paths are relative to the repository root.
 
 ## Derive from agento11y-pi as installed
 
-The current `subagent-telemetry.ts` and `lib/agento11y-*.ts` were written
+The current `subagent-telemetry` and `packages/shared/src/agento11y-*.ts` were written
 against the agento11y-pi version their header comments name. Treat them as
 one past answer, possibly stale, never as the reference. The
 reference is what the installed agento11y-pi does now: read its code and work
@@ -35,16 +35,16 @@ comments should describe the result: each file's header comment names the
 agento11y-pi version it was matched against, and the doc comments on its
 exports say what they do. What each file copies:
 
-- `lib/agento11y-settings.ts`: where settings are read from and their
+- `packages/shared/src/agento11y-settings.ts`: where settings are read from and their
   precedence, local mode, and when metrics are exported at all (objective 4).
-- `lib/agento11y-tags.ts`: the `agento11y.tag.*` attributes and when they are
+- `packages/shared/src/agento11y-tags.ts`: the `agento11y.tag.*` attributes and when they are
   worked out (objective 1).
-- `lib/agento11y-pipeline.ts`: the resource, scope, export interval and the
+- `packages/shared/src/agento11y-pipeline.ts`: the resource, scope, export interval and the
   agent name and version attributes (objectives 1 and 4). Its
   `requestTimeoutMs` option is this repository's, which
-  `delta-telemetry.ts` relies on: keep it, and when it isn't given, build
+  `delta-telemetry` relies on: keep it, and when it isn't given, build
   the exporter as agento11y-pi does.
-- `subagent-telemetry.ts`: the metric names, units, buckets and attributes,
+- `packages/subagent-telemetry/src/index.ts`: the metric names, units, buckets and attributes,
   and the error categories (objective 1), and everything about subagents
   (objectives 2, 3, 5 and 6).
 
@@ -92,7 +92,7 @@ These are the specification. Every one holds after your change.
 
 ## Checking
 
-Run `npm run check` in `config/pi`, then, from the repository root:
+From the repository root, run `moon run subagent-telemetry:check`, then:
 
 ```sh
 node .agents/skills/pi-subagent-telemetry/scripts/compare-metrics.mjs
@@ -116,8 +116,8 @@ as a skill load. Cover what the run doesn't exercise, such as error and
 aborted outcomes, `origin=other`, and any new agento11y-pi behaviour, by
 reading the code paths or by extending the script's tasks.
 
-To compare what `subagent-telemetry.ts` sends, after a change to it or to the
-`lib/` files it uses, with what it sent before, with no model, pi or network:
+To compare what `subagent-telemetry` sends, after a change to it or to the
+shared files it uses, with what it sent before, with no model, pi or network:
 
 ```sh
 node .agents/skills/pi-subagent-telemetry/scripts/replay-metrics.mjs --baseline <rev>
@@ -141,12 +141,12 @@ long timers the pipeline registers with what delay. It does not let the 15 s
 timer run, so how the interval fires on its own is not observed, only what its
 callback does when called. A body that isn't JSON makes a case inconclusive,
 and so do a baseline that sent nothing where its settings call for requests
-and a `--baseline` whose `config/pi/extensions` is the same as the working
+and a `--baseline` whose telemetry and shared packages match the working
 tree's (the default `HEAD` on a clean checkout compares nothing). It compares
 two revisions of this repository, so it can't tell whether the extension still
 matches agento11y-pi; `compare-metrics.mjs` does that.
 
-`config/pi/extensions/delta-telemetry.ts` sends through the same `lib/`
+`packages/delta-telemetry/src/index.ts` sends through the same shared
 files. After a change to them, also run
 `node .agents/skills/pi-subagent-telemetry/scripts/check-delta-telemetry.mjs`,
 which checks what that extension sends and how long its shutdown takes,
@@ -154,7 +154,7 @@ with no model or pi and no network beyond receivers on this machine (its
 header comment lists the cases). It prints `PASS`, `FAIL` or
 `INCONCLUSIVE` for each case, and exits 0 when every case passes.
 
-You're done when `npm run check` passes, the script reports no differences
+You're done when the moon checks pass, the script reports no differences
 (or only differences you've explained as above), and you've checked every
 objective against the installed agento11y-pi's behaviour, not just the
 script's output.

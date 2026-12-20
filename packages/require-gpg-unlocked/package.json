@@ -1,0 +1,9 @@
+{
+  "name": "@dotconfig/require-gpg-unlocked",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

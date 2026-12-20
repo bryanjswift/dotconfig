@@ -3,8 +3,8 @@
 [`patch-package`](https://github.com/ds300/patch-package) applies these
 patches on every `npm ci` or `npm install` at the repository root, through
 the root package's `postinstall` script, which points it at this folder with
-`--patch-dir config/pi/patches`. `config/pi` is a workspace of the root
-package, so its packages are installed in the root's `node_modules`, where
+`--patch-dir config/pi/patches`. The extension workspaces' dependencies
+are installed in the root's `node_modules`, where
 the patches apply. Both of its flags make the install fail instead of
 continuing:
 
@@ -38,7 +38,7 @@ the pool grew past `maxSessions` (10 in `../claude-sdk.json`) and pushed it
 out. A busy session left up to that many idle `claude` processes per pi
 process, each with its own transcript under `~/.claude/projects/`.
 
-`../extensions/claude-subscription.ts` loads the patched copy.
+[`claude-subscription`](../../../packages/claude-subscription/src/index.ts) loads the patched copy.
 
 ### What the patch must do
 
@@ -55,7 +55,7 @@ The package ships only TypeScript source, so there's no `dist/` to patch.
    when it has no tools, as the package already does, or when its
    `options.sessionId` starts with `pi-automode-`. pi-automode's
    `classifierCacheSessionId()` builds that id, and pi passes it through
-   the `automode/same-provider-fast` route from `../extensions/automode-router.ts`
+   the `automode/same-provider-fast` route from `packages/automode-router/src/index.ts`
    unchanged. A one-shot request's process:
    - runs with `persistSession: false`,
    - stays out of the reuse pool, so it can't push out an idle session that
@@ -70,7 +70,7 @@ The package ships only TypeScript source, so there's no `dist/` to patch.
 ### Updating the package
 
 1. Change the exact version of `pi-claude-subscription` in
-   `config/pi/package.json` and run `npm install` at the repository root.
+   `packages/claude-subscription/package.json` and run `npm install` at the repository root.
    Check the root lockfile's diff too: the package depends on
    `@anthropic-ai/claude-agent-sdk` with a caret range, so an update can
    bring a new SDK and its bundled `claude` binary.
@@ -92,7 +92,7 @@ The package ships only TypeScript source, so there's no `dist/` to patch.
    `npx patch-package --patch-dir config/pi/patches pi-claude-subscription`
    at the repository root, delete the old patch file, and run `npm install`
    there again to confirm it passes.
-4. Run `npm run check` in `config/pi`.
+4. Run `moon run claude-subscription:check` at the repository root.
 5. Start pi and check that it prints no `No models match pattern` warning
    for a `claude-sdk/` entry in `enabledModels`, and that `/model` lists the
    newest Claude model in its scoped tab.
@@ -104,9 +104,9 @@ The package ships only TypeScript source, so there's no `dist/` to patch.
 Drop each change from the patch once a release covers it: the first if a
 release registers its models from pi's catalog at load, the second if it
 closes the processes of requests nothing continues. Once neither is left,
-delete the patch and `../extensions/claude-subscription.ts`, and list the
-package in pi's `packages` again. That also drops the Agent SDK update check that
-`claude-subscription.ts` sets up (`../extensions/lib/claude-sdk-update-check.ts`):
+delete the patch, remove `packages/claude-subscription` and its entry in
+`../package.json`, and list the package in pi's `packages` again. That
+also drops the wrapper's Agent SDK update check (`src/claude-sdk-update-check.ts`):
 it finds the SDK through this package's own dependency on
 `pi-claude-subscription`, so it can't follow the package to `packages`.
 Decide then whether to keep loading the package from here, unpatched, to

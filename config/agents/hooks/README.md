@@ -103,5 +103,5 @@ blocks shell commands. Check that it loaded with `/hooks` in a session.
 ### pi (`pi`)
 
 pi has no command hooks, so the pi package in `../../pi` includes an
-extension, `require-gpg-unlocked.ts`, that runs this script. See
+extension, [require-gpg-unlocked](../../../packages/require-gpg-unlocked/src/index.ts), that runs this script. See
 [`../../pi/README.md`](../../pi/README.md) to set it up.

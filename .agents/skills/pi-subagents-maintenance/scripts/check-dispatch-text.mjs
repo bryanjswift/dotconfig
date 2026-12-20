@@ -1,13 +1,13 @@
-// Checks that every passage config/pi/extensions/subagents.ts rewrites in the
+// Checks that every passage packages/subagents/src/index.ts rewrites in the
 // `dispatch` tool (its DISPATCH_TEXT) still appears in the installed
-// @nicknisi/pi-subagents. subagents.ts leaves a passage that no longer matches
+// @nicknisi/pi-subagents. The wrapper leaves a passage that no longer matches
 // as it is, without an error, so a package update can silently bring back the
 // text that misleads models. See ../SKILL.md for when to run it.
 //
 // Loads the package unwrapped with a stub `pi`, reads the `dispatch`
 // description and prompt rules it registers, and runs `dispatch` on one task
 // that it refuses before starting any child, to get the refusal text. Then
-// checks the same through subagents.ts, to confirm the rewrites apply. Makes
+// checks the same through the wrapper, to confirm the rewrites apply. Makes
 // no model calls and starts no subagents. The package's runtime files go to a
 // temporary directory, so its startup cleanup never touches real runs.
 //
@@ -42,7 +42,8 @@ if (piCodingAgent === undefined) {
   process.exit(1);
 }
 const {createJiti} = createRequire(piCodingAgent)('jiti');
-const jiti = createJiti(piPackage);
+const entry = path.join(root, 'packages/subagents/src/index.ts');
+const jiti = createJiti(entry);
 
 async function dispatchText(load) {
   const tools = [];
@@ -76,9 +77,9 @@ async function dispatchText(load) {
 
 let failed = false;
 try {
-  // The same entry subagents.ts imports.
+  // The same entry the wrapper imports.
   const pkg = await jiti.import('@nicknisi/pi-subagents');
-  const ext = await jiti.import(path.join(piDir, 'extensions', 'subagents.ts'));
+  const ext = await jiti.import(entry);
   const original = await dispatchText((pi) => pkg.default(pi));
   const rewritten = await dispatchText((pi) => ext.default(pi));
   for (const [part, rewrites] of Object.entries(ext.DISPATCH_TEXT)) {
@@ -108,7 +109,7 @@ try {
 
 console.log(
   failed
-    ? '\nFAILED: update DISPATCH_TEXT in config/pi/extensions/subagents.ts.'
+    ? '\nFAILED: update DISPATCH_TEXT in packages/subagents/src/index.ts.'
     : '\nPASSED',
 );
 process.exit(failed ? 1 : 0);

@@ -1,29 +1,33 @@
 # pi extensions
 
-A local [pi](https://pi.dev) package with personal extensions. pi loads every
-`.ts` file in `extensions/`, so a new extension only needs to be added there.
+A local [pi](https://pi.dev) package that selects personal extensions and
+skills. Creating a workspace under [`packages/`](../../packages) doesn't
+turn it on. To enable it, list `../../packages/<name>/src/index.ts` in
+`pi.extensions` in [package.json](package.json), then run `/reload`.
+Keep `pi.skills` in the manifest too: an explicit manifest replaces
+conventional resource discovery.
 
 The examples below assume this repository is checked out at
 `~/Documents/code/dotconfig`. Adjust the path if yours differs.
 
 ## Extensions
 
-- `automode-router.ts` routes `@czottmann/pi-automode` classifier requests to
+- [`automode-router`](../../packages/automode-router/src/index.ts) routes `@czottmann/pi-automode` classifier requests to
   a fast model from the session's own provider. Its header comment explains
   the settings it depends on.
-- `claude-subscription.ts` loads
+- [`claude-subscription`](../../packages/claude-subscription/src/index.ts) loads
   [`pi-claude-subscription`](https://github.com/jkeskikangas/pi-claude-subscription),
   the `claude-sdk` provider for Claude models on the Claude subscription,
-  as a dependency of this package, with a local patch that lists Claude
+  as a dependency of its workspace, with a local patch that lists Claude
   models newer than the package's bundled snapshot when pi starts. The patch is described in
   [`patches/README.md`](patches/README.md); it needs `npm ci` (see Setup),
   and the package must not also be listed in pi's `packages`. It also runs
-  `lib/claude-sdk-update-check.ts`, which warns once per pi launch when npm's
+  `src/claude-sdk-update-check.ts`, which warns once per pi launch when npm's
   `latest` `@anthropic-ai/claude-agent-sdk` is newer than the installed copy,
   whose bundled `claude` binary the provider runs. The lookup runs in the
   background, and a failed or slow lookup shows nothing. Its header comment
   explains why it compares with npm and not with the `claude` on `$PATH`.
-- `delta-telemetry.ts` records OpenTelemetry metrics, under `pi.delta.*`,
+- [`delta-telemetry`](../../packages/delta-telemetry/src/index.ts) records OpenTelemetry metrics, under `pi.delta.*`,
   from the entries the Delta extension gives to pi's event bus on the
   `delta:diagnostics` channel: the connection state changes and retries the
   entries show, which `delta` commands fail and with what code, how many
@@ -37,16 +41,16 @@ The examples below assume this repository is checked out at
   `pi-subagent-telemetry` skill checks what it sends against a receiver on
   this machine. It sends through the shared agento11y code described under
   [Telemetry](#telemetry).
-- `lmstudio.ts` adds the `lmstudio` provider for LM Studio on
+- [`lmstudio`](../../packages/lmstudio/src/index.ts) adds the `lmstudio` provider for LM Studio on
   `ncase.home.arpa:1234`, listing the models currently loaded there. Its
   header comment explains the host name and the request settings it relies
   on.
-- `require-gpg-unlocked.ts` runs `../agents/hooks/require-gpg-unlocked.sh`
+- [`require-gpg-unlocked`](../../packages/require-gpg-unlocked/src/index.ts) runs `../agents/hooks/require-gpg-unlocked.sh`
   before every bash tool call. See
   [`../agents/hooks/README.md`](../agents/hooks/README.md). If
   the script can't start or doesn't finish, every bash call is blocked until
   that's fixed.
-- `subagent-telemetry.ts` records OpenTelemetry metrics for subagents,
+- [`subagent-telemetry`](../../packages/subagent-telemetry/src/index.ts) records OpenTelemetry metrics for subagents,
   which `@grafana/agento11y-pi` doesn't see, with the same metric names and
   attributes it uses, plus `pi.subagent.*` attributes that tell subagent
   usage apart and a `pi.subagent.run.duration` histogram. It sends them where
@@ -55,37 +59,33 @@ The examples below assume this repository is checked out at
   skill in `../../.agents/skills` keeps it matched to agento11y-pi after
   updates. It sends through the shared agento11y code described under
   [Telemetry](#telemetry).
-- `subagents.ts` loads
+- [`subagents`](../../packages/subagents/src/index.ts) loads
   [`@nicknisi/pi-subagents`](https://github.com/nicknisi/pi-extensions/tree/main/packages/subagents),
   which adds the `dispatch` and `fleet` tools for running subagents, so that
-  every subagent also runs `require-gpg-unlocked.ts` and pi-automode, and
+  every subagent also runs `require-gpg-unlocked` and pi-automode, and
   pi-exa when the parent session has it, through the package's
   `extensionPaths` option. It needs `npm ci` (see Setup).
   Its header comment explains which extensions subagents load and why, and
   why it rewrites parts of the `dispatch` tool's text to match. It also runs
-  each `dispatch` call inside `lib/dispatch-context.ts`, so that
-  `subagent-telemetry.ts` can tell which task started each child. pi doesn't
-  load `lib/` as an extension.
+  each `dispatch` call inside `@dotconfig/shared/dispatch-context`, so that
+  `subagent-telemetry` can tell which task started each child.
 
 ## Shared code
 
-`extensions/lib/` holds code that more than one extension uses. pi doesn't
-load it as an extension, so it must never get an `index.ts` or a
-`package.json` with a `pi` field. pi loads each extension with its own module
-loader, so each extension that imports a `lib/` file gets its own copy of it,
-and a reload makes new copies: a variable in a `lib/` module isn't shared
-between extensions. What has to be shared, such as the current `dispatch`
-call in `lib/dispatch-context.ts`, goes on `globalThis` under a
-`Symbol.for` key.
+Declare `@dotconfig/shared` in the dependencies of each workspace using
+[shared code](../../packages/shared/src). Import individual modules by
+name, such as `@dotconfig/shared/is-record`. pi loads each extension with
+its own module loader, so a module variable isn't shared between extensions.
+State that has to be shared, such as the current `dispatch` call in
+`dispatch-context.ts`, goes on `globalThis` under a `Symbol.for` key.
 
 ### Telemetry
 
-`lib/agento11y-settings.ts`, `lib/agento11y-tags.ts` and
-`lib/agento11y-pipeline.ts` copy how `@grafana/agento11y-pi` reads its
+`agento11y-settings.ts`, `agento11y-tags.ts` and `agento11y-pipeline.ts` copy how `@grafana/agento11y-pi` reads its
 settings, works out its tags and builds its exporter, so that an extension
 can send metrics of its own where agento11y-pi sends its, under the same
-conditions and with the same tags. `subagent-telemetry.ts` and
-`delta-telemetry.ts` send through them, each with a pipeline of its own.
+conditions and with the same tags. `subagent-telemetry` and
+`delta-telemetry` send through them, each with a pipeline of its own.
 The pipeline's header comment says how to use it, and why each extension
 gets its own pipeline. The `pi-subagent-telemetry` skill keeps
 these files matched to agento11y-pi after updates.
@@ -189,21 +189,12 @@ npm ci
 pi install ~/Documents/code/dotconfig/config/pi
 ```
 
-This package is an npm workspace of the repository's root package, so
-`npm ci` at the root installs its dependencies, in the root's
-`node_modules`, along with the root's own. Run npm commands for this package
-at the root, or here, where npm acts on the root's lockfile; to add a
-dependency, run `npm install <name> -w config/pi` at the root.
+pi doesn't install dependencies for a local package. `npm ci` at the root
+links the workspaces, installs their dependencies and applies `patches/`.
+Run it again after pulling changes to `package-lock.json` or the patches.
+Add a dependency at the root with `npm install <name> -w packages/<extension>`.
 
-pi doesn't install dependencies for a local package, and `subagents.ts` and
-`claude-subscription.ts` import their packages by name, which Node finds in
-the root's `node_modules`. `npm ci` also applies the patches in `patches/`.
-Without it, those two fail to load: `dispatch` and the `claude-sdk` provider
-aren't available, and the other extensions still load. Run `npm ci` at the
-root again after pulling changes to the root `package-lock.json` or
-`patches/`.
-
-This adds the package to `packages` in `~/.pi/agent/settings.json`. pi loads
+`pi install` adds the package to `packages` in `~/.pi/agent/settings.json`. pi loads
 it in place, so edits here take effect after `/reload` or in a new session.
 Don't also symlink these files into `~/.pi/agent/extensions/`, or they load
 twice.
@@ -261,16 +252,16 @@ days, with `-n` first to see what it would change:
 The argument is the management key's secret reference. `-h` describes the
 options and where in the item the new key goes.
 
-## Type-checking
+## Developing extensions
 
-pi runs the TypeScript directly, so this is only for development. After
-`npm ci` (see Setup), in this folder:
+Use an npm workspace under `packages/<name>/` with `src/index.ts` as the
+extension entry point. Put `*.test.ts` files under `test/`, mirroring `src/`
+where applicable. Extend `../../tsconfig.base.json` in `tsconfig.json` to
+inherit the [package tasks](../../.moon/tasks/packages.yml). pi and
+Node load TypeScript source directly; no build output is needed.
 
-```sh
-npm run check
-```
-
-or `npm run check -w config/pi` at the repository root.
+After setup, run `moon run :build --concurrency 1` at the repository root
+to type-check the packages.
 
 The pi packages are pinned in `devDependencies` to the installed pi version,
 so they provide the matching types. Update those pins when pi is upgraded.
@@ -279,6 +270,6 @@ listing them in `dependencies` would load a second copy. `pi-tui` and
 `typebox` are there because `@nicknisi/pi-subagents` imports them.
 
 `@nicknisi/pi-subagents` is pinned to an exact version because that is the
-version `extensions/subagents.ts` is tested against. The
+version the [subagents workspace](../../packages/subagents/package.json) is tested against. The
 `pi-subagents-maintenance` skill in `.agents/skills/` describes how to update
 it.

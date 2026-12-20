@@ -3,6 +3,20 @@
   "private": true,
   "description": "Personal pi extensions, loaded as a local pi package.",
   "type": "module",
+  "pi": {
+    "extensions": [
+      "../../packages/automode-router/src/index.ts",
+      "../../packages/claude-subscription/src/index.ts",
+      "../../packages/delta-telemetry/src/index.ts",
+      "../../packages/lmstudio/src/index.ts",
+      "../../packages/require-gpg-unlocked/src/index.ts",
+      "../../packages/subagent-telemetry/src/index.ts",
+      "../../packages/subagents/src/index.ts"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  },
   "scripts": {
     "check": "tsc"
   },
@@ -16,16 +30,6 @@
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-coding-agent": "1.10.0",
     "@earendil-works/pi-tui": "1.10.0",
-    "@types/node": "26.6.11",
-    "typebox": "1.3.27",
-    "typescript": "7.0.2"
-  },
-  "dependencies": {
-    "@nicknisi/pi-subagents": "0.9.0",
-    "@opentelemetry/api": "1.10.0",
-    "@opentelemetry/exporter-metrics-otlp-http": "0.302.0",
-    "@opentelemetry/resources": "3.1.2",
-    "@opentelemetry/sdk-metrics": "3.1.2",
-    "pi-claude-subscription": "0.2.4"
+    "typebox": "1.3.27"
   }
 }

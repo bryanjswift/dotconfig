@@ -20,11 +20,11 @@ GPG_BLOCK = "GPG signing key is locked"
 GPG_BROKEN = "GPG signing check could not run"
 LOG_SUFFIX = ".jsonl"
 DECISION_LOG_SUFFIX = "-pi-automode.jsonl"
-# The subagents.ts in the checkout this script belongs to. pi loads config/pi
+# The subagents extension in the checkout this script belongs to. pi loads config/pi
 # from the `packages` entry in ~/.pi/agent/settings.json, which can name
 # another checkout, such as the main one when this runs from a linked worktree.
 CHECKOUT = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
-EXTENSION = os.path.join(CHECKOUT, "config", "pi", "extensions", "subagents.ts")
+EXTENSION = os.path.join(CHECKOUT, "packages", "subagents", "src", "index.ts")
 
 # (probe, which session, how to recognise its bash command, expected outcome)
 PROBES = [

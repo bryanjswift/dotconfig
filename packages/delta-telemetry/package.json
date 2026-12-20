@@ -1,0 +1,12 @@
+{
+  "name": "@dotconfig/delta-telemetry",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dotconfig/shared": "*",
+    "@opentelemetry/api": "1.10.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

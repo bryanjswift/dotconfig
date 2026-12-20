@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks what config/pi/extensions/delta-telemetry.ts sends, that it sends
+// Checks what packages/delta-telemetry/src/index.ts sends, that it sends
 // nothing when it shouldn't, and how long its shutdown takes, with no model,
 // no pi process and no network beyond receivers on this machine
 // (127.0.0.1).
@@ -12,9 +12,9 @@
 // receiver on 127.0.0.1 (A), or say metrics are off; a second receiver (B)
 // must never get anything. It counts the extension's calls of the shared
 // `createPipeline` by resolving the extension's import of
-// lib/agento11y-pipeline.ts to a wrapper that counts them. For each case it
-// prints PASS, FAIL with what failed, or INCONCLUSIVE with why it couldn't
-// tell:
+// @dotconfig/shared/agento11y-pipeline to a wrapper that counts them. For
+// each case it prints PASS, FAIL with what failed, or INCONCLUSIVE with why
+// it couldn't tell:
 //
 // Except where a case says otherwise, each case waits for the pipeline to
 // start, as it would while a session runs, before it shuts down.
@@ -120,9 +120,8 @@ import zlib from 'node:zlib';
 
 const SELF = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(SELF), '../../../..');
-const PI_DIR = path.join(ROOT, 'config/pi');
-const EXTENSION = path.join(PI_DIR, 'extensions/delta-telemetry.ts');
-const PIPELINE = path.join(PI_DIR, 'extensions/lib/agento11y-pipeline.ts');
+const EXTENSION = path.join(ROOT, 'packages/delta-telemetry/src/index.ts');
+const PIPELINE = path.join(ROOT, 'packages/shared/src/agento11y-pipeline.ts');
 const CHANNEL = 'delta:diagnostics';
 const INCONCLUSIVE = 2;
 const PIPELINES = Symbol.for('check-delta-telemetry.pipelines');
@@ -251,7 +250,7 @@ for (const order of ['first', 'after', 'no-end']) {
 
 /**
  * Whether Node can find, from the pipeline's folder, the packages it imports
- * from config/pi's dependencies: pi's own, and the OpenTelemetry SDK.
+ * for pi and the OpenTelemetry SDK.
  */
 function pipelineInstalled() {
   const from = pathToFileURL(PIPELINE);
@@ -1690,7 +1689,7 @@ function countPipelines(work) {
   registerHooks({
     resolve(specifier, context, next) {
       if (
-        specifier === './lib/agento11y-pipeline.ts' &&
+        specifier === '@dotconfig/shared/agento11y-pipeline' &&
         context.parentURL?.startsWith(extension)
       ) {
         return {url: pathToFileURL(wrapper).href, shortCircuit: true};

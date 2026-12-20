@@ -1,9 +1,9 @@
 // Diagnostic extension for check-guardrails.sh, loaded in the parent with -e.
-// Children don't load it: their extension list is fixed by subagents.ts.
+// Children don't load it: their extension list is fixed by the subagents extension.
 // Appends one JSON line per event to $PROBE_DIAG_LOG:
 //
 // - session_start: the session and every tool registered in it, with the file
-//   each came from. This shows whether `dispatch` came from subagents.ts and
+//   each came from. This shows whether `dispatch` came from this checkout and
 //   which file pi-automode (`automode_inspect`) loaded from.
 // - tool_execution_end: whether each tool call ran. pi omits durationMs when a
 //   tool didn't run, for example when an extension blocked it.

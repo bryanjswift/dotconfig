@@ -1,0 +1,9 @@
+{
+  "name": "@dotconfig/automode-router",
+  "private": true,
+  "type": "module",
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

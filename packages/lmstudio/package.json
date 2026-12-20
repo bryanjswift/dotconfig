@@ -1,0 +1,12 @@
+{
+  "name": "@dotconfig/lmstudio",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dotconfig/shared": "*"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

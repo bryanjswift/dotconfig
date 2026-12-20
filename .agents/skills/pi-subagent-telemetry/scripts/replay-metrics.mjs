@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Checks that a change to config/pi's subagent-telemetry.ts (or the lib/
-// files it uses) leaves what it sends, and when it sends it, unchanged.
+// Checks that a change to subagent-telemetry or its shared code leaves
+// what it sends, and when it sends it, unchanged.
 //
 // It loads the extension from a git revision (--baseline, default HEAD) and
 // from the working tree, each through pi's own extension loader, plays the
@@ -39,9 +39,9 @@
 //   send, and which timers the pipeline registers with what delay. The
 //   interval itself never runs on its own: the callback is called by the
 //   check, at a step of its own, and the real 15 s timer never fires.
-// - When --baseline has the same config/pi/extensions as the working tree
-//   (the default HEAD on a clean checkout), there is nothing to compare, and
-//   the script says so and exits 2 instead of printing PASS.
+// - When --baseline has the same subagent-telemetry and shared packages as
+//   the working tree (the default HEAD on a clean checkout), there is nothing
+//   to compare, so the script exits 2 instead of printing PASS.
 //
 // It loads pi's loader by path (dist/core/extensions/loader.js in the
 // @earendil-works/pi-coding-agent that config/pi resolves), which pi doesn't
@@ -63,7 +63,8 @@ import zlib from 'node:zlib';
 
 const SELF = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(SELF), '../../../..');
-const EXTENSION = 'subagent-telemetry.ts';
+const EXTENSION = 'packages/subagent-telemetry';
+const SHARED = 'packages/shared';
 const CHILD_EXTENSION = 'dotconfig-subagent-telemetry';
 const PI_CODING_AGENT = '@earendil-works/pi-coding-agent';
 /** pi's core modules, relative to its package folder. */
@@ -386,21 +387,20 @@ async function driver(args) {
 }
 
 async function compareAll(opts, chosen, scratch, running) {
-  const current = path.join(ROOT, 'config/pi');
-  if (piCodingAgentDir(current) === undefined) {
+  if (piCodingAgentDir(ROOT) === undefined) {
     throw new Error(
       `${PI_CODING_AGENT} is missing; run npm ci at the repository root.`,
     );
   }
-  const baseline = exportRevision(opts.baseline, scratch, current);
+  const baseline = exportRevision(opts.baseline, scratch);
   if (
-    sameTree(
-      path.join(baseline, 'extensions'),
-      path.join(current, 'extensions'),
+    fs.existsSync(path.join(baseline, EXTENSION)) &&
+    [EXTENSION, SHARED].every((pkg) =>
+      sameTree(path.join(baseline, pkg), path.join(ROOT, pkg)),
     )
   ) {
     console.log(
-      `INCONCLUSIVE: ${opts.baseline} has the same config/pi/extensions as the working tree, so there is nothing to compare. Run with --baseline <the revision before your change>; a pass here would show nothing.`,
+      `INCONCLUSIVE: ${opts.baseline} has the same subagent-telemetry and shared packages as the working tree, so there is nothing to compare. Run with --baseline <the revision before your change>; a pass here would show nothing.`,
     );
     return INCONCLUSIVE;
   }
@@ -408,7 +408,7 @@ async function compareAll(opts, chosen, scratch, running) {
 
   const sides = [
     ['baseline', baseline],
-    ['current', current],
+    ['current', ROOT],
   ];
   const results = [];
   for (const c of chosen) {
@@ -508,6 +508,7 @@ function unmetExpectation(c, text) {
 function listFiles(dir, base = dir) {
   const files = [];
   for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+    if (entry.name === 'node_modules') continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) files.push(...listFiles(full, base));
     else files.push(path.relative(base, full));
@@ -535,8 +536,12 @@ const indent = (text, prefix) =>
     .map((line) => `${prefix}${line}`)
     .join('\n');
 
-function exportRevision(rev, scratch, current) {
+/** Unpack either layout with its own code and installed external dependencies. */
+function exportRevision(rev, scratch) {
   const dir = path.join(scratch, 'baseline');
+  const workspace =
+    spawnSync('git', ['-C', ROOT, 'cat-file', '-e', `${rev}:${EXTENSION}`])
+      .status === 0;
   const archive = spawnSync(
     'git',
     [
@@ -546,7 +551,7 @@ function exportRevision(rev, scratch, current) {
       rev,
       '--',
       'config/pi/package.json',
-      'config/pi/extensions',
+      ...(workspace ? [EXTENSION, SHARED] : ['config/pi/extensions']),
     ],
     {maxBuffer: 64 * 1024 * 1024},
   );
@@ -556,18 +561,24 @@ function exportRevision(rev, scratch, current) {
   fs.mkdirSync(dir);
   const untar = spawnSync('tar', ['-x', '-C', dir], {input: archive.stdout});
   if (untar.status !== 0) throw new Error("tar can't unpack the baseline.");
-  const piDir = path.join(dir, 'config/pi');
-  // The baseline uses the working tree's installed packages, in the same
-  // places: config/pi is a workspace of the root package, so npm installs its
-  // packages at the root, and in config/pi only one whose version conflicts
-  // with the root's.
-  for (const [from, to] of [
-    [path.join(ROOT, 'node_modules'), path.join(dir, 'node_modules')],
-    [path.join(current, 'node_modules'), path.join(piDir, 'node_modules')],
-  ]) {
-    if (fs.existsSync(from)) fs.symlinkSync(from, to);
+  // Linking node_modules wholesale would load the working tree's shared code.
+  const installed = path.join(ROOT, 'node_modules');
+  const modules = path.join(dir, 'node_modules');
+  fs.mkdirSync(modules);
+  for (const name of fs.readdirSync(installed)) {
+    if (name === '@dotconfig') continue;
+    fs.symlinkSync(path.join(installed, name), path.join(modules, name));
   }
-  return piDir;
+  if (workspace) {
+    const scope = path.join(modules, '@dotconfig');
+    fs.mkdirSync(scope);
+    fs.symlinkSync(path.join(dir, SHARED), path.join(scope, 'shared'));
+  }
+  const nested = 'config/pi/node_modules';
+  if (fs.existsSync(path.join(ROOT, nested))) {
+    fs.symlinkSync(path.join(ROOT, nested), path.join(dir, nested));
+  }
+  return dir;
 }
 
 /** A bin folder with the one command the extension runs, `git`. */
@@ -586,7 +597,7 @@ function makeTools(scratch) {
   return bin;
 }
 
-function runWorker(c, side, piDir, scratch, bin, running) {
+function runWorker(c, side, root, scratch, bin, running) {
   const work = path.join(scratch, `${c.name}.${side}`);
   fs.mkdirSync(work);
   const out = path.join(work, 'out.txt');
@@ -601,7 +612,7 @@ function runWorker(c, side, piDir, scratch, bin, running) {
   return new Promise((resolve) => {
     const child = spawn(
       process.execPath,
-      [SELF, '--worker', c.name, piDir, work],
+      [SELF, '--worker', c.name, root, work],
       {env, cwd: work, stdio: ['ignore', 'ignore', 'pipe']},
     );
     running.add(child);
@@ -759,14 +770,14 @@ function refuseUnlessIsolated(work) {
 }
 
 /**
- * The folder of the pi-coding-agent that `piDir`'s package.json resolves, or
+ * The folder of the pi-coding-agent that config/pi/package.json resolves, or
  * undefined when it resolves none.
  */
-function piCodingAgentDir(piDir) {
+function piCodingAgentDir(root) {
   try {
     const packageJson = findPackageJSON(
       PI_CODING_AGENT,
-      pathToFileURL(path.join(piDir, 'package.json')),
+      pathToFileURL(path.join(root, 'config/pi/package.json')),
     );
     return packageJson === undefined ? undefined : path.dirname(packageJson);
   } catch (error) {
@@ -775,7 +786,7 @@ function piCodingAgentDir(piDir) {
   }
 }
 
-async function worker([caseName, piDir, work]) {
+async function worker([caseName, root, work]) {
   refuseUnlessIsolated(work);
   const c = CASES.find((x) => x.name === caseName);
   if (!c) {
@@ -1021,8 +1032,8 @@ async function worker([caseName, piDir, work]) {
     });
   }
 
-  // pi's own loader, and the dispatch context the way subagents.ts uses it.
-  const agentDir = piCodingAgentDir(piDir);
+  // pi's own loader and the dispatch context used by subagents.
+  const agentDir = piCodingAgentDir(root);
   if (agentDir === undefined) {
     giveUp(`${PI_CODING_AGENT} is missing; run npm ci at the repository root.`);
   }
@@ -1058,15 +1069,19 @@ async function worker([caseName, piDir, work]) {
       "pi's event bus module no longer exports createEventBus; update this check.",
     );
   }
-  const dispatch = await import(
-    pathToFileURL(path.join(piDir, 'extensions/lib/dispatch-context.ts')).href
-  );
+  const workspace = fs.existsSync(path.join(root, EXTENSION));
+  const extensionFile = workspace
+    ? path.join(root, EXTENSION, 'src/index.ts')
+    : path.join(root, 'config/pi/extensions/subagent-telemetry.ts');
+  const dispatchFile = workspace
+    ? path.join(root, SHARED, 'src/dispatch-context.ts')
+    : path.join(root, 'config/pi/extensions/lib/dispatch-context.ts');
+  const dispatch = await import(pathToFileURL(dispatchFile).href);
   const childFactories = () =>
     globalThis[Symbol.for('@nicknisi/pi-shared/child-extensions')];
 
   const bus = eventBusModule.createEventBus();
   const runtime = loader.createExtensionRuntime();
-  const extensionFile = path.join(piDir, 'extensions', EXTENSION);
 
   const fire = async (extension, event, payload, ctx = {cwd: repo}) => {
     const results = [];

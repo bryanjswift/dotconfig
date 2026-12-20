@@ -1,0 +1,10 @@
+tasks:
+  # Verify the installed shells every time, even when the corpus hasn't changed.
+  test:
+    options:
+      cache: false
+  confirm-probes:
+    command: 'node probes/check/check-bash.ts'
+    options:
+      cache: false
+      runInCI: false
