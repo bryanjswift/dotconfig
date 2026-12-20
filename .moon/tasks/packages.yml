@@ -1,0 +1,33 @@
+inheritedBy:
+  files: ['tsconfig.json']
+
+tasks:
+  build:
+    command: '../../node_modules/.bin/tsc --noEmit'
+    inputs: &sources
+      - '**/*'
+      # Consumers load the raw sources of their workspace dependencies.
+      - project: '^'
+      - '/tsconfig.base.json'
+      - '/package-lock.json'
+      - '/config/pi/patches/*.patch'
+      - '/.prototools'
+  test:
+    command: 'node --test'
+    inputs: *sources
+  lint:
+    command: '../../node_modules/.bin/biome check --formatter-enabled=false .'
+    inputs: &quality
+      - '**/*'
+      - '/biome.json'
+      - '/package-lock.json'
+  format-check:
+    command: '../../node_modules/.bin/biome format .'
+    inputs: *quality
+  format:
+    command: '../../node_modules/.bin/biome check --write --linter-enabled=false .'
+    options:
+      cache: false
+      runInCI: false
+  check:
+    deps: ['build', 'test', 'lint', 'format-check']

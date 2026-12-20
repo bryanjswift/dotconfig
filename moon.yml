@@ -1,0 +1,22 @@
+tasks:
+  lint:
+    command: 'bash scripts/check-files.sh lint'
+    options: &always
+      cache: false
+  format-check:
+    command: 'bash scripts/check-files.sh format-check'
+    options: *always
+  format:
+    command: 'bash scripts/check-files.sh format'
+    options:
+      cache: false
+      runInCI: false
+  staged:
+    command: 'bash scripts/check-files.sh staged'
+    options: *always
+  test:
+    command: 'python3 config/pi/skills/council-rex/scripts/test_council_rex.py'
+    inputs:
+      - 'config/pi/skills/council-rex/scripts/*.py'
+  check:
+    deps: ['lint', 'format-check', 'test']

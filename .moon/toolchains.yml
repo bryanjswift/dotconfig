@@ -1,0 +1,7 @@
+# Infer the dependency graph from npm workspaces without rewriting manifests.
+javascript:
+  packageManager: npm
+  syncProjectWorkspaceDependencies: false
+  syncPackageManagerField: false
+node: {}
+npm: {}

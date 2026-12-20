@@ -1,0 +1,13 @@
+projects:
+  sources:
+    root: '.'
+  globs:
+    - 'packages/*/package.json'
+
+vcs:
+  defaultBranch: main
+
+# .agents/prepare installs the locked dependencies and applies the patches.
+pipeline:
+  installDependencies: false
+  syncProjects: false
