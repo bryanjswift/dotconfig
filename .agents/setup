@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Sets up a machine to develop the pi extensions in config/pi from this
+# Sets up a machine to develop the pi extensions in packages/ from this
 # checkout: a cloud runner's setup script, or a fresh macOS or Linux machine.
 # Run it from anywhere; it finds the repository from its own path:
 #
@@ -8,7 +8,7 @@
 #
 # It installs, links or configures:
 #
-# - git, jq, gpg, curl, unzip, gzip, xz, ShellCheck and shfmt with the
+# - git, jq, gpg, curl, unzip, gzip, xz, Python 3, ShellCheck and shfmt with the
 #   system's package manager (Homebrew on macOS; apt-get, dnf, yum, zypper, pacman or apk on
 #   Linux), using sudo when it isn't root. Only missing commands are
 #   installed, plus the CA certificates that apt-get would leave out and
@@ -19,8 +19,8 @@
 # - proto, when it's missing: PROTO_VERSION below, with proto's install
 #   script, into PROTO_HOME (default ~/.proto) and without changing a shell
 #   profile. It needs curl, git, unzip, gzip and xz.
-# - Node.js and npm, at the versions .prototools pins, with `proto install`.
-#   The same versions become proto's global default, so pi finds them
+# - Node.js, npm and moon from .prototools, with `proto install`.
+#   Node.js and npm become proto's global defaults, so pi finds them
 #   outside this checkout too. On Linux, Node.js needs libatomic, which is
 #   installed when it's missing.
 # - pi, at the version config/pi pins in devDependencies, with
@@ -42,7 +42,7 @@
 #   (Claude Code). Removes obsolete links owned by this checkout.
 # - The clone's git hooks (core.hooksPath=.githooks).
 #
-# It finishes with `npm run check` in config/pi.
+# It finishes by type-checking the workspaces through moon.
 #
 # It doesn't include config/gitconfig, which turns on commit signing, and it
 # never replaces a file or directory that isn't a symbolic link. It can be
@@ -50,9 +50,8 @@
 # .agents/prepare, `pi install` and the type-check run every time.
 #
 # It doesn't install pi-automode, whose classifier settings aren't in this
-# repository, so subagents.ts can't start subagents: on a machine set up only
-# by this script, pi lists the `dispatch` tool but a call to it fails with
-# "Subagents not started".
+# repository. On a machine set up only by this script, pi lists `dispatch`
+# but a call to it fails with "Subagents not started".
 #
 # A failed step is reported and the rest still run, so a cloud session can
 # start and show what's missing. The script exits non-zero only when it
@@ -194,6 +193,12 @@ package_for() {
         *) echo gnupg ;;
       esac
       ;;
+    python3)
+      case $pm in
+        pacman | brew) echo python ;;
+        *) echo python3 ;;
+      esac
+      ;;
     shellcheck)
       case $pm in
         dnf | yum | zypper) echo ShellCheck ;;
@@ -252,7 +257,7 @@ install_system_packages() {
   fi
 
   local missing=() cmd
-  for cmd in git jq gpg curl unzip gzip xz shellcheck shfmt; do
+  for cmd in git jq gpg curl unzip gzip xz python3 shellcheck shfmt; do
     have "$cmd" || missing+=("$cmd")
   done
 
@@ -267,7 +272,7 @@ install_system_packages() {
     packages+=(ca-certificates)
   fi
   if ((${#packages[@]} == 0)); then
-    info "git, jq, gpg, curl, unzip, gzip, xz, shellcheck and shfmt are installed"
+    info "git, jq, gpg, curl, unzip, gzip, xz, python3, shellcheck and shfmt are installed"
     return
   fi
   if [ -z "$pm" ]; then
@@ -358,7 +363,7 @@ ensure_node() {
     return 1
   fi
 
-  step "Node.js and npm from .prototools"
+  step "Node.js, npm and moon from .prototools"
   (cd "$repo" && proto install) || fail "proto install failed in $repo"
   local tool version
   for tool in node npm; do
@@ -380,6 +385,7 @@ ensure_node() {
   fi
   info "node $(node --version), npm $(npm --version)"
   warn_if_shadowed node "this Node.js and pi"
+  warn_if_shadowed moon "the project's moon"
   return 0
 }
 
@@ -467,7 +473,7 @@ install_pi() {
 prepare_checkout() {
   step "Checkout (.agents/prepare)"
   bash "$script_dir/prepare" \
-    || fail ".agents/prepare failed; without the dependencies, the pre-commit hook skips Biome and subagents.ts and claude-subscription.ts won't load"
+    || fail ".agents/prepare failed; the pre-commit checks and local extensions need the workspace dependencies"
 }
 
 register_pi_package() {
@@ -523,11 +529,11 @@ configure_git_hooks() {
 }
 
 check_pi_package() {
-  step "Type-check config/pi"
-  if (cd "$pi_package" && npm run --silent check); then
-    info "npm run check passed"
+  step "Type-check the extension workspaces"
+  if (cd "$repo" && proto run moon -- run :build --concurrency 1); then
+    info "moon build passed"
   else
-    fail "npm run check failed in config/pi"
+    fail "moon build failed"
   fi
 }
 
@@ -545,7 +551,7 @@ configure_git_hooks
 check_pi_package
 
 step "Summary"
-for cmd in node npm pi shellcheck shfmt jq gpg; do
+for cmd in node npm moon pi python3 shellcheck shfmt jq gpg; do
   if have "$cmd"; then
     info "$cmd: $(command -v "$cmd")"
   else

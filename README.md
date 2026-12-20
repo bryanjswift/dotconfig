@@ -65,22 +65,40 @@ List Python versions available with `pyenv install -l`.
 
 ## git hooks
 
-[.githooks/pre-commit](.githooks/pre-commit) checks staged files with
-[Biome](https://biomejs.dev), [ShellCheck](https://www.shellcheck.net) and
-[shfmt](https://github.com/mvdan/sh) before each commit, and type-checks
-`config/pi` when a staged change there adds, changes or deletes a TypeScript
-or JSON file. It only reports problems, and it skips a tool that isn't
-installed, with a message. `npm ci` installs Biome, the version
-`package.json` pins, and the dependencies of `config/pi`, an npm workspace
-of the root package, which its type check needs. Node.js and npm are the
-versions `.prototools` pins for [proto](https://moonrepo.dev/proto). Git runs the hook once this clone points
-at `.githooks`:
+Install [proto](https://moonrepo.dev/proto) and put its shims on `PATH`.
+`.prototools` pins moon, Node.js and npm. Install the tools and dependencies
+and enable the hook in this clone:
 
-    brew install shellcheck shfmt
+    brew install python shellcheck shfmt
     cd ~/Documents/code/dotconfig
     proto install
     npm ci
     git config core.hooksPath .githooks
+
+[Pre-commit](.githooks/pre-commit) checks staged paths with Biome, ShellCheck
+and shfmt, then builds and tests affected projects. It checks working-tree
+contents, including unstaged edits to partially staged files. It never
+rewrites files and fails if a required tool is missing.
+
+## Development tasks
+
+Run [moon](https://moonrepo.dev) at the repository root. `:check` runs all
+non-mutating checks. Replace the empty project name with a workspace folder
+name to check just that project:
+
+    moon run :check --concurrency 1
+    moon run portcullis:check
+    moon run portcullis:test
+    moon run :format --concurrency 1
+
+`build` checks TypeScript without emitting JavaScript. `test` runs automated
+tests. `lint` and `format-check` report problems; `format` writes changes.
+The [root tasks](moon.yml) cover files outside TypeScript projects and
+shell scripts across the checkout. Workspaces with a `tsconfig.json`
+inherit [package tasks](.moon/tasks/packages.yml). Declare workspace imports
+in `package.json` so changes to shared source trigger consumers' builds
+and tests. Run `npm ci` after lockfile or patch changes; moon doesn't
+install dependencies or synchronize project files.
 
 ## bash_login
 

@@ -17,9 +17,6 @@
       "./skills"
     ]
   },
-  "scripts": {
-    "check": "tsc"
-  },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*",

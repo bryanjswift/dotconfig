@@ -13,10 +13,10 @@
 #   for each one the main checkout has and this checkout doesn't. It leaves
 #   out .pi/mcp.json, so pi sessions in a worktree don't load the main
 #   checkout's MCP servers.
-# - Runs `npm ci` at the root, which installs config/pi's dependencies too
-#   and applies its patches. It skips the install when PREPARE_STAMP matches
-#   package-lock.json and the patches; delete node_modules or PREPARE_STAMP
-#   to reinstall.
+# - Runs `npm ci` at the root, which links the workspaces, installs their
+#   dependencies and applies the patches in config/pi. It skips the install
+#   when PREPARE_STAMP matches package-lock.json and the patches; delete
+#   node_modules or PREPARE_STAMP to reinstall.
 # - Saves pi's trust in this checkout in pi's trust.json, so pi loads its
 #   .agents/skills and .pi resources without asking.
 # - Restores the skills the root skills-lock.json lists into .agents/skills

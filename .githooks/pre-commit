@@ -1,98 +1,27 @@
 #!/usr/bin/env bash
-#
-# Checks the files staged for a commit, and only reports problems; it never
-# changes files. Turn it on in a clone with:
-#
-#   git config core.hooksPath .githooks
-#
-# - Biome checks the file types biome.json selects. It's the version
-#   package.json pins, which `npm ci` installs at the root.
-# - ShellCheck and shfmt check shell scripts: *.sh, *.bash, the sourced
-#   *.bashrc fragments and bash_login, and any file with a sh, bash, dash or
-#   ksh shebang. Files without a shebang are checked as bash. ShellCheck
-#   reports warnings and errors, not its info and style notes. shfmt
-#   expects two-space indentation, indented case branches, and operators
-#   such as && and | at the start of a continuation line.
-# - config/pi's `check` script type-checks all of config/pi when a staged
-#   change there adds, changes or deletes a TypeScript or JSON file. It needs
-#   config/pi's dependencies, which `npm ci` installs at the root, since
-#   config/pi is a workspace of the root package.
-#
-# A tool that isn't installed is skipped with a message, and the commit goes
-# ahead. The checks read each file as it is in the working tree, so a file
-# that is only partly staged is checked with its unstaged changes too.
-#
-# Skip the hook for one commit with `git commit --no-verify`.
+# Check staged paths as they are in the working tree, including any unstaged
+# edits to those files. Never rewrite files or run manual probe confirmation.
+set -euo pipefail
 
-set -uo pipefail
-
-status=0
-
-skip() {
-  printf 'pre-commit: %s is not installed, so it was skipped. Install it with: brew install %s\n' "$1" "$1" >&2
-}
-
-# Biome finds the staged files itself and applies biome.json's includes.
-biome=node_modules/.bin/biome
-if [[ -x $biome ]]; then
-  if ! "$biome" check --staged --no-errors-on-unmatched; then
-    printf 'pre-commit: fix with: %s check --write --staged, then stage the changes.\n' "$biome" >&2
-    status=1
+for tool in proto node python3 shellcheck shfmt; do
+  if ! command -v "$tool" >/dev/null; then
+    printf 'pre-commit: missing %s; see README.md (git hooks) or run .agents/setup.\n' "$tool" >&2
+    exit 1
   fi
-else
-  printf 'pre-commit: the pinned Biome is not installed, so it was skipped. Install it with: npm ci\n' >&2
+done
+for tool in biome tsc; do
+  if [[ ! -x node_modules/.bin/$tool ]]; then
+    printf 'pre-commit: missing %s; run npm ci at the repository root.\n' "$tool" >&2
+    exit 1
+  fi
+done
+
+if ! proto run moon -- --version >/dev/null; then
+  printf 'pre-commit: run proto install at the repository root to install moon.\n' >&2
+  exit 1
 fi
 
-shell_files=()
-no_shebang=()
-while IFS= read -r -d '' file; do
-  [[ -f $file ]] || continue
-  first_line=$(head -n 1 "$file")
-  if [[ $first_line =~ ^#!.*[/[:space:]](ba|da|k)?sh([[:space:]]|$) ]]; then
-    shell_files+=("$file")
-  else
-    case $file in
-      *.sh | *.bash | *.bashrc | bash_login | */bash_login)
-        shell_files+=("$file")
-        no_shebang+=("$file")
-        ;;
-    esac
-  fi
-done < <(git diff --cached --name-only --diff-filter=ACMR -z)
-
-if ((${#shell_files[@]} > 0)); then
-  if command -v shellcheck >/dev/null 2>&1; then
-    for file in "${shell_files[@]}"; do
-      shell_args=()
-      for bare in ${no_shebang[@]+"${no_shebang[@]}"}; do
-        if [[ $bare == "$file" ]]; then
-          shell_args=(--shell=bash)
-        fi
-      done
-      shellcheck --severity=warning ${shell_args[@]+"${shell_args[@]}"} "$file" || status=1
-    done
-  else
-    skip shellcheck
-  fi
-
-  if command -v shfmt >/dev/null 2>&1; then
-    shfmt_args=(--indent 2 --case-indent --binary-next-line)
-    if ! shfmt "${shfmt_args[@]}" --diff "${shell_files[@]}"; then
-      printf 'pre-commit: fix with: shfmt %s --write <file>, then stage the changes.\n' "${shfmt_args[*]}" >&2
-      status=1
-    fi
-  else
-    skip shfmt
-  fi
-fi
-
-if grep -qE '\.(ts|json)$' \
-  < <(git diff --cached --name-only --diff-filter=ACMRD -- config/pi); then
-  if [[ -x node_modules/.bin/tsc ]]; then
-    npm run --silent --workspace config/pi check || status=1
-  else
-    printf 'pre-commit: config/pi has no dependencies installed, so its type check was skipped. Install them with: npm ci\n' >&2
-  fi
-fi
-
-exit "$status"
+# File checks select their own staged paths. Only builds and tests use
+# project inputs, including the source of each workspace dependency.
+proto run moon -- run root:staged
+proto run moon -- run :build :test --affected --status staged --concurrency 1 --output-style buffer-only-failure
