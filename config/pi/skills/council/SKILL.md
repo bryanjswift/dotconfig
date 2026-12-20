@@ -90,33 +90,35 @@ round:
   found wrong;
 - it was round 3.
 
-When delegates still disagree after round 3, report, then ask the user
-whether to run more rounds.
+You track who changed: compare each delegate's recommendation with its
+answer in the round before. When delegates still disagree after round 3,
+report, then ask the user whether to run more rounds.
 
-Give every answer its own letter, continuing the alphabet across rounds in
-the order the answers arrive: round 1's answers are A to C, round 2's are D
-to F, and so on. An answer keeps its letter in every brief and in the
-report.
+Give every answer an ID: two random letters followed by its round number,
+such as `QX2`. Generate the letters with
+`LC_ALL=C tr -dc A-Z </dev/urandom | head -c2`, and run it again when this
+council has already used the pair. An answer keeps its ID in every brief
+and in the report.
 
-Every run starts with a fresh context, so each delegate's brief for the
-next round carries the whole discussion so far:
+Every run starts with a fresh context, so the next round's brief carries
+the arguments so far. All three delegates get the same brief:
 
 - the original brief;
-- that delegate's own answers from earlier rounds, marked as its own;
-- every other answer from earlier rounds, verbatim but without
-  attribution, under its letter: no model or provider name, and no line in
-  which a delegate names what it is;
+- under "Earlier answers", every answer from earlier rounds, ordered by
+  round and then by ID, each under its ID with these parts copied word for
+  word: its recommendation, its rebuttal (from round 2 on), its reasons,
+  its strongest objection and its assumptions;
 - under "Checked facts", what the sources showed wherever you found a claim
   wrong, stated as plain facts with their sources, without restating the
   claim or saying whose it was.
 
-Present all of it neutrally: no ranking or comment on whose case is
-stronger, and no leaning of yours or the user's. Ask for the response
-format with two items in front of the recommendation:
-
-1. whether its recommendation changed, and the argument that changed it;
-2. the strongest argument against its recommendation from another
-   delegate, and its answer to it.
+Every answer is anonymous, including to the delegate that wrote it: mark
+none as a delegate's own, name no model or provider, and leave out any line
+in which a delegate names what it is. Present all of it neutrally: no
+ranking or comment on whose case is stronger, and no leaning of yours or
+the user's. Ask for the response format with one item in front of the
+recommendation, its rebuttal: the strongest argument against its
+recommendation in "Earlier answers", cited by ID, and its answer to it.
 
 Hold the decision to the one in the brief. When delegates raise adjacent
 changes, keep them out of the decision and list them as out of scope in
@@ -126,8 +128,10 @@ the report.
 
 In your reply, naming delegates as in the Members table:
 
-- for each round, every answer's letter, delegate and recommendation, and
-  its run ID, so the user can read the full answer with `fleet`;
+- for each round, every answer's ID, delegate and recommendation, whether
+  the recommendation changed from that delegate's answer in the round
+  before, and its run ID, so the user can read the full answer with
+  `fleet`;
 - where they agree;
 - where they disagree, with each side's strongest argument;
 - claims you checked that turned out wrong, and whose they were;

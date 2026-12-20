@@ -27,8 +27,22 @@ then makes. Code review happens separately.
   `orchestrator_capabilities`, and delegates run through pi's `dispatch`.
   Each `dispatch` run starts with a fresh context, unlike tstack's
   delegate threads, which stay alive between rounds. So the brief carries
-  all context, the answer has a length limit, and the parent passes every
-  earlier answer into the next round itself, presenting them neutrally.
+  all context, the answer has a length limit, and the parent passes the
+  earlier answers into the next round itself, presenting them neutrally.
+- **Between rounds:** upstream passes nothing between rounds, so all of
+  this is the adaptation's own.
+  - Every earlier answer is anonymous, the delegate's own included, so a
+    delegate weighs its earlier position like any other instead of staying
+    consistent with text it's told it wrote. The parent tracks who changed
+    their recommendation instead of asking the delegate.
+  - Answers carry random IDs, not sequential letters, and are listed by
+    ID, because arrival order can point to a provider. A command generates
+    the letters because a model's "random" picks repeat.
+  - The next round gets each answer's recommendation, rebuttal, reasons,
+    strongest objection and assumptions instead of the whole answer, which
+    cuts about a quarter to a third of each. They're copied word for word
+    so the parent's leaning can't get in through a summary, and listed
+    without grouping by recommendation to keep the instructions simple.
 
 ## Members
 
