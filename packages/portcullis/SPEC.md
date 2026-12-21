@@ -198,10 +198,21 @@ its fix closes its issue. Keep IDs stable. Never reuse a retired ID.
 - **S6.11 — Must.** Treat every `powershell` call like a `bash` call that
   can't be parsed: tag it `unanalyzable` and prompt. When approved, run it
   in the same sandbox as `bash` (S9.3, S9.4).
+- **S6.12 — Must.** Before running a `bash` call, confirm that the shell pi
+  runs it with is a bash with the major version the parser follows.
+  Otherwise block the call, and tell the agent and the user which shell was
+  found and how to configure a supported one. Find the shell from the
+  settings pi will use, so a project's settings can't route around the
+  check.
 
 > Non-normative: `unbash` and mvdan/sh matched bash on every probe in the
 > research. tree-sitter-bash silently misparsed several cases that matter
 > for safety. See `bash-parsers.md`.
+
+> Non-normative: as of pi 1.10.0, pi runs `bash` calls with the shell its
+> `shellPath` setting names, and otherwise, on macOS, with `/bin/bash`,
+> which is bash 3.2. Project settings override the user's. Point
+> `shellPath` at a bash 5 to meet S6.12.
 
 ## 7. Command rules
 
@@ -492,9 +503,11 @@ Every requirement in this section is **Later release**.
   `bash` call starts a new shell.
 - **L18.7** When a call inside a `codemode` script is blocked, earlier calls
   in the script have already run.
-- **L18.8** pi runs commands with macOS's bash 3.2, and parsers follow
-  bash 5. S6.3 makes the few constructs where they differ, such as
-  `coproc`, come to the user, at the cost of some prompts.
+- **L18.8** S6.12 checks only the major version. Where the bash pi runs
+  commands with and the parser follow different minor versions, S6.3 makes
+  the constructs where they differ, such as bash 5.3's `${ cmd; }` under a
+  parser that follows bash 5.2, come to the user, at the cost of some
+  prompts.
 - **L18.9** Seatbelt path rules can be sidestepped through a hard link that
   already exists in the checkout, or by renaming a parent directory unless
   its ancestors are guarded. See `sandbox.md`.
