@@ -79,13 +79,16 @@ as known limits instead. Where a Must gives a list, the list is complete;
 forms it doesn't name are not defects.
 
 Only the repository owner approves changes to requirements, their strength
-or release, priorities, limits or exclusions. Propose such a change in a
-**separate change request** and stop for the owner's decision. Explain why,
-what the user gains and loses, the costs to build, maintain and use it,
-which requirements it affects, and the alternatives, including no change.
-Do not bundle the decision with implementation. A defect doesn't need the
-owner's decision; its fix closes its issue. Keep IDs stable. Never reuse a
-retired ID.
+or release, priorities, limits or exclusions. Propose such a change as a
+**change request**: a pull request labelled `decision` that changes this
+specification, and [MILESTONES.md](MILESTONES.md) where the plan depends on
+the change, and no code or tests. Then stop for the owner's decision. Its
+description explains why, what the user gains and loses, the costs to
+build, maintain and use it, which requirements it affects, and the
+alternatives, including no change. The owner accepts it by merging it and
+rejects it by closing it; only the owner lands it on `main`. Implementation
+follows in later pull requests. A defect doesn't need the owner's decision;
+its fix closes its issue. Keep IDs stable. Never reuse a retired ID.
 
 ## 3. Coverage
 

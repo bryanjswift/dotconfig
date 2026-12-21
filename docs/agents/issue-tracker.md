@@ -26,7 +26,10 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 - **Kind**: give each issue one of `feature` (new behaviour), `bug`
   (behaviour that falls short of what it should do), `investigation` (the
   result is findings, not a change) or `decision` (the user decides
-  something before work proceeds).
+  something before work proceeds, and there's no change ready to propose).
+  A proposed change to a specification, such as Portcullis's, is a pull
+  request labelled `decision` instead, under that specification's change
+  process.
 - **Triage**: see `docs/agents/triage-labels.md`.
 
 ## Pull requests as a triage surface

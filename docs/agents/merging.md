@@ -18,6 +18,11 @@ Every commit still builds and passes its checks. A merge commit marks where
 The merge commit's message says what the commits do together and why they
 land as one, not a list of the commits.
 
+A change request, a pull request labelled `decision` that proposes a change
+to a specification, is the user's decision: only the user lands it on
+`main`, whether by merging it, fast-forwarding to it or pushing its commits.
+Leave it open for them.
+
 This is about the history `main` has on `origin`. A change can be committed on
 a local `main` without a branch, as long as what gets pushed follows this
 guide.
