@@ -200,7 +200,7 @@
     "zed-arith-subst": "f0ebe9b7d30cbf89fa232ebbe9bb3dca39e1248de75febe2fc88d94d6a4e61fb",
     "zed-pager": "1f64f17c19c1f0b24634a29a7b4803c09106b444a0146942f3e037a5c79b8ad7"
   },
-  "check": "911107b0ab8333ef3cdaa195c073001550ddcb5cf8cf943f6c24f03c82cee7d9",
+  "check": "b25cef8413853620a302468ed9db5545c93653dccaaa10a8e012486edd205766",
   "shells": {
     "bash 3.2": "3.2.57(1)-release",
     "bash 5": "5.3.20(1)-release"

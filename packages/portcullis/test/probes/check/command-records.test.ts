@@ -85,6 +85,28 @@ describe('toCommandRecord', () => {
     });
   });
 
+  test('keeps what the command wrote, decoded as UTF-8', () => {
+    const wrote = Buffer.from('naïve\n', 'utf8').toString('latin1');
+    const result = toCommandRecord(
+      {argv: ['echo', 'x'], env: {}, fds: [], wrote},
+      PLACE,
+    );
+
+    assert.equal(result.type === 'record' && result.record.wrote, 'naïve\n');
+  });
+
+  test('reports a record whose output is not a string', () => {
+    const result = toCommandRecord(
+      {argv: ['echo', 'x'], env: {}, fds: [], wrote: 1},
+      PLACE,
+    );
+
+    assert.deepEqual(result, {
+      type: 'error',
+      error: {type: 'malformed', field: 'wrote'},
+    });
+  });
+
   test("reads bash 3.2's heredoc temporary file as a heredoc", () => {
     const result = toCommandRecord(
       {

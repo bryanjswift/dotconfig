@@ -28,6 +28,8 @@ export type CommandRecord = {
   env: Record<string, string>;
   /** The command's open file descriptors, in ascending order. */
   fds: OpenFd[];
+  /** What its stand-in wrote to its output; absent when it wrote nothing. */
+  wrote?: string;
 };
 
 /** An open file descriptor and what it points at. */
@@ -278,7 +280,7 @@ type ConfirmableCommand = {
   path: string;
   /**
    * Whether another command in the case has more than one heredoc or
-   * here-string on its input. While bash 3.2 expands a later one's body, it
+   * here-string on its input. While bash expands a later one's body, it
    * leaves the earlier one as the input of the commands that expansion runs.
    */
   mayInheritHeredoc: boolean;
@@ -301,7 +303,8 @@ function runMismatches(
       ),
     }),
   );
-  const recordMatches = matchCommands(confirmable, run.commands);
+  const writers = run.commands.filter(({wrote}) => wrote !== undefined);
+  const recordMatches = matchCommands(confirmable, run.commands, writers);
   const matchedParts = new Set(recordMatches);
   const repeating = confirmable.filter(
     ({command}) => command.seenBy === 'bash-repeatedly',
@@ -310,7 +313,7 @@ function runMismatches(
   run.commands.forEach((command, index) => {
     const accounted =
       recordMatches[index] !== undefined ||
-      repeating.some((expected) => fits(expected, command));
+      repeating.some((expected) => fits(expected, command, writers));
     if (!accounted) {
       problems.push({type: 'unexpected-command', shell, command});
     }
@@ -360,15 +363,20 @@ function confirmableCommands(
 
 /**
  * Pairs each record with a different expected command it fits, pairing as many
- * as possible, so each command bash confirms accounts for one run of it. Returns, for each record, the index of its command, or
- * `undefined` when none is left for it.
+ * as possible, so each command bash confirms accounts for one run of it.
+ * `writers` are the run's records of commands that wrote something. Returns,
+ * for each record, the index of its command, or `undefined` when none is left
+ * for it.
  */
 function matchCommands(
   confirmable: ConfirmableCommand[],
   records: CommandRecord[],
+  writers: CommandRecord[],
 ): (number | undefined)[] {
   const fitting = confirmable.map((expected) =>
-    records.flatMap((record, index) => (fits(expected, record) ? [index] : [])),
+    records.flatMap((record, index) =>
+      fits(expected, record, writers) ? [index] : [],
+    ),
   );
   const recordMatches: (number | undefined)[] = records.map(() => undefined);
 
@@ -403,8 +411,15 @@ function matchCommands(
   return recordMatches;
 }
 
-/** Whether a record could be what bash ran for an expected command. */
-function fits(expected: ConfirmableCommand, record: CommandRecord): boolean {
+/**
+ * Whether a record could be what bash ran for an expected command, given the
+ * run's records of commands that wrote something.
+ */
+function fits(
+  expected: ConfirmableCommand,
+  record: CommandRecord,
+  writers: CommandRecord[],
+): boolean {
   const {command, enclosing, mayInheritHeredoc} = expected;
   return (
     wordsFit(command.words, record.argv) &&
@@ -413,9 +428,46 @@ function fits(expected: ConfirmableCommand, record: CommandRecord): boolean {
       enclosing,
       command.redirections,
       record.fds,
-      mayInheritHeredoc,
+      (input) =>
+        mayInheritHeredoc ||
+        !holdsHeredoc(
+          input,
+          writers.filter((writer) => writer !== record),
+        ),
     )
   );
+}
+
+/**
+ * Whether an input no redirection accounts for holds a heredoc or
+ * here-string. Bash gives one through a pipe, or a temporary file for a long
+ * one. A pipe that holds text no stand-in wrote holds a heredoc.
+ */
+function holdsHeredoc(input: FdTarget, writers: CommandRecord[]): boolean {
+  switch (input.type) {
+    case 'heredoc':
+      return true;
+    case 'stream': {
+      const {content = ''} = input;
+      return (
+        content !== '' &&
+        !writers.some(({wrote = ''}) => mayHoldOutput(content, wrote))
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+/**
+ * Whether a pipe's content could include what a command wrote. Nearly any
+ * text contains blank output, such as a bare `echo`'s newline, so that
+ * accounts only for content that's all blank.
+ */
+function mayHoldOutput(content: string, output: string): boolean {
+  return output.trim() === ''
+    ? output !== '' && content.trim() === ''
+    : content.includes(output);
 }
 
 /** Whether a redirection gives the input a heredoc or here-string. */
@@ -514,14 +566,14 @@ type Wanted =
 /**
  * Whether the command's open descriptors are what its redirections, after
  * those of the constructs enclosing it, leave. Descriptors no redirection
- * touches must still be the run's own streams or pipes, and the input may
- * be a heredoc only when the command may inherit one.
+ * touches must still be the run's own streams or pipes, and `inputFits`
+ * decides whether the command may have what an untouched input holds.
  */
 function descriptorsFit(
   enclosing: Redirection[],
   own: Redirection[],
   fds: OpenFd[],
-  mayInheritHeredoc: boolean,
+  inputFits: (input: FdTarget) => boolean,
 ): boolean {
   const descriptors: Descriptors = {table: new Map(), allocated: []};
   for (const redirection of enclosing) {
@@ -560,7 +612,7 @@ function descriptorsFit(
       table.has(open.fd) ||
       allocatedFds.includes(open) ||
       (isUntouched(open.fd, open.points) &&
-        (open.fd !== 0 || open.points.type !== 'heredoc' || mayInheritHeredoc)),
+        (open.fd !== 0 || inputFits(open.points))),
   );
 }
 

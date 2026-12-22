@@ -60,13 +60,15 @@ export function toCommandRecord(
   if (!isRecord(raw)) {
     return {type: 'error', error: {type: 'malformed', field: 'record'}};
   }
-  const {argv, env, fds} = raw;
+  const {argv, env, fds, wrote} = raw;
   if (!Array.isArray(argv) || !argv.every((arg) => typeof arg === 'string')) {
     return {type: 'error', error: {type: 'malformed', field: 'argv'}};
   } else if (!isRecord(env)) {
     return {type: 'error', error: {type: 'malformed', field: 'env'}};
   } else if (!Array.isArray(fds)) {
     return {type: 'error', error: {type: 'malformed', field: 'fds'}};
+  } else if (wrote !== undefined && typeof wrote !== 'string') {
+    return {type: 'error', error: {type: 'malformed', field: 'wrote'}};
   }
   const extraEnv: Record<string, string> = {};
   for (const [name, value] of Object.entries(env)) {
@@ -89,7 +91,12 @@ export function toCommandRecord(
   }
   return {
     type: 'record',
-    record: {argv: argv.map(bytesToText), env: extraEnv, fds: open},
+    record: {
+      argv: argv.map(bytesToText),
+      env: extraEnv,
+      fds: open,
+      ...(wrote === undefined ? {} : {wrote: bytesToText(wrote)}),
+    },
   };
 }
 

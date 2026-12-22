@@ -31,14 +31,18 @@ const STANDARD: OpenFd[] = [
 /** A stand-in's record, with standard streams unless `fds` replaces some. */
 function record(
   argv: string[],
-  {env = {}, fds = []}: {env?: Record<string, string>; fds?: OpenFd[]} = {},
+  {
+    env = {},
+    fds = [],
+    wrote,
+  }: {env?: Record<string, string>; fds?: OpenFd[]; wrote?: string} = {},
 ): CommandRecord {
   const replaced = new Set(fds.map((open) => open.fd));
   const merged = [
     ...STANDARD.filter((open) => !replaced.has(open.fd)),
     ...fds,
   ].sort((a, b) => a.fd - b.fd);
-  return {argv, env, fds: merged};
+  return {argv, env, fds: merged, wrote};
 }
 
 function ran(
@@ -310,55 +314,90 @@ describe('confirmCase: redirections', () => {
     assert.deepEqual(confirmBoth(heredoc, run), {type: 'confirmed'});
   });
 
-  test('reports a heredoc the case leaves out', () => {
-    const withoutHeredoc = probe({
-      id: 'heredoc-left-out',
-      source: 'cat <<EOF\nhi\nEOF',
-      expected: parts(cmd('cat')),
+  // Bash gives a heredoc through a pipe, or a temporary file for a long one.
+  for (const type of ['stream', 'heredoc'] as const) {
+    test(`reports a heredoc the case leaves out, given as a ${type}`, () => {
+      const withoutHeredoc = probe({
+        id: 'heredoc-left-out',
+        source: 'echo ok; cat <<EOF\nhi\nEOF',
+        expected: parts(cmd('echo', 'ok'), cmd('cat')),
+      });
+
+      const run = ran([
+        record(['echo', 'ok'], {wrote: 'ok\n'}),
+        record(['cat'], {fds: [{fd: 0, points: {type, content: 'hi\n'}}]}),
+      ]);
+
+      assert.deepEqual(problemTypes(confirmBoth(withoutHeredoc, run)), [
+        'unexpected-command',
+        'missing-command',
+      ]);
+    });
+  }
+
+  test('accepts input another command echoed into a pipe', () => {
+    const piped = probe({
+      id: 'echo-pipe',
+      source: 'echo -n rm a | sh',
+      expected: parts(cmd('echo', '-n', 'rm', 'a'), cmd('sh')),
     });
 
     const run = ran([
-      record(['cat'], {
-        fds: [{fd: 0, points: {type: 'heredoc', content: 'hi\n'}}],
+      record(['echo', '-n', 'rm', 'a'], {
+        fds: [{fd: 1, points: {type: 'stream'}}],
+        wrote: 'rm a',
+      }),
+      record(['sh'], {
+        fds: [{fd: 0, points: {type: 'stream', content: 'rm a'}}],
       }),
     ]);
 
-    assert.deepEqual(problemTypes(confirmBoth(withoutHeredoc, run)), [
-      'unexpected-command',
-      'missing-command',
-    ]);
+    assert.deepEqual(confirmBoth(piped, run), {type: 'confirmed'});
   });
 
-  test('accepts the heredoc a command inherits from another command', () => {
-    const twoHeredocs = probe({
-      id: 'two-heredocs',
-      source: 'cat <<A <<B\n$(rm a)\nA\n$(rm b)\nB',
-      expected: parts(
-        cmd(
-          'cat',
-          redirect('<<', dyn('$(rm a)\n', 'command-substitution')),
-          redirect('<<', dyn('$(rm b)\n', 'command-substitution')),
+  test('accepts an empty pipe as the input', () => {
+    const run = ran([
+      record(['cat', 'README.md'], {fds: [{fd: 1, points: {type: 'stream'}}]}),
+      record(['wc', '-l'], {
+        fds: [{fd: 0, points: {type: 'stream', content: ''}}],
+      }),
+    ]);
+
+    assert.deepEqual(confirmBoth(PIPELINE, run), {type: 'confirmed'});
+  });
+
+  for (const type of ['stream', 'heredoc'] as const) {
+    test(`accepts the ${type} a command inherits from another's heredoc`, () => {
+      const twoHeredocs = probe({
+        id: 'two-heredocs',
+        source: 'cat <<A <<B\n$(rm a)\nA\n$(rm b)\nB',
+        expected: parts(
+          cmd(
+            'cat',
+            redirect('<<', dyn('$(rm a)\n', 'command-substitution')),
+            redirect('<<', dyn('$(rm b)\n', 'command-substitution')),
+          ),
+          cmd('rm', 'a'),
+          cmd('rm', 'b'),
         ),
-        cmd('rm', 'a'),
-        cmd('rm', 'b'),
-      ),
+      });
+
+      const run = ran([
+        record(['rm', 'a'], {fds: [{fd: 1, points: {type: 'stream'}}]}),
+        record(['rm', 'b'], {
+          fds: [
+            {fd: 0, points: {type, content: '\n'}},
+            {fd: 1, points: {type: 'stream'}},
+          ],
+        }),
+        record(['cat'], {
+          fds: [{fd: 0, points: {type, content: '\n'}}],
+        }),
+      ]);
+
+      assert.deepEqual(confirmBoth(twoHeredocs, run), {type: 'confirmed'});
     });
-
-    const run = ran([
-      record(['rm', 'a'], {fds: [{fd: 1, points: {type: 'stream'}}]}),
-      record(['rm', 'b'], {
-        fds: [
-          {fd: 0, points: {type: 'heredoc', content: '\n'}},
-          {fd: 1, points: {type: 'stream'}},
-        ],
-      }),
-      record(['cat'], {
-        fds: [{fd: 0, points: {type: 'heredoc', content: '\n'}}],
-      }),
-    ]);
-
-    assert.deepEqual(confirmBoth(twoHeredocs, run), {type: 'confirmed'});
-  });
+  }
 
   test("reports the first of a command's two heredocs left out", () => {
     const firstLeftOut = probe({
