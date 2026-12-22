@@ -76,6 +76,13 @@ export type FdTarget =
        */
       content?: string;
     }
+  | {
+      /**
+       * The temporary file bash collects the output of a `${ …; }`
+       * substitution in.
+       */
+      type: 'substitution-output';
+    }
   | {type: 'other'};
 
 /**
@@ -589,7 +596,9 @@ function descriptorsFit(
     // A pipe inside the construct, or a substitution's output, replaces
     // the construct's redirection of the standard input or output.
     const replacedByPipe =
-      fromConstruct && fd <= 1 && points?.type === 'stream';
+      fromConstruct &&
+      fd <= 1 &&
+      (points?.type === 'stream' || points?.type === 'substitution-output');
     if (!wantedMet(wanted, fd, points) && !replacedByPipe) {
       return false;
     }
@@ -611,8 +620,23 @@ function descriptorsFit(
     (open) =>
       table.has(open.fd) ||
       allocatedFds.includes(open) ||
+      isSavedOutput(open, fds) ||
       (isUntouched(open.fd, open.points) &&
         (open.fd !== 0 || inputFits(open.points))),
+  );
+}
+
+/**
+ * Whether a descriptor is the copy of the run's output bash keeps while a
+ * `${ …; }` substitution runs in the same shell. The commands inside inherit
+ * the copy as well as the file that collects their output.
+ */
+function isSavedOutput({fd, points}: OpenFd, fds: OpenFd[]): boolean {
+  return (
+    fd >= FIRST_ALLOCATED_FD &&
+    points.type === 'standard' &&
+    points.fd === 1 &&
+    fds.some((open) => open.points.type === 'substitution-output')
   );
 }
 
@@ -874,6 +898,7 @@ function isUntouched(fd: number, points: FdTarget): boolean {
     (points.type === 'standard' && points.fd === fd) ||
     points.type === 'stream' ||
     points.type === 'heredoc' ||
+    points.type === 'substitution-output' ||
     (fd === 0 && points.type === 'file' && points.path === '/dev/null')
   );
 }

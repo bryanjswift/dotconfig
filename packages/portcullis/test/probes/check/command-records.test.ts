@@ -130,6 +130,28 @@ describe('toCommandRecord', () => {
     ]);
   });
 
+  test("reads the file that collects a substitution's output as such", () => {
+    const result = toCommandRecord(
+      {
+        argv: ['ls'],
+        env: {},
+        fds: [
+          {
+            fd: 1,
+            mode: REGULAR,
+            path: '/private/var/probe/tmp/sh-nfc.a1B2c3',
+            flags: READ_WRITE,
+          },
+        ],
+      },
+      PLACE,
+    );
+
+    assert.deepEqual(result.type === 'record' && result.record.fds, [
+      {fd: 1, points: {type: 'substitution-output'}},
+    ]);
+  });
+
   test('reads a descriptor opened for reading and writing', () => {
     const result = toCommandRecord(
       {

@@ -1,3 +1,5 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: `${…}` in these strings is bash syntax
+
 import assert from 'node:assert/strict';
 import {describe, test} from 'node:test';
 import {
@@ -353,6 +355,59 @@ describe('confirmCase: redirections', () => {
     ]);
 
     assert.deepEqual(confirmBoth(piped, run), {type: 'confirmed'});
+  });
+
+  describe('a substitution bash runs without a subshell', () => {
+    const inShell = probe({
+      id: 'in-shell-substitution',
+      source: 'echo ${ ls; }',
+      expected: parts(
+        cmd('echo', dyn('${ ls; }', 'command-substitution')),
+        cmd('ls'),
+      ),
+    });
+    const collected: OpenFd['points'] = {type: 'substitution-output'};
+
+    test('confirms its commands with the output bash saved still open', () => {
+      const run = ran([
+        record(['ls'], {
+          fds: [
+            {fd: 1, points: collected},
+            {fd: 3, points: collected},
+            {fd: 255, points: {type: 'standard', fd: 1}},
+          ],
+        }),
+        record(['echo']),
+      ]);
+
+      assert.deepEqual(confirmBoth(inShell, run), {type: 'confirmed'});
+    });
+
+    test('reports a copy of the output open outside one', () => {
+      const run = ran([
+        record(['ls'], {fds: [{fd: 255, points: {type: 'standard', fd: 1}}]}),
+        record(['echo']),
+      ]);
+
+      assert.deepEqual(problemTypes(confirmBoth(inShell, run)), [
+        'unexpected-command',
+        'missing-command',
+      ]);
+    });
+
+    test("lets its output replace an enclosing construct's redirection", () => {
+      const group = probe({
+        id: 'in-shell-substitution-in-group',
+        source: '{ x=${ ls; }; } > f',
+        expected: parts(construct('group', [cmd('ls')], redirect('>', 'f'))),
+      });
+
+      const run = ran([record(['ls'], {fds: [{fd: 1, points: collected}]})], {
+        createdFiles: ['f'],
+      });
+
+      assert.deepEqual(confirmBoth(group, run), {type: 'confirmed'});
+    });
   });
 
   test('accepts an empty pipe as the input', () => {

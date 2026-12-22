@@ -39,6 +39,12 @@ const S_IFSOCK = 0o140000;
  */
 export const HEREDOC_FILE_PREFIX = 'sh-thd';
 
+/**
+ * How the names of the temporary files bash collects the output of
+ * `${ …; }` substitutions in begin.
+ */
+const SUBSTITUTION_FILE_PREFIX = 'sh-nfc';
+
 /** The bits of a descriptor's status flags that give its access mode. */
 const ACCESS_MODE_BITS =
   constants.O_RDONLY | constants.O_WRONLY | constants.O_RDWR;
@@ -156,6 +162,8 @@ function fdTarget(
     return content === undefined
       ? {type: 'heredoc'}
       : {type: 'heredoc', content};
+  } else if (posix.basename(file.path).startsWith(SUBSTITUTION_FILE_PREFIX)) {
+    return {type: 'substitution-output'};
   } else if (standard === 0 || standard === 1 || standard === 2) {
     return {type: 'standard', fd: standard};
   } else {
