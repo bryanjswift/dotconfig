@@ -556,6 +556,77 @@ describe('confirmCase: redirections', () => {
     ]);
   });
 
+  const TO_HELD = probe({
+    id: 'redirect-held-descriptor',
+    source: 'ls {out}> a {log}>> b',
+    expected: parts(
+      cmd('ls', redirect('{out}>', 'a'), redirect('{log}>>', 'b')),
+    ),
+  });
+
+  /** What `ls` records with the given descriptors open besides its own. */
+  function ranWith(...fds: OpenFd[]): ShellRun {
+    return ran([record(['ls'], {fds})], {createdFiles: ['a', 'b']});
+  }
+
+  test('confirms files opened on descriptors variables hold', () => {
+    const run = ranWith(
+      {fd: 10, points: {type: 'file', path: 'a', mode: 'write'}},
+      {fd: 11, points: {type: 'file', path: 'b', mode: 'append'}},
+    );
+
+    assert.deepEqual(confirmBoth(TO_HELD, run), {type: 'confirmed'});
+  });
+
+  const unmetHeld: [string, ShellRun][] = [
+    [
+      'opened on the output instead',
+      ranWith(
+        {fd: 1, points: {type: 'file', path: 'a', mode: 'write'}},
+        {fd: 10, points: {type: 'file', path: 'b', mode: 'append'}},
+      ),
+    ],
+    [
+      'left unopened',
+      ranWith({fd: 10, points: {type: 'file', path: 'a', mode: 'write'}}),
+    ],
+    [
+      'opened otherwise than its operator says',
+      ranWith(
+        {fd: 10, points: {type: 'file', path: 'a', mode: 'write'}},
+        {fd: 11, points: {type: 'file', path: 'b', mode: 'write'}},
+      ),
+    ],
+    [
+      'opened besides those expected',
+      ranWith(
+        {fd: 10, points: {type: 'file', path: 'a', mode: 'write'}},
+        {fd: 11, points: {type: 'file', path: 'b', mode: 'append'}},
+        {fd: 12, points: {type: 'file', path: 'a', mode: 'write'}},
+      ),
+    ],
+  ];
+  for (const [name, run] of unmetHeld) {
+    test(`reports a file for a descriptor variable ${name}`, () => {
+      assert.deepEqual(problemTypes(confirmBoth(TO_HELD, run)), [
+        'unexpected-command',
+        'missing-command',
+      ]);
+    });
+  }
+
+  test('expects nothing of a descriptor closed through a variable', () => {
+    const closed = probe({
+      id: 'close-held-descriptor',
+      source: 'ls {out}>&-',
+      expected: parts(cmd('ls', redirect('{out}>&', '-'))),
+    });
+
+    assert.deepEqual(confirmBoth(closed, ran([record(['ls'])])), {
+      type: 'confirmed',
+    });
+  });
+
   test('reports a file an expected redirection did not create', () => {
     const redirectOnly = probe({
       id: 'redirect-only',

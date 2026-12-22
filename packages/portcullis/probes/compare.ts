@@ -174,10 +174,15 @@ function canonicalValue(value: AssignedValue): AssignedValue {
  * written.
  */
 function canonicalRedirection(redirection: Redirection): Redirection {
+  const {fd, operator} = redirection;
   const target = canonicalWord(redirection.target);
-  return redirection.fd === undefined
-    ? {operator: redirection.operator, target}
-    : {fd: redirection.fd, operator: redirection.operator, target};
+  if (fd === undefined) {
+    return {operator, target};
+  } else if (typeof fd === 'number') {
+    return {fd, operator, target};
+  } else {
+    return {fd: {variable: fd.variable}, operator, target};
+  }
 }
 
 /**

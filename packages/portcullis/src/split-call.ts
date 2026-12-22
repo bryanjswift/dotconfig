@@ -130,13 +130,24 @@ export type Rewrite =
   | 'brace'
   | 'tilde';
 
+/**
+ * A variable written in braces before a redirection's operator. Bash opens
+ * the target on a new descriptor and stores its number in the variable, or,
+ * for `{fd}>&-` and `{fd}<&-`, closes the descriptor the variable holds.
+ */
+export type DescriptorVariable = {
+  /** The name as written between the braces, with any subscript. */
+  variable: string;
+};
+
 /** A redirection and its target. */
 export type Redirection = {
   /**
-   * The file descriptor written before the operator, as in `2>`. Absent when
-   * none is written, so the operator's default applies.
+   * The file descriptor written before the operator, as in `2>`, or the
+   * variable that holds it, as in `{fd}>`. Absent when none is written, so
+   * the operator's default applies.
    */
-  fd?: number;
+  fd?: number | DescriptorVariable;
   /** The operator as written, without its file descriptor. */
   operator: RedirectionOperator;
   /**

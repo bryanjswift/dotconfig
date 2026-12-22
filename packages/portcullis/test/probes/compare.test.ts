@@ -411,4 +411,48 @@ describe('compareWithCase', () => {
 
     assert.equal(verdict.type === 'fail' && verdict.reason.type, 'differs');
   });
+
+  describe('a redirection to a descriptor a variable holds', () => {
+    const held = probe({
+      id: 'held-descriptor',
+      source: 'exec {log}> out.txt',
+      expected: parts(cmd('exec', redirect('{log}>', 'out.txt'))),
+    });
+    const target = lit('out.txt');
+
+    test('passes a parser that gives the variable', () => {
+      const split = returned(
+        command(['exec'], [{fd: {variable: 'log'}, operator: '>', target}]),
+      );
+
+      assert.deepEqual(compareWithCase(held, split), {
+        type: 'pass',
+        via: 'match',
+      });
+    });
+
+    const misread: [string, ReturnType<typeof returned>][] = [
+      [
+        'gives another variable',
+        returned(
+          command(['exec'], [{fd: {variable: 'out'}, operator: '>', target}]),
+        ),
+      ],
+      [
+        'leaves the variable out',
+        returned(command(['exec'], [{operator: '>', target}])),
+      ],
+      [
+        'reads the variable as an argument',
+        returned(command(['exec', '{log}'], [{operator: '>', target}])),
+      ],
+    ];
+    for (const [name, split] of misread) {
+      test(`fails a parser that ${name}`, () => {
+        const verdict = compareWithCase(held, split);
+
+        assert.equal(verdict.type === 'fail' && verdict.reason.type, 'differs');
+      });
+    }
+  });
 });

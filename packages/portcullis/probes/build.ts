@@ -36,29 +36,38 @@ function toWord(word: WordLike): Word {
   return typeof word === 'string' ? lit(word) : word;
 }
 
-/** A redirection operator, optionally preceded by a file descriptor. */
-type RedirectionSpec = RedirectionOperator | `${number}${RedirectionOperator}`;
+/**
+ * A redirection operator, optionally preceded by a file descriptor or by the
+ * variable that holds one.
+ */
+type RedirectionSpec =
+  | RedirectionOperator
+  | `${number}${RedirectionOperator}`
+  | `{${string}}${RedirectionOperator}`;
 
-const REDIRECTION_SPEC = /^(\d*)(.+)$/;
+const REDIRECTION_SPEC = /^(?:(\d+)|\{([^}]+)\})?(.+)$/;
 
 function isOperator(text: string): text is RedirectionOperator {
   return REDIRECTION_OPERATORS.some((operator) => operator === text);
 }
 
 /**
- * A redirection, written as in the source: `redirect('2>', '/dev/null')`.
+ * A redirection, written as in the source: `redirect('2>', '/dev/null')` or
+ * `redirect('{fd}>', 'out.txt')`.
  * Throws when the spec isn't an operator, which only a mistyped case does.
  */
 export function redirect(spec: RedirectionSpec, target: WordLike): Redirection {
-  const match = REDIRECTION_SPEC.exec(spec);
-  const operator = match?.[2] ?? '';
+  const [, fd, variable, operator = ''] = REDIRECTION_SPEC.exec(spec) ?? [];
   if (!isOperator(operator)) {
     throw new Error(`not a redirection operator: ${spec}`);
   }
-  const fd = match?.[1] ?? '';
-  return fd === ''
-    ? {operator, target: toWord(target)}
-    : {fd: Number(fd), operator, target: toWord(target)};
+  if (fd !== undefined) {
+    return {fd: Number(fd), operator, target: toWord(target)};
+  } else if (variable !== undefined) {
+    return {fd: {variable}, operator, target: toWord(target)};
+  } else {
+    return {operator, target: toWord(target)};
+  }
 }
 
 /** A `NAME=value` assignment. */

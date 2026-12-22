@@ -523,13 +523,14 @@ function descriptorsFit(
   fds: OpenFd[],
   mayInheritHeredoc: boolean,
 ): boolean {
-  const table = new Map<number, {wanted: Wanted; fromConstruct: boolean}>();
+  const descriptors: Descriptors = {table: new Map(), allocated: []};
   for (const redirection of enclosing) {
-    applyRedirection(table, redirection, true);
+    applyRedirection(descriptors, redirection, true);
   }
   for (const redirection of own) {
-    applyRedirection(table, redirection, false);
+    applyRedirection(descriptors, redirection, false);
   }
+  const {table, allocated} = descriptors;
   const observed = new Map(fds.map(({fd, points}) => [fd, points]));
   for (const [fd, {wanted, fromConstruct}] of table) {
     const points = observed.get(fd);
@@ -541,13 +542,44 @@ function descriptorsFit(
       return false;
     }
   }
+  // Bash takes the lowest free descriptor each time, so the first ones the
+  // table doesn't explain are those it allocated, in order.
+  const allocatedFds = fds
+    .filter(({fd}) => fd >= FIRST_ALLOCATED_FD && !table.has(fd))
+    .slice(0, allocated.length);
+  if (
+    !allocated.every((wanted, index) => {
+      const open = allocatedFds[index];
+      return open !== undefined && wantedMet(wanted, open.fd, open.points);
+    })
+  ) {
+    return false;
+  }
   return fds.every(
-    ({fd, points}) =>
-      table.has(fd) ||
-      (isUntouched(fd, points) &&
-        (fd !== 0 || points.type !== 'heredoc' || mayInheritHeredoc)),
+    (open) =>
+      table.has(open.fd) ||
+      allocatedFds.includes(open) ||
+      (isUntouched(open.fd, open.points) &&
+        (open.fd !== 0 || open.points.type !== 'heredoc' || mayInheritHeredoc)),
   );
 }
+
+/** The lowest descriptor bash allocates for a redirection such as `{fd}>`. */
+const FIRST_ALLOCATED_FD = 10;
+
+/** Where redirections leave the descriptors they touch. */
+type Descriptors = {
+  /** Each descriptor a redirection names by number or by default. */
+  table: Map<number, {wanted: Wanted; fromConstruct: boolean}>;
+  /** The descriptors bash allocated for variables, in the order it did. */
+  allocated: Wanted[];
+};
+
+/**
+ * The descriptor a redirection acts on: a number, or `allocated` for a new
+ * one bash picks and stores in a variable.
+ */
+type EffectFd = number | 'allocated';
 
 /**
  * What a redirection does, as bash reads its operator and target: opens its
@@ -559,7 +591,7 @@ type RedirectionEffect =
   | {
       type: 'open';
       /** The descriptors the target is opened on. */
-      fds: [number, ...number[]];
+      fds: [EffectFd, ...EffectFd[]];
       /** The file, as written. */
       target: Word;
       /** How the file is opened. */
@@ -568,7 +600,7 @@ type RedirectionEffect =
   | {
       type: 'duplicate';
       /** The descriptor that becomes a copy. */
-      fd: number;
+      fd: EffectFd;
       /** The descriptor it copies. */
       source: number;
     }
@@ -578,15 +610,22 @@ type RedirectionEffect =
       fd: number;
     }
   | {
+      /**
+       * `{fd}>&-`, which closes the descriptor a variable holds. Which one
+       * isn't known, so nothing is expected of it.
+       */
+      type: 'close-held';
+    }
+  | {
       /** `n>&word` or `n<&word` with a word that isn't a number or `-`. */
       type: 'moved';
       /** The descriptor redirected. */
-      fd: number;
+      fd: EffectFd;
     }
   | {
       type: 'stream';
       /** The descriptor read from. */
-      fd: number;
+      fd: EffectFd;
       /** What it reads; absent when bash works it out. */
       content?: string;
     };
@@ -597,7 +636,8 @@ function redirectionEffect({
   operator,
   target,
 }: Redirection): RedirectionEffect {
-  const descriptor = fd ?? defaultFd(operator);
+  const descriptor =
+    typeof fd === 'object' ? 'allocated' : (fd ?? defaultFd(operator));
   switch (operator) {
     case '<':
       return {type: 'open', fds: [descriptor], target, mode: 'read'};
@@ -622,7 +662,9 @@ function redirectionEffect({
           source: Number(target.value),
         };
       } else if (target.type === 'literal' && target.value === '-') {
-        return {type: 'close', fd: descriptor};
+        return descriptor === 'allocated'
+          ? {type: 'close-held'}
+          : {type: 'close', fd: descriptor};
       } else if (operator === '>&' && fd === undefined) {
         // `>&word` with a word that isn't a number means `&>word`.
         return {type: 'open', fds: [1, 2], target, mode: 'write'};
@@ -643,14 +685,18 @@ function redirectionEffect({
   }
 }
 
-/** Records in `table` where one redirection leaves the descriptors it touches. */
+/** Records where one redirection leaves the descriptors it touches. */
 function applyRedirection(
-  table: Map<number, {wanted: Wanted; fromConstruct: boolean}>,
+  {table, allocated}: Descriptors,
   redirection: Redirection,
   fromConstruct: boolean,
 ): void {
-  const set = (descriptor: number, wanted: Wanted) => {
-    table.set(descriptor, {wanted, fromConstruct});
+  const set = (descriptor: EffectFd, wanted: Wanted) => {
+    if (descriptor === 'allocated') {
+      allocated.push(wanted);
+    } else {
+      table.set(descriptor, {wanted, fromConstruct});
+    }
   };
   const effect = redirectionEffect(redirection);
   switch (effect.type) {
@@ -670,6 +716,8 @@ function applyRedirection(
       return;
     case 'close':
       set(effect.fd, {type: 'closed'});
+      return;
+    case 'close-held':
       return;
     case 'moved':
       set(effect.fd, {type: 'moved'});
