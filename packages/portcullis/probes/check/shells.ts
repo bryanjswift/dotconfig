@@ -1,8 +1,8 @@
 // Finds the two shells the check against bash runs probes with. pi runs
 // commands with macOS's /bin/bash 3.2; parsers follow bash 5.
 
-import {spawnSync} from 'node:child_process';
 import {existsSync, realpathSync} from 'node:fs';
+import {shellOutput} from './configured-shell.ts';
 import type {Shell} from './observe.ts';
 
 /** The bash pi runs commands with on macOS. Never replaced by another. */
@@ -57,10 +57,4 @@ function findShell(
  */
 export function listBuiltins(found: FoundShell): string[] | undefined {
   return shellOutput(found.path, 'compgen -b')?.split('\n').filter(Boolean);
-}
-
-/** What a script prints under the shell, or nothing when it fails. */
-function shellOutput(path: string, script: string): string | undefined {
-  const result = spawnSync(path, ['-c', script], {encoding: 'utf8', env: {}});
-  return result.status === 0 ? result.stdout.trim() : undefined;
 }
