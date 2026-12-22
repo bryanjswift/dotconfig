@@ -14,16 +14,10 @@ import type {
 export type ProbeCase = {
   /** A name unique in the corpus, such as `heredoc-unquoted`. */
   id: string;
-  /** The `bash` call's command, as pi would pass it to `/bin/bash -c`. */
+  /** The `bash` call's command, as pi would pass it to `bash -c`. */
   source: string;
   /** What splitting the source must give, with its parts' marks. */
   expected: ExpectedResult;
-  /**
-   * Whether bash 3.2, which pi runs commands with, and bash 5 disagree on the
-   * input. Parsers follow bash 5, so where the two disagree a case passes only
-   * through an error.
-   */
-  shells: 'agree' | 'disagree';
   /**
    * Whether the check against bash runs the input or only checks that bash
    * accepts it. `parse-only` is for input whose effects the check can't

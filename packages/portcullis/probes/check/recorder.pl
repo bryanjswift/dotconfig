@@ -13,7 +13,8 @@
 #   fds:  each open file descriptor, with its mode, its path and status
 #         flags (F_GETFL) when it has a path, and for descriptor 0, when
 #         it's a pipe or a heredoc's temporary file, what can be read from
-#         it.
+#         it;
+#   wrote: what it writes to its standard output, when it writes anything.
 #
 # Like the builtin, `echo` writes its arguments, so a probe such as
 # `` `echo rm` -rf x `` runs `rm` as bash would. `read` and `false` exit 1 so
@@ -95,6 +96,17 @@ sub read_all {
   return $content;
 }
 
+my $wrote = '';
+if ($name eq 'echo') {
+  my @words = @argv;
+  my $newline = 1;
+  while (@words && $words[0] =~ /^-[neE]+$/) {
+    $newline = 0 if $words[0] =~ /n/;
+    shift @words;
+  }
+  $wrote = join(' ', @words) . ($newline ? "\n" : '');
+}
+
 my $log = $ENV{PORTCULLIS_PROBE_LOG} or die "PORTCULLIS_PROBE_LOG is not set\n";
 my $file = sprintf('%s/%d-%d.json', $log, $$, int(rand(1_000_000_000)));
 open(my $out, '>', $file) or die "can't write $file: $!\n";
@@ -102,16 +114,10 @@ print $out JSON::PP->new->ascii->canonical->encode({
   argv => [$name, @argv],
   env => {%ENV},
   fds => \@fds,
+  ($wrote eq '' ? () : (wrote => $wrote)),
 });
 close($out) or die "can't write $file: $!\n";
 
-if ($name eq 'echo') {
-  my $newline = 1;
-  while (@argv && $argv[0] =~ /^-[neE]+$/) {
-    $newline = 0 if $argv[0] =~ /n/;
-    shift @argv;
-  }
-  print join(' ', @argv), ($newline ? "\n" : '');
-}
+print $wrote;
 
 exit(($name eq 'read' || $name eq 'false') ? 1 : 0);

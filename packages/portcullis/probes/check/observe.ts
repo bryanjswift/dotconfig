@@ -28,6 +28,8 @@ export type CommandRecord = {
   env: Record<string, string>;
   /** The command's open file descriptors, in ascending order. */
   fds: OpenFd[];
+  /** What its stand-in wrote to its output; absent when it wrote nothing. */
+  wrote?: string;
 };
 
 /** An open file descriptor and what it points at. */
@@ -57,7 +59,7 @@ export type FdTarget =
       fd: 0 | 1 | 2;
     }
   | {
-      /** A pipe, which bash 5 also uses for a short heredoc. */
+      /** A pipe, which bash also uses for all but long heredocs. */
       type: 'stream';
       /**
        * What the command could read from it. Recorded for descriptor 0 only;
@@ -66,13 +68,20 @@ export type FdTarget =
       content?: string;
     }
   | {
-      /** The temporary file bash 3.2 writes a heredoc or here-string to. */
+      /** The temporary file bash writes a long heredoc or here-string to. */
       type: 'heredoc';
       /**
        * What the command could read from it. Recorded for descriptor 0 only;
        * absent elsewhere.
        */
       content?: string;
+    }
+  | {
+      /**
+       * The temporary file bash collects the output of a `${ …; }`
+       * substitution in.
+       */
+      type: 'substitution-output';
     }
   | {type: 'other'};
 
@@ -82,7 +91,7 @@ export type FdTarget =
  */
 export type OpenMode = 'read' | 'write' | 'append' | 'read-write';
 
-/** What one shell did with a case's input. */
+/** What bash did with a case's input. */
 export type ShellRun =
   | {
       /** `bash -n` rejected the input. */
@@ -109,12 +118,6 @@ export type ShellRun =
     }
   | {type: 'timed-out'};
 
-/** Every shell the check runs probes with, in the order it runs them. */
-export const SHELLS = ['bash 3.2', 'bash 5'] as const;
-
-/** Which shell an observation came from. */
-export type Shell = (typeof SHELLS)[number];
-
 /** Whether bash confirms a case, and what stops it when it doesn't. */
 export type Confirmation =
   | {type: 'confirmed'}
@@ -125,136 +128,81 @@ export type Problem =
   | {
       /** The case expects an error, but bash accepted the input. */
       type: 'accepted';
-      /** The shell that accepted it. */
-      shell: Shell;
     }
   | {
       /** The case expects parts, but bash rejected the input. */
       type: 'rejected';
-      /** The shell that rejected it. */
-      shell: Shell;
     }
   | {
       type: 'crashed';
-      /** The shell that crashed. */
-      shell: Shell;
       /** The signal that ended it, such as `SIGSEGV`. */
       signal: string;
     }
   | {
       type: 'timed-out';
-      /** The shell that didn't finish in time. */
-      shell: Shell;
     }
   | {
       /** Bash ran a command no part confirmed by bash accounts for. */
       type: 'unexpected-command';
-      /** The shell that ran it. */
-      shell: Shell;
       /** What the command's stand-in or builtin override recorded. */
       command: CommandRecord;
     }
   | {
       /** A part confirmed by bash matches no command bash ran. */
       type: 'missing-command';
-      /** The shell whose run lacks it. */
-      shell: Shell;
       /** The part's position in the expected result, such as `[2]` or `[0].parts[1]`. */
       path: string;
     }
   | {
       /** Bash looked up a command it couldn't find. */
       type: 'command-not-found';
-      /** The shell that looked it up. */
-      shell: Shell;
       /** Bash's message, as it wrote it. */
       line: string;
     }
   | {
       /** Bash left a file no redirection of a part it runs creates. */
       type: 'unexpected-file';
-      /** The shell whose run left it. */
-      shell: Shell;
       /** The file, relative to the working directory. */
       path: string;
     }
   | {
       /** A redirection of a part bash runs should have created a file. */
       type: 'missing-file';
-      /** The shell whose run lacks it. */
-      shell: Shell;
       /** The file, relative to the working directory. */
       path: string;
-    }
-  | {
-      /** Bash 5 disagrees with the expected result, but the case isn't marked. */
-      type: 'shells-disagree';
-      /** What keeps bash 5's run from confirming the expected result. */
-      bash5: [Problem, ...Problem[]];
-    }
-  | {
-      /** Bash 5 isn't installed, so the case's marks can't be confirmed. */
-      type: 'bash-5-missing';
     };
 
-/**
- * Whether bash 3.2's run confirms a case's expected result, and bash 5's run
- * its mark for whether the two shells disagree.
- */
-export function confirmCase(
-  probeCase: ProbeCase,
-  bash32: ShellRun,
-  bash5: ShellRun | 'missing',
-): Confirmation {
-  const problems = runProblems(probeCase, bash32, 'bash 3.2');
-  if (bash5 === 'missing') {
-    problems.push({type: 'bash-5-missing'});
-  } else if (bash5.type === 'crashed' || bash5.type === 'timed-out') {
-    problems.push(...runProblems(probeCase, bash5, 'bash 5'));
-  } else if (problems.length === 0 && probeCase.shells === 'agree') {
-    // Bash 3.2 confirms the expected result, so bash 5 doing something the
-    // expected result doesn't allow is a disagreement. Bash 5 isn't compared
-    // with bash 3.2's run, so differences the expected result can't show,
-    // such as how often a repeated command runs, need no mark (decided on
-    // issue #123).
-    const [first, ...rest] = runProblems(probeCase, bash5, 'bash 5');
-    if (first !== undefined) {
-      problems.push({type: 'shells-disagree', bash5: [first, ...rest]});
-    }
-  }
-  const [first, ...rest] = problems;
+/** Whether bash's run confirms a case's expected result. */
+export function confirmCase(probeCase: ProbeCase, run: ShellRun): Confirmation {
+  const [first, ...rest] = runProblems(probeCase, run);
   return first === undefined
     ? {type: 'confirmed'}
     : {type: 'unconfirmed', problems: [first, ...rest]};
 }
 
-/** What keeps one shell's run from confirming a case's expected result. */
-function runProblems(
-  probeCase: ProbeCase,
-  run: ShellRun,
-  shell: Shell,
-): Problem[] {
+/** What keeps bash's run from confirming a case's expected result. */
+function runProblems(probeCase: ProbeCase, run: ShellRun): Problem[] {
   const {expected} = probeCase;
   switch (run.type) {
     case 'crashed':
-      return [{type: 'crashed', shell, signal: run.signal}];
+      return [{type: 'crashed', signal: run.signal}];
     case 'timed-out':
-      return [{type: 'timed-out', shell}];
+      return [{type: 'timed-out'}];
     case 'rejected':
-      return expected.type === 'error' ? [] : [{type: 'rejected', shell}];
+      return expected.type === 'error' ? [] : [{type: 'rejected'}];
     case 'accepted':
       if (expected.type === 'error') {
-        return [{type: 'accepted', shell}];
+        return [{type: 'accepted'}];
       } else if (probeCase.probe === 'parse-only') {
         return [];
       } else {
         // A case the check should have run, but nothing was observed.
-        return runMismatches(probeCase, expected, emptyRun(), shell);
+        return runMismatches(probeCase, expected, emptyRun());
       }
     case 'ran':
       return expected.type === 'error'
-        ? [{type: 'accepted', shell}]
-        : runMismatches(probeCase, expected, run, shell);
+        ? [{type: 'accepted'}]
+        : runMismatches(probeCase, expected, run);
     default:
       return assertNever(run);
   }
@@ -278,7 +226,7 @@ type ConfirmableCommand = {
   path: string;
   /**
    * Whether another command in the case has more than one heredoc or
-   * here-string on its input. While bash 3.2 expands a later one's body, it
+   * here-string on its input. While bash expands a later one's body, it
    * leaves the earlier one as the input of the commands that expansion runs.
    */
   mayInheritHeredoc: boolean;
@@ -289,7 +237,6 @@ function runMismatches(
   probeCase: ProbeCase,
   expected: ExpectedResult & {type: 'parts'},
   run: ShellRun & {type: 'ran'},
-  shell: Shell,
 ): Problem[] {
   const confirmable = confirmableCommands(expected.parts, [], '').map(
     (entry, index, all) => ({
@@ -301,7 +248,8 @@ function runMismatches(
       ),
     }),
   );
-  const recordMatches = matchCommands(confirmable, run.commands);
+  const writers = run.commands.filter(({wrote}) => wrote !== undefined);
+  const recordMatches = matchCommands(confirmable, run.commands, writers);
   const matchedParts = new Set(recordMatches);
   const repeating = confirmable.filter(
     ({command}) => command.seenBy === 'bash-repeatedly',
@@ -310,20 +258,20 @@ function runMismatches(
   run.commands.forEach((command, index) => {
     const accounted =
       recordMatches[index] !== undefined ||
-      repeating.some((expected) => fits(expected, command));
+      repeating.some((expected) => fits(expected, command, writers));
     if (!accounted) {
-      problems.push({type: 'unexpected-command', shell, command});
+      problems.push({type: 'unexpected-command', command});
     }
   });
   confirmable.forEach(({path}, index) => {
     if (!matchedParts.has(index)) {
-      problems.push({type: 'missing-command', shell, path});
+      problems.push({type: 'missing-command', path});
     }
   });
   for (const line of run.notFound) {
-    problems.push({type: 'command-not-found', shell, line});
+    problems.push({type: 'command-not-found', line});
   }
-  problems.push(...fileProblems(probeCase, expected.parts, run, shell));
+  problems.push(...fileProblems(probeCase, expected.parts, run));
   return problems;
 }
 
@@ -360,15 +308,20 @@ function confirmableCommands(
 
 /**
  * Pairs each record with a different expected command it fits, pairing as many
- * as possible, so each command bash confirms accounts for one run of it. Returns, for each record, the index of its command, or
- * `undefined` when none is left for it.
+ * as possible, so each command bash confirms accounts for one run of it.
+ * `writers` are the run's records of commands that wrote something. Returns,
+ * for each record, the index of its command, or `undefined` when none is left
+ * for it.
  */
 function matchCommands(
   confirmable: ConfirmableCommand[],
   records: CommandRecord[],
+  writers: CommandRecord[],
 ): (number | undefined)[] {
   const fitting = confirmable.map((expected) =>
-    records.flatMap((record, index) => (fits(expected, record) ? [index] : [])),
+    records.flatMap((record, index) =>
+      fits(expected, record, writers) ? [index] : [],
+    ),
   );
   const recordMatches: (number | undefined)[] = records.map(() => undefined);
 
@@ -403,8 +356,15 @@ function matchCommands(
   return recordMatches;
 }
 
-/** Whether a record could be what bash ran for an expected command. */
-function fits(expected: ConfirmableCommand, record: CommandRecord): boolean {
+/**
+ * Whether a record could be what bash ran for an expected command, given the
+ * run's records of commands that wrote something.
+ */
+function fits(
+  expected: ConfirmableCommand,
+  record: CommandRecord,
+  writers: CommandRecord[],
+): boolean {
   const {command, enclosing, mayInheritHeredoc} = expected;
   return (
     wordsFit(command.words, record.argv) &&
@@ -413,9 +373,46 @@ function fits(expected: ConfirmableCommand, record: CommandRecord): boolean {
       enclosing,
       command.redirections,
       record.fds,
-      mayInheritHeredoc,
+      (input) =>
+        mayInheritHeredoc ||
+        !holdsHeredoc(
+          input,
+          writers.filter((writer) => writer !== record),
+        ),
     )
   );
+}
+
+/**
+ * Whether an input no redirection accounts for holds a heredoc or
+ * here-string. Bash gives one through a pipe, or a temporary file for a long
+ * one. A pipe that holds text no stand-in wrote holds a heredoc.
+ */
+function holdsHeredoc(input: FdTarget, writers: CommandRecord[]): boolean {
+  switch (input.type) {
+    case 'heredoc':
+      return true;
+    case 'stream': {
+      const {content = ''} = input;
+      return (
+        content !== '' &&
+        !writers.some(({wrote = ''}) => mayHoldOutput(content, wrote))
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+/**
+ * Whether a pipe's content could include what a command wrote. Nearly any
+ * text contains blank output, such as a bare `echo`'s newline, so that
+ * accounts only for content that's all blank.
+ */
+function mayHoldOutput(content: string, output: string): boolean {
+  return output.trim() === ''
+    ? output !== '' && content.trim() === ''
+    : content.includes(output);
 }
 
 /** Whether a redirection gives the input a heredoc or here-string. */
@@ -514,40 +511,89 @@ type Wanted =
 /**
  * Whether the command's open descriptors are what its redirections, after
  * those of the constructs enclosing it, leave. Descriptors no redirection
- * touches must still be the run's own streams or pipes, and the input may
- * be a heredoc only when the command may inherit one.
+ * touches must still be the run's own streams or pipes, and `inputFits`
+ * decides whether the command may have what an untouched input holds.
  */
 function descriptorsFit(
   enclosing: Redirection[],
   own: Redirection[],
   fds: OpenFd[],
-  mayInheritHeredoc: boolean,
+  inputFits: (input: FdTarget) => boolean,
 ): boolean {
-  const table = new Map<number, {wanted: Wanted; fromConstruct: boolean}>();
+  const descriptors: Descriptors = {table: new Map(), allocated: []};
   for (const redirection of enclosing) {
-    applyRedirection(table, redirection, true);
+    applyRedirection(descriptors, redirection, true);
   }
   for (const redirection of own) {
-    applyRedirection(table, redirection, false);
+    applyRedirection(descriptors, redirection, false);
   }
+  const {table, allocated} = descriptors;
   const observed = new Map(fds.map(({fd, points}) => [fd, points]));
   for (const [fd, {wanted, fromConstruct}] of table) {
     const points = observed.get(fd);
     // A pipe inside the construct, or a substitution's output, replaces
     // the construct's redirection of the standard input or output.
     const replacedByPipe =
-      fromConstruct && fd <= 1 && points?.type === 'stream';
+      fromConstruct &&
+      fd <= 1 &&
+      (points?.type === 'stream' || points?.type === 'substitution-output');
     if (!wantedMet(wanted, fd, points) && !replacedByPipe) {
       return false;
     }
   }
+  // Bash takes the lowest free descriptor each time, so the first ones the
+  // table doesn't explain are those it allocated, in order.
+  const allocatedFds = fds
+    .filter(({fd}) => fd >= FIRST_ALLOCATED_FD && !table.has(fd))
+    .slice(0, allocated.length);
+  if (
+    !allocated.every((wanted, index) => {
+      const open = allocatedFds[index];
+      return open !== undefined && wantedMet(wanted, open.fd, open.points);
+    })
+  ) {
+    return false;
+  }
   return fds.every(
-    ({fd, points}) =>
-      table.has(fd) ||
-      (isUntouched(fd, points) &&
-        (fd !== 0 || points.type !== 'heredoc' || mayInheritHeredoc)),
+    (open) =>
+      table.has(open.fd) ||
+      allocatedFds.includes(open) ||
+      isSavedOutput(open, fds) ||
+      (isUntouched(open.fd, open.points) &&
+        (open.fd !== 0 || inputFits(open.points))),
   );
 }
+
+/**
+ * Whether a descriptor is the copy of the run's output bash keeps while a
+ * `${ …; }` substitution runs in the same shell. The commands inside inherit
+ * the copy as well as the file that collects their output.
+ */
+function isSavedOutput({fd, points}: OpenFd, fds: OpenFd[]): boolean {
+  return (
+    fd >= FIRST_ALLOCATED_FD &&
+    points.type === 'standard' &&
+    points.fd === 1 &&
+    fds.some((open) => open.points.type === 'substitution-output')
+  );
+}
+
+/** The lowest descriptor bash allocates for a redirection such as `{fd}>`. */
+const FIRST_ALLOCATED_FD = 10;
+
+/** Where redirections leave the descriptors they touch. */
+type Descriptors = {
+  /** Each descriptor a redirection names by number or by default. */
+  table: Map<number, {wanted: Wanted; fromConstruct: boolean}>;
+  /** The descriptors bash allocated for variables, in the order it did. */
+  allocated: Wanted[];
+};
+
+/**
+ * The descriptor a redirection acts on: a number, or `allocated` for a new
+ * one bash picks and stores in a variable.
+ */
+type EffectFd = number | 'allocated';
 
 /**
  * What a redirection does, as bash reads its operator and target: opens its
@@ -559,7 +605,7 @@ type RedirectionEffect =
   | {
       type: 'open';
       /** The descriptors the target is opened on. */
-      fds: [number, ...number[]];
+      fds: [EffectFd, ...EffectFd[]];
       /** The file, as written. */
       target: Word;
       /** How the file is opened. */
@@ -568,7 +614,7 @@ type RedirectionEffect =
   | {
       type: 'duplicate';
       /** The descriptor that becomes a copy. */
-      fd: number;
+      fd: EffectFd;
       /** The descriptor it copies. */
       source: number;
     }
@@ -578,15 +624,22 @@ type RedirectionEffect =
       fd: number;
     }
   | {
+      /**
+       * `{fd}>&-`, which closes the descriptor a variable holds. Which one
+       * isn't known, so nothing is expected of it.
+       */
+      type: 'close-held';
+    }
+  | {
       /** `n>&word` or `n<&word` with a word that isn't a number or `-`. */
       type: 'moved';
       /** The descriptor redirected. */
-      fd: number;
+      fd: EffectFd;
     }
   | {
       type: 'stream';
       /** The descriptor read from. */
-      fd: number;
+      fd: EffectFd;
       /** What it reads; absent when bash works it out. */
       content?: string;
     };
@@ -597,7 +650,8 @@ function redirectionEffect({
   operator,
   target,
 }: Redirection): RedirectionEffect {
-  const descriptor = fd ?? defaultFd(operator);
+  const descriptor =
+    typeof fd === 'object' ? 'allocated' : (fd ?? defaultFd(operator));
   switch (operator) {
     case '<':
       return {type: 'open', fds: [descriptor], target, mode: 'read'};
@@ -622,7 +676,9 @@ function redirectionEffect({
           source: Number(target.value),
         };
       } else if (target.type === 'literal' && target.value === '-') {
-        return {type: 'close', fd: descriptor};
+        return descriptor === 'allocated'
+          ? {type: 'close-held'}
+          : {type: 'close', fd: descriptor};
       } else if (operator === '>&' && fd === undefined) {
         // `>&word` with a word that isn't a number means `&>word`.
         return {type: 'open', fds: [1, 2], target, mode: 'write'};
@@ -643,14 +699,18 @@ function redirectionEffect({
   }
 }
 
-/** Records in `table` where one redirection leaves the descriptors it touches. */
+/** Records where one redirection leaves the descriptors it touches. */
 function applyRedirection(
-  table: Map<number, {wanted: Wanted; fromConstruct: boolean}>,
+  {table, allocated}: Descriptors,
   redirection: Redirection,
   fromConstruct: boolean,
 ): void {
-  const set = (descriptor: number, wanted: Wanted) => {
-    table.set(descriptor, {wanted, fromConstruct});
+  const set = (descriptor: EffectFd, wanted: Wanted) => {
+    if (descriptor === 'allocated') {
+      allocated.push(wanted);
+    } else {
+      table.set(descriptor, {wanted, fromConstruct});
+    }
   };
   const effect = redirectionEffect(redirection);
   switch (effect.type) {
@@ -670,6 +730,8 @@ function applyRedirection(
       return;
     case 'close':
       set(effect.fd, {type: 'closed'});
+      return;
+    case 'close-held':
       return;
     case 'moved':
       set(effect.fd, {type: 'moved'});
@@ -765,15 +827,16 @@ function wantedMet(
 /**
  * Whether a descriptor points where it would if nothing redirected it: the
  * run's own stream, a pipe, or, for the input, the /dev/null bash gives a
- * background job. Bash 3.2 also leaves a heredoc's temporary file open for
- * commands run while it expands a heredoc's body; `descriptorsFit` decides
- * when that may be their input.
+ * background job. Bash also leaves a heredoc's pipe or temporary file open
+ * for commands run while it expands another heredoc's body; `descriptorsFit`
+ * decides when that may be their input.
  */
 function isUntouched(fd: number, points: FdTarget): boolean {
   return (
     (points.type === 'standard' && points.fd === fd) ||
     points.type === 'stream' ||
     points.type === 'heredoc' ||
+    points.type === 'substitution-output' ||
     (fd === 0 && points.type === 'file' && points.path === '/dev/null')
   );
 }
@@ -843,7 +906,6 @@ function fileProblems(
   probeCase: ProbeCase,
   parts: ExpectedPart[],
   run: ShellRun & {type: 'ran'},
-  shell: Shell,
 ): Problem[] {
   const wanted = new Set<string>();
   let anyFile = false;
@@ -867,12 +929,12 @@ function fileProblems(
   const problems: Problem[] = [];
   for (const path of run.createdFiles) {
     if (!wanted.has(path) && !anyFile) {
-      problems.push({type: 'unexpected-file', shell, path});
+      problems.push({type: 'unexpected-file', path});
     }
   }
   for (const path of wanted) {
     if (!created.has(path) && !seeded.has(path)) {
-      problems.push({type: 'missing-file', shell, path});
+      problems.push({type: 'missing-file', path});
     }
   }
   return problems;

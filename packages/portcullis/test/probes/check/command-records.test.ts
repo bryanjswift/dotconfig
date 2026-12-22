@@ -85,7 +85,29 @@ describe('toCommandRecord', () => {
     });
   });
 
-  test("reads bash 3.2's heredoc temporary file as a heredoc", () => {
+  test('keeps what the command wrote, decoded as UTF-8', () => {
+    const wrote = Buffer.from('naïve\n', 'utf8').toString('latin1');
+    const result = toCommandRecord(
+      {argv: ['echo', 'x'], env: {}, fds: [], wrote},
+      PLACE,
+    );
+
+    assert.equal(result.type === 'record' && result.record.wrote, 'naïve\n');
+  });
+
+  test('reports a record whose output is not a string', () => {
+    const result = toCommandRecord(
+      {argv: ['echo', 'x'], env: {}, fds: [], wrote: 1},
+      PLACE,
+    );
+
+    assert.deepEqual(result, {
+      type: 'error',
+      error: {type: 'malformed', field: 'wrote'},
+    });
+  });
+
+  test("reads a long heredoc's temporary file as a heredoc", () => {
     const result = toCommandRecord(
       {
         argv: ['cat'],
@@ -105,6 +127,28 @@ describe('toCommandRecord', () => {
 
     assert.deepEqual(result.type === 'record' && result.record.fds, [
       {fd: 0, points: {type: 'heredoc', content: 'body\n'}},
+    ]);
+  });
+
+  test("reads the file that collects a substitution's output as such", () => {
+    const result = toCommandRecord(
+      {
+        argv: ['ls'],
+        env: {},
+        fds: [
+          {
+            fd: 1,
+            mode: REGULAR,
+            path: '/private/var/probe/tmp/sh-nfc.a1B2c3',
+            flags: READ_WRITE,
+          },
+        ],
+      },
+      PLACE,
+    );
+
+    assert.deepEqual(result.type === 'record' && result.record.fds, [
+      {fd: 1, points: {type: 'substitution-output'}},
     ]);
   });
 

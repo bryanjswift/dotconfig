@@ -53,13 +53,6 @@ export type FailReason =
     }
   | {type: 'timed-out'}
   | {
-      /**
-       * Bash 3.2 and 5 disagree on the input, so only an error passes, even a
-       * split call equal to bash 3.2's.
-       */
-      type: 'shells-disagree';
-    }
-  | {
       /** Bash rejects the input, but the parser split it. */
       type: 'bash-rejects';
     }
@@ -95,9 +88,7 @@ function compareSplit(probeCase: ProbeCase, actual: SplitCall): Verdict {
     return {type: 'pass', via: 'error'};
   }
   const expected = expectedSplit(probeCase.expected);
-  if (probeCase.shells === 'disagree') {
-    return {type: 'fail', reason: {type: 'shells-disagree'}};
-  } else if (expected.type === 'error') {
+  if (expected.type === 'error') {
     return {type: 'fail', reason: {type: 'bash-rejects'}};
   } else if (isDeepStrictEqual(canonical(expected), canonical(actual))) {
     return {type: 'pass', via: 'match'};
@@ -174,10 +165,15 @@ function canonicalValue(value: AssignedValue): AssignedValue {
  * written.
  */
 function canonicalRedirection(redirection: Redirection): Redirection {
+  const {fd, operator} = redirection;
   const target = canonicalWord(redirection.target);
-  return redirection.fd === undefined
-    ? {operator: redirection.operator, target}
-    : {fd: redirection.fd, operator: redirection.operator, target};
+  if (fd === undefined) {
+    return {operator, target};
+  } else if (typeof fd === 'number') {
+    return {fd, operator, target};
+  } else {
+    return {fd: {variable: fd.variable}, operator, target};
+  }
 }
 
 /**

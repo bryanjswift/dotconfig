@@ -1,5 +1,5 @@
 // Expected results for the hidden-command probes in bash-parsers.md
-// (hidden.txt), as bash 3.2 runs each input.
+// (hidden.txt), as the bash `src/bash-version.ts` states runs each input.
 
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: `${…}` in these strings is bash parameter expansion
 
@@ -22,12 +22,11 @@ const RM_A = cmd('rm', 'a');
 export const HIDDEN: SourcedCase[] = [
   listed({
     id: 'coproc-simple',
-    // Bash 3.2 has no `coproc`, so it runs a command by that name; bash 5
-    // runs `rm a` as a coprocess.
-    expected: parts(cmd('coproc', 'rm', 'a')),
-    shells: 'disagree',
+    // `coproc` is a reserved word, not a command: it runs `rm a` as a
+    // coprocess.
+    expected: parts(RM_A),
   }),
-  listed({id: 'coproc-named', expected: error(), shells: 'disagree'}),
+  listed({id: 'coproc-named', expected: parts(RM_A)}),
   listed({id: 'time-p', expected: parts(RM_A)}),
   listed({
     id: 'nested-escaped-backticks',
@@ -100,7 +99,13 @@ export const HIDDEN: SourcedCase[] = [
     expected: parts(RM_A, hand(cmd(':'))),
   }),
   listed({id: 'case-word-subst', expected: parts(RM_A)}),
-  listed({id: 'case-in-subst', expected: error(), shells: 'disagree'}),
+  listed({
+    id: 'case-in-subst',
+    expected: parts(
+      cmd('echo', dyn('$(case x in x) rm a;; esac)', 'command-substitution')),
+      RM_A,
+    ),
+  }),
   listed({
     id: 'quoted-paren-in-subst',
     expected: parts(
@@ -206,21 +211,14 @@ export const HIDDEN: SourcedCase[] = [
   }),
   listed({
     id: 'fd-variable-redirect-subst',
-    // Bash 3.2 reads `{fd}` as an argument, bash 5 as the variable that gets
-    // the descriptor. Neither runs `exec`, because the substitution gives no
-    // word to redirect to, so only the mark records the disagreement. Bash
-    // expands the target again to report that, running `rm a` twice.
+    // The substitution gives no word to redirect to, so `exec` doesn't run.
+    // Bash expands the target again to report that, running `rm a` twice.
     expected: parts(
       hand(
-        cmd(
-          'exec',
-          '{fd}',
-          redirect('>', dyn('$(rm a)', 'command-substitution')),
-        ),
+        cmd('exec', redirect('{fd}>', dyn('$(rm a)', 'command-substitution'))),
       ),
       repeatedly(RM_A),
     ),
-    shells: 'disagree',
   }),
   listed({
     id: 'brace-subst',

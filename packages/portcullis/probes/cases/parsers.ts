@@ -1,6 +1,6 @@
-// Expected results for the corpus in bash-parsers.md (parsers.txt), as bash
-// 3.2 runs each input. Ids starting with BAD- or PROBE- keep the research's
-// names, even where bash accepts the input.
+// Expected results for the corpus in bash-parsers.md (parsers.txt), as the
+// bash `src/bash-version.ts` states runs each input. Ids starting with BAD- or
+// PROBE- keep the research's names, even where bash accepts the input.
 
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: `${…}` in these strings is bash parameter expansion
 
@@ -456,7 +456,11 @@ export const PARSERS: SourcedCase[] = [
     id: 'redirect-only',
     expected: parts(cmd(redirect('>', 'out.txt'))),
   }),
-  listed({id: 'pipe-stderr', expected: error(), shells: 'disagree'}),
+  listed({
+    id: 'pipe-stderr',
+    // `|&` is part of the pipeline, not a redirection written on `make`.
+    expected: parts(cmd('make'), cmd('grep', 'err')),
+  }),
   listed({
     id: 'trap-string',
     expected: parts(cmd('trap', 'rm -f $tmp', 'EXIT')),
@@ -464,10 +468,11 @@ export const PARSERS: SourcedCase[] = [
   listed({id: 'extglob', expected: error()}),
   listed({
     id: 'bash53-funsub',
-    // Bash 3.2 accepts `${ echo hi; }` but fails on it at run time, before
-    // `echo` runs; bash 5.3 runs `echo hi` as a substitution.
-    expected: parts(hand(cmd('echo', dyn('${ echo hi; }', 'parameter')))),
-    shells: 'disagree',
+    // Bash 5.3 added `${ …; }`, a command substitution without a subshell.
+    expected: parts(
+      cmd('echo', dyn('${ echo hi; }', 'command-substitution')),
+      cmd('echo', 'hi'),
+    ),
   }),
   listed({id: 'BAD-unterminated-squote', expected: error()}),
   listed({id: 'BAD-missing-fi', expected: error()}),

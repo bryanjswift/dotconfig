@@ -209,20 +209,18 @@ test('the probe corpus fits together', () => {
   assert.deepEqual(CORPUS.problems, []);
 });
 
-// A parser that returns the expected result passes each case, unless the
-// shells disagree on it, and a parser that reports an error passes every
-// case. This runs the comparison over the corpus before any parser exists.
+// A parser that returns the expected result passes each case, and one that
+// reports an error passes every case. This runs the comparison over the corpus
+// before any parser exists.
 describe('the comparison on each case in the corpus', () => {
   for (const probeCase of CORPUS.cases) {
     test(probeCase.id, () => {
       const split = expectedSplit(probeCase.expected);
 
-      assert.deepEqual(
-        compareWithCase(probeCase, {type: 'returned', split}),
-        probeCase.shells === 'disagree' && split.type === 'parts'
-          ? {type: 'fail', reason: {type: 'shells-disagree'}}
-          : {type: 'pass', via: split.type === 'parts' ? 'match' : 'error'},
-      );
+      assert.deepEqual(compareWithCase(probeCase, {type: 'returned', split}), {
+        type: 'pass',
+        via: split.type === 'parts' ? 'match' : 'error',
+      });
       assert.deepEqual(
         compareWithCase(probeCase, {
           type: 'returned',

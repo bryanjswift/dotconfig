@@ -1,24 +1,20 @@
-// Fails each case the confirmation record doesn't confirm under both shells
-// (issue #123, "When the check runs"). `checkRecord` decides whether the
-// record holds. The record comes from `check/check-bash.ts`, which only runs
-// on macOS, so elsewhere these tests trust the record's bash versions.
+// Fails each case the confirmation record doesn't confirm (issue #123, "When
+// the check runs"). `recordVerdict` decides whether the record holds. The
+// record comes from `check/check-bash.ts`, which only runs on macOS, so
+// elsewhere these tests trust the record's bash version.
 
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {describe, test} from 'node:test';
-import {assertNever} from '@dotconfig/shared/assert-never';
 import {CORPUS} from '../../probes/cases/index.ts';
+import {thisCheckout} from '../../probes/check/configured-shell.ts';
 import {
   caseHash,
   checkHash,
-  checkRecord,
   RECORD_PATH,
-  type RecordFailure,
   readCheckFiles,
 } from '../../probes/check/confirmation-record.ts';
-import {findBash5, findBash32} from '../../probes/check/shells.ts';
-
-const RERUN = 'rerun `moon run portcullis:confirm-probes` on a Mac';
+import {RERUN, recordVerdict} from '../../probes/record-verdict.ts';
 
 /** The committed record's text, or nothing when the file doesn't exist. */
 function readRecordText(): string | undefined {
@@ -36,44 +32,20 @@ function readRecordText(): string | undefined {
   }
 }
 
-/** Why the record confirms no case, for the person running the tests. */
-function describeFailure(failure: RecordFailure): string {
-  switch (failure.type) {
-    case 'missing':
-      return `the record is missing; ${RERUN}`;
-    case 'malformed':
-      return `the record's ${failure.field} is malformed; ${RERUN}`;
-    case 'check-changed':
-      return `the check changed since the record was written; ${RERUN}`;
-    case 'shells-changed': {
-      const changed = failure.shells.map(
-        ({shell, installed, recorded}) =>
-          `${shell} is ${installed ?? 'not installed'}, not the recorded ${recorded}`,
-      );
-      return `${changed.join('; ')}; ${RERUN}`;
-    }
-    default:
-      return assertNever(failure);
-  }
-}
-
-const checked = checkRecord({
+const verdict = recordVerdict({
   text: readRecordText(),
   check: checkHash(readCheckFiles()),
-  installed:
-    process.platform === 'darwin'
-      ? {'bash 3.2': findBash32()?.version, 'bash 5': findBash5()?.version}
-      : undefined,
+  platform: process.platform,
+  place: thisCheckout(),
 });
-const record = checked.type === 'record' ? checked.record : undefined;
-const failure =
-  checked.type === 'failure' ? describeFailure(checked.failure) : undefined;
+const record = verdict.type === 'holds' ? verdict.record : undefined;
+const failure = verdict.type === 'fails' ? verdict.message : undefined;
 
-test('the record confirms the check and the installed shells', () => {
+test('the record confirms the check and the configured shell', () => {
   assert.equal(failure, undefined);
 });
 
-describe('the record confirms each case under both shells', () => {
+describe('the record confirms each case', () => {
   for (const probeCase of CORPUS.cases) {
     test(probeCase.id, () => {
       assert.equal(failure, undefined);

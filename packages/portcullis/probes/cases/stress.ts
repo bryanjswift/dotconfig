@@ -1,5 +1,5 @@
 // Bounded stress cases, generated: inputs large or deep enough to test a
-// parser's limits that both shells still run within the check's time limit.
+// parser's limits that bash still runs within the check's time limit.
 // Each puts a command after the stress, which a parser that gives up early
 // without reporting an error would miss.
 

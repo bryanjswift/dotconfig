@@ -1,5 +1,5 @@
 // The confirmation record (issue #123, "When the check runs"): hashes of
-// every input to the check against bash and the two bash versions, with no
+// every input to the check against bash and the shell's version, with no
 // timestamps, so a rerun with the same inputs writes the same file.
 // `check-bash.ts` writes it and `test/probes/confirmation.test.ts` reads it.
 
@@ -9,15 +9,15 @@ import {createRequire} from 'node:module';
 import {dirname, isAbsolute, join, relative} from 'node:path';
 import {isRecord} from '@dotconfig/shared/is-record';
 import type {ProbeCase} from '../probe-case.ts';
-import {SHELLS, type Shell} from './observe.ts';
+import type {ShellLookup, ShellProblem} from './configured-shell.ts';
 
 /** What a run of the check against bash confirmed. */
 export type ConfirmationRecord = {
-  /** Each shell's `$BASH_VERSION` during the run. */
-  shells: Record<Shell, string>;
+  /** The configured shell's `$BASH_VERSION` during the run. */
+  bash: string;
   /** The hash of the check's own files: its code, stand-in and profile. */
   check: string;
-  /** For each case both shells confirmed, the hash of the case and its marks. */
+  /** For each case bash confirmed, the hash of the case and its marks. */
   cases: Record<string, string>;
 };
 
@@ -146,14 +146,9 @@ export function parseRecord(
   if (!isRecord(parsed)) {
     return {type: 'error', problem: {type: 'malformed', field: 'record'}};
   }
-  const {shells, check, cases} = parsed;
-  if (!isRecord(shells)) {
-    return {type: 'error', problem: {type: 'malformed', field: 'shells'}};
-  }
-  const bash32 = shells['bash 3.2'];
-  const bash5 = shells['bash 5'];
-  if (typeof bash32 !== 'string' || typeof bash5 !== 'string') {
-    return {type: 'error', problem: {type: 'malformed', field: 'shells'}};
+  const {bash, check, cases} = parsed;
+  if (typeof bash !== 'string') {
+    return {type: 'error', problem: {type: 'malformed', field: 'bash'}};
   } else if (typeof check !== 'string') {
     return {type: 'error', problem: {type: 'malformed', field: 'check'}};
   } else if (!isRecord(cases)) {
@@ -171,69 +166,44 @@ export function parseRecord(
   }
   return {
     type: 'record',
-    record: {
-      shells: {'bash 3.2': bash32, 'bash 5': bash5},
-      check,
-      cases: hashes,
-    },
+    record: {bash, check, cases: hashes},
   };
 }
 
 /** A run of the check against bash that checked every case it was given. */
 export type FinishedRun = {
-  /** Each shell's version, with none for a bash 5 that isn't installed. */
-  shells: {'bash 3.2': string; 'bash 5': string | undefined};
+  /** The configured shell's `$BASH_VERSION`. */
+  bash: string;
   /** Whether the run was given every case, not only those named by `--case`. */
   full: boolean;
   /** The hash of the check's own files. */
   check: string;
-  /** The hash of each case both shells confirmed, by id. */
+  /** The hash of each case bash confirmed, by id. */
   confirmed: Record<string, string>;
   /** How many cases the run left unconfirmed. */
   unconfirmed: number;
 };
 
 /**
- * Whether a run writes the record: only a full run under both shells that
- * confirms every case does. Any other run keeps the committed record.
+ * Whether a run writes the record: only a full run that confirms every case
+ * does. Any other run keeps the committed record.
  */
 export type RecordDecision =
   | {type: 'write'; record: ConfirmationRecord}
-  | {type: 'keep'; reason: 'bash-5-missing' | 'some-cases' | 'unconfirmed'};
+  | {type: 'keep'; reason: 'some-cases' | 'unconfirmed'};
 
 /** What a finished run does with the record. */
 export function decideRecord(run: FinishedRun): RecordDecision {
-  const bash5 = run.shells['bash 5'];
-  if (bash5 === undefined) {
-    return {type: 'keep', reason: 'bash-5-missing'};
-  } else if (!run.full) {
+  if (!run.full) {
     return {type: 'keep', reason: 'some-cases'};
   } else if (run.unconfirmed > 0) {
     return {type: 'keep', reason: 'unconfirmed'};
   } else {
     return {
       type: 'write',
-      record: {
-        shells: {'bash 3.2': run.shells['bash 3.2'], 'bash 5': bash5},
-        check: run.check,
-        cases: run.confirmed,
-      },
+      record: {bash: run.bash, check: run.check, cases: run.confirmed},
     };
   }
-}
-
-/** Each shell's installed version, or nothing when it isn't installed. */
-export type InstalledShells = Record<Shell, string | undefined>;
-
-/**
- * The shells whose installed version differs from the record's, counting a
- * shell that isn't installed as differing.
- */
-export function changedShells(
-  recorded: Record<Shell, string>,
-  installed: InstalledShells,
-): Shell[] {
-  return SHELLS.filter((shell) => installed[shell] !== recorded[shell]);
 }
 
 /** What `node --test` has to judge the committed record by. */
@@ -243,10 +213,10 @@ export type RecordInputs = {
   /** The hash of the check's files as they are now. */
   check: string;
   /**
-   * The installed shells' versions, or nothing off macOS, where the check
-   * can't run and the record's versions are trusted.
+   * The shell pi is configured with, or nothing off macOS, where the check
+   * can't run and the record's version is trusted.
    */
-  installed: InstalledShells | undefined;
+  configured: ShellLookup | undefined;
 };
 
 /** Why the committed record confirms no case. */
@@ -259,24 +229,22 @@ export type RecordFailure =
     }
   | {type: 'check-changed'}
   | {
-      type: 'shells-changed';
-      /** Each shell whose installed version differs from the record's. */
-      shells: [ChangedShell, ...ChangedShell[]];
+      /** The check couldn't run with the shell pi is configured with. */
+      type: 'shell-unusable';
+      /** What's wrong with the shell. */
+      problem: ShellProblem;
+    }
+  | {
+      type: 'shell-changed';
+      /** The configured shell's version. */
+      configured: string;
+      /** The version the record holds. */
+      recorded: string;
     };
 
-/** A shell whose installed version differs from the record's. */
-export type ChangedShell = {
-  /** Which shell. */
-  shell: Shell;
-  /** The version installed now, or nothing when it isn't installed. */
-  installed: string | undefined;
-  /** The version the record holds. */
-  recorded: string;
-};
-
 /**
- * The committed record when it holds for the check and the installed
- * shells, or why it confirms no case. Each case it holds is confirmed when
+ * The committed record when it holds for the check and the configured
+ * shell, or why it confirms no case. Each case it holds is confirmed when
  * its hash matches (`caseHash`).
  */
 export function checkRecord(
@@ -298,23 +266,26 @@ export function checkRecord(
   if (record.check !== inputs.check) {
     return {type: 'failure', failure: {type: 'check-changed'}};
   }
-  const {installed} = inputs;
-  const [first, ...rest] =
-    installed === undefined
-      ? []
-      : changedShells(record.shells, installed).map(
-          (shell): ChangedShell => ({
-            shell,
-            installed: installed[shell],
-            recorded: record.shells[shell],
-          }),
-        );
-  return first === undefined
-    ? {type: 'record', record}
-    : {
-        type: 'failure',
-        failure: {type: 'shells-changed', shells: [first, ...rest]},
-      };
+  const {configured} = inputs;
+  if (configured === undefined) {
+    return {type: 'record', record};
+  } else if (configured.type === 'problem') {
+    return {
+      type: 'failure',
+      failure: {type: 'shell-unusable', problem: configured.problem},
+    };
+  } else if (configured.shell.version !== record.bash) {
+    return {
+      type: 'failure',
+      failure: {
+        type: 'shell-changed',
+        configured: configured.shell.version,
+        recorded: record.bash,
+      },
+    };
+  } else {
+    return {type: 'record', record};
+  }
 }
 
 /** A record's file text: canonical JSON, indented, ending in a newline. */
