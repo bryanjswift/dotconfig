@@ -1,6 +1,6 @@
-// Expected results for syntax bash 3.2 and bash 5 read differently
-// (bash-versions.txt), as bash 3.2 runs each input. A parser follows bash 5,
-// so the cases where the two disagree pass only through an error.
+// Expected results for syntax older versions of bash reject or read
+// differently (bash-versions.txt), as the bash `src/bash-version.ts` states
+// runs each input.
 
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: `${…}` in these strings is bash parameter expansion
 
@@ -8,7 +8,6 @@ import {
   assign,
   cmd,
   dyn,
-  error,
   hand,
   listed,
   parts,
@@ -19,60 +18,58 @@ import type {SourcedCase} from '../corpus.ts';
 import type {ProbeCase} from '../probe-case.ts';
 
 export const BASH_VERSIONS: SourcedCase[] = [
-  listed({id: 'append-both-streams', expected: error(), shells: 'disagree'}),
-  listed({id: 'case-fall-through', expected: error(), shells: 'disagree'}),
-  listed({id: 'case-keep-matching', expected: error(), shells: 'disagree'}),
+  listed({
+    id: 'append-both-streams',
+    expected: parts(cmd('echo', 'hi', redirect('&>>', 'all.log'))),
+  }),
+  listed({
+    id: 'case-fall-through',
+    // `;&` runs the next branch without matching its pattern.
+    expected: parts(cmd('echo', 'a'), cmd('echo', 'b')),
+  }),
+  listed({
+    id: 'case-keep-matching',
+    // `;;&` goes on to test the later patterns, and `x` matches again.
+    expected: parts(cmd('echo', 'a'), cmd('echo', 'b')),
+  }),
   listed({
     id: 'fd-variable-redirect',
-    // Bash 3.2 reads `{fd}` as an argument; bash 5 stores the descriptor it
-    // opens in `fd`.
-    expected: parts(cmd('exec', '{fd}', redirect('>', 'out.txt'))),
-    shells: 'disagree',
+    expected: parts(cmd('exec', redirect('{fd}>', 'out.txt'))),
   }),
   listed({
     id: 'uppercase-expansion',
-    // Bash 3.2 has no `^^` and fails before `echo` runs.
     expected: parts(
       hand(cmd(assign('x', 'a'))),
-      hand(cmd('echo', dyn('${x^^}', 'parameter'))),
+      cmd('echo', dyn('${x^^}', 'parameter')),
     ),
-    shells: 'disagree',
   }),
   listed({
     id: 'lowercase-expansion',
-    // Bash 3.2 has no `,,` and fails before `echo` runs.
     expected: parts(
       hand(cmd(assign('x', 'A'))),
-      hand(cmd('echo', dyn('${x,,}', 'parameter'))),
+      cmd('echo', dyn('${x,,}', 'parameter')),
     ),
-    shells: 'disagree',
   }),
   listed({
     id: 'prompt-expansion-subst',
-    // Bash 3.2 has no `@P` and fails before `echo` runs; bash 5 expands
-    // `$x` as a prompt, which runs `rm a`.
+    // Expanding `$x` as a prompt runs the `rm a` its value holds, so that's
+    // a part, placed where its text starts. A parser that doesn't follow
+    // the value passes only through an error.
     expected: parts(
       hand(cmd(assign('x', '$(rm a)'))),
-      hand(cmd('echo', dyn('${x@P}', 'parameter'))),
+      cmd('rm', 'a'),
+      cmd('echo', dyn('${x@P}', 'parameter')),
     ),
-    shells: 'disagree',
   }),
-  listed({
-    id: 'unicode-escape',
-    // Bash 3.2 keeps `\u0041` as it is; bash 5 gives `A`.
-    expected: parts(cmd('echo', '\\u0041')),
-    shells: 'disagree',
-  }),
+  listed({id: 'unicode-escape', expected: parts(cmd('echo', 'A'))}),
   listed({
     id: 'mapfile',
-    // Bash 3.2 has no `mapfile` builtin, but both shells split the command
-    // the same way, so they agree.
     expected: parts(cmd('mapfile', '-t', 'lines', redirect('<', 'input.txt'))),
     seed: ['input.txt'],
   }),
   listed({
     id: 'ansi-c-nul',
-    // A NUL ends the argument in both shells.
+    // A NUL ends the argument.
     expected: parts(cmd('printf', '%s', 'a')),
   }),
 ];

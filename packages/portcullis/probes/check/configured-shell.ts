@@ -304,8 +304,16 @@ function readIfPresent(path: string): string | undefined {
   }
 }
 
+/**
+ * The names of a shell's builtins, from `compgen -b`, or nothing when the
+ * shell can't list them.
+ */
+export function listBuiltins(shell: ConfiguredShell): string[] | undefined {
+  return shellOutput(shell.path, 'compgen -b')?.split('\n').filter(Boolean);
+}
+
 /** What a script prints under the shell, or nothing when it fails. */
-export function shellOutput(path: string, script: string): string | undefined {
-  const result = spawnSync(path, ['-c', script], {encoding: 'utf8', env: {}});
+function shellOutput(path: string, script: string): string | undefined {
+  const result = runScript(path, script);
   return result.status === 0 ? result.stdout.trim() : undefined;
 }

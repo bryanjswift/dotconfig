@@ -107,7 +107,7 @@ describe('toCommandRecord', () => {
     });
   });
 
-  test("reads bash 3.2's heredoc temporary file as a heredoc", () => {
+  test("reads a long heredoc's temporary file as a heredoc", () => {
     const result = toCommandRecord(
       {
         argv: ['cat'],

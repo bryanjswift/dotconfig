@@ -136,41 +136,6 @@ describe('compareWithCase', () => {
     assert.deepEqual(verdict, {type: 'fail', reason: {type: 'bash-rejects'}});
   });
 
-  test('fails a split call equal to bash 3.2 when the shells disagree', () => {
-    const disagreeing = probe({
-      id: 'unicode-escape',
-      source: "echo $'\\u0041'",
-      expected: parts(cmd('echo', '\\u0041')),
-      shells: 'disagree',
-    });
-
-    const verdict = compareWithCase(
-      disagreeing,
-      returned(command(['echo', '\\u0041'])),
-    );
-
-    assert.deepEqual(verdict, {
-      type: 'fail',
-      reason: {type: 'shells-disagree'},
-    });
-  });
-
-  test('passes an error when the shells disagree', () => {
-    const disagreeing = probe({
-      id: 'unicode-escape',
-      source: "echo $'\\u0041'",
-      expected: parts(cmd('echo', '\\u0041')),
-      shells: 'disagree',
-    });
-
-    const verdict = compareWithCase(disagreeing, {
-      type: 'returned',
-      split: {type: 'error'},
-    });
-
-    assert.deepEqual(verdict, {type: 'pass', via: 'error'});
-  });
-
   test('requires parts worked out by hand like any other part', () => {
     const functionCall = probe({
       id: 'function-then-call',

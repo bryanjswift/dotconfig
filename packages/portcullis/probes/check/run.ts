@@ -26,13 +26,9 @@ import {
   type RunPlace,
   toCommandRecord,
 } from './command-records.ts';
+import type {ConfiguredShell} from './configured-shell.ts';
 import {CHECK_DIR} from './confirmation-record.ts';
-import {
-  type CommandRecord,
-  type Shell,
-  type ShellRun,
-  workingPath,
-} from './observe.ts';
+import {type CommandRecord, type ShellRun, workingPath} from './observe.ts';
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 const PROFILE = join(CHECK_DIR, 'sandbox.sb');
@@ -47,14 +43,8 @@ const POLL_INTERVAL_MS = 10;
 /** `sandbox-exec`'s exit status when it can't apply the profile. */
 const SANDBOX_FAILED_STATUS = 71;
 
-/** A shell the check runs probes with. */
-export type ShellUnderTest = {
-  /** Which of the two shells this is. */
-  shell: Shell;
-  /** The resolved path of the shell's binary. */
-  path: string;
-  /** The shell's `$BASH_VERSION`. */
-  version: string;
+/** The configured shell, ready to run probes. */
+export type ShellUnderTest = ConfiguredShell & {
   /** The file of functions that override the shell's builtins. */
   overrides: string;
 };
@@ -66,7 +56,7 @@ export type RunSetup = {
 };
 
 /**
- * Sets up a run's directory. `writeOverrides` adds each shell's builtin
+ * Sets up a run's directory. `writeOverrides` adds the shell's builtin
  * overrides, and each probe gets its own stand-ins (`standInNames`).
  */
 export function prepareRun(root: string): RunSetup {
@@ -123,7 +113,7 @@ function standInDir(setup: RunSetup, names: string[]): string {
 }
 
 /**
- * The functions that make each of a shell's builtins call the recorder, read
+ * The functions that make each of the shell's builtins call the recorder, read
  * through `BASH_ENV`. The bodies use only an absolute path held in a
  * read-only variable, so they don't call any builtin they override.
  */
@@ -144,13 +134,9 @@ function singleQuoted(text: string): string {
   return `'${text.replaceAll("'", `'\\''`)}'`;
 }
 
-/** Writes a shell's overrides file into the run's directory. */
-export function writeOverrides(
-  setup: RunSetup,
-  shell: Shell,
-  builtins: string[],
-): string {
-  const file = join(setup.root, `overrides-${shell.replace(' ', '-')}.bash`);
+/** Writes the shell's overrides file into the run's directory. */
+export function writeOverrides(setup: RunSetup, builtins: string[]): string {
+  const file = join(setup.root, 'overrides.bash');
   writeFileSync(file, builtinOverrides(builtins));
   return file;
 }
@@ -476,11 +462,10 @@ export async function checkSandbox(
   shell: ShellUnderTest,
   profile: {name: string; path: string} = {name: 'probe', path: PROFILE},
 ): Promise<StartupCheck> {
-  const name = `${shell.shell.replace(' ', '-')}-${profile.name}`;
-  const dirs = makeProbeDirs(join(setup.root, `startup-${name}`));
+  const dirs = makeProbeDirs(join(setup.root, `startup-${profile.name}`));
   const inside = join(dirs.work, 'inside');
   const ranProgram = join(dirs.work, 'ran-program');
-  const outside = join(setup.root, `outside-${name}`);
+  const outside = join(setup.root, `outside-${profile.name}`);
   let connections = 0;
   const listener = createServer((socket) => {
     connections++;
@@ -599,13 +584,13 @@ export async function selfTestSandbox(
 }
 
 /**
- * A shell run, or what stops the check: the sandbox failing to start, or a
+ * Bash's run, or what stops the check: the sandbox failing to start, or a
  * stand-in writing a record the check can't read.
  */
 export type ProbeResult =
   | {
       type: 'run';
-      /** What the shell did with the input. */
+      /** What bash did with the input. */
       run: ShellRun;
     }
   | {
@@ -631,7 +616,7 @@ export async function runCase(
   probeCase: ProbeCase,
   index: number,
 ): Promise<ProbeResult> {
-  const name = `${index}-${shell.shell.replace(' ', '-')}`;
+  const name = String(index);
   const syntaxDirs = makeProbeDirs(join(setup.root, 'cases', `${name}-syntax`));
   const standIns = standInDir(setup, standInNames(probeCase));
   const syntax = await sandboxed(standIns, shell, syntaxDirs, [

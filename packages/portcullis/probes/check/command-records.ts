@@ -34,7 +34,7 @@ const S_IFIFO = 0o010000;
 const S_IFSOCK = 0o140000;
 
 /**
- * How the names of the temporary files bash 3.2 writes heredocs to begin.
+ * How the names of the temporary files bash writes long heredocs to begin.
  * `recorder.pl`'s `is_stream` matches the same prefix.
  */
 export const HEREDOC_FILE_PREFIX = 'sh-thd';
@@ -158,7 +158,6 @@ function fdTarget(
   } else if (file === undefined) {
     return {type: 'other'};
   } else if (posix.basename(file.path).startsWith(HEREDOC_FILE_PREFIX)) {
-    // Bash 3.2 writes a heredoc to a temporary file; bash 5 uses a pipe.
     return content === undefined
       ? {type: 'heredoc'}
       : {type: 'heredoc', content};

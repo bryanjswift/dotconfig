@@ -1,4 +1,4 @@
-Syntax bash 4 and later added, which macOS's bash 3.2 rejects or reads
+Syntax bash 4 and later added, which older versions reject or read
 differently, and quoting whose result depends on the version.
 bash-versions.ts gives each one's expected result and has the inputs with
 carriage returns. Each input starts after a header line naming its id.

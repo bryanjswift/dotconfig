@@ -1,5 +1,5 @@
 tasks:
-  # Verify the installed shells every time, even when the corpus hasn't changed.
+  # Verify pi's configured shell every time, even when the corpus hasn't changed.
   test:
     options:
       cache: false

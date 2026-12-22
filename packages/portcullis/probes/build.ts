@@ -156,14 +156,13 @@ export function error(): ExpectedResult {
 }
 
 /** The marks a case can leave out, to take their usual values. */
-type Defaulted = 'shells' | 'probe' | 'seed' | 'standIns';
+type Defaulted = 'probe' | 'seed' | 'standIns';
 
 /**
- * The usual marks: the shells agree, and the check runs the input with no
- * seeded files and no stand-ins beyond the commands its parts name.
+ * The usual marks: the check runs the input with no seeded files and no
+ * stand-ins beyond the commands its parts name.
  */
 const USUAL: Pick<ProbeCase, Defaulted> = {
-  shells: 'agree',
   probe: 'run',
   seed: [],
   standIns: [],

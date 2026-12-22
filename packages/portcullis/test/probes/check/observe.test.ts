@@ -21,7 +21,6 @@ import {
   type OpenFd,
   type ShellRun,
 } from '../../../probes/check/observe.ts';
-import type {ProbeCase} from '../../../probes/probe-case.ts';
 
 /** The standard streams a command gets when nothing redirects them. */
 const STANDARD: OpenFd[] = [
@@ -57,11 +56,6 @@ function ran(
   return {type: 'ran', commands, notFound, createdFiles};
 }
 
-/** Confirms a case where both shells behaved the same way. */
-function confirmBoth(probeCase: ProbeCase, run: ShellRun): Confirmation {
-  return confirmCase(probeCase, run, run);
-}
-
 function problemTypes(confirmation: Confirmation): string[] {
   return confirmation.type === 'unconfirmed'
     ? confirmation.problems.map((problem) => problem.type)
@@ -78,7 +72,7 @@ describe('confirmCase: commands', () => {
   test('confirms a case when bash ran each expected command', () => {
     const run = ran([record(['wc', '-l']), record(['cat', 'README.md'])]);
 
-    assert.deepEqual(confirmBoth(PIPELINE, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(PIPELINE, run), {type: 'confirmed'});
   });
 
   test('reports a command bash ran that the case does not expect', () => {
@@ -88,7 +82,7 @@ describe('confirmCase: commands', () => {
       record(['rm', 'a']),
     ]);
 
-    assert.deepEqual(problemTypes(confirmBoth(PIPELINE, run)), [
+    assert.deepEqual(problemTypes(confirmCase(PIPELINE, run)), [
       'unexpected-command',
     ]);
   });
@@ -96,7 +90,7 @@ describe('confirmCase: commands', () => {
   test('reports an expected command bash did not run', () => {
     const run = ran([record(['cat', 'README.md'])]);
 
-    assert.deepEqual(problemTypes(confirmBoth(PIPELINE, run)), [
+    assert.deepEqual(problemTypes(confirmCase(PIPELINE, run)), [
       'missing-command',
     ]);
   });
@@ -104,7 +98,7 @@ describe('confirmCase: commands', () => {
   test('reports an argument bash gave a different command', () => {
     const run = ran([record(['cat']), record(['wc', 'README.md', '-l'])]);
 
-    assert.deepEqual(problemTypes(confirmBoth(PIPELINE, run)), [
+    assert.deepEqual(problemTypes(confirmCase(PIPELINE, run)), [
       'unexpected-command',
       'unexpected-command',
       'missing-command',
@@ -124,7 +118,7 @@ describe('confirmCase: commands', () => {
 
     const run = ran([record(['rm', '-rf', '/tmp/x'])]);
 
-    assert.deepEqual(confirmBoth(functionCall, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(functionCall, run), {type: 'confirmed'});
   });
 
   test('reports a part marked as worked out by hand that bash ran', () => {
@@ -136,7 +130,7 @@ describe('confirmCase: commands', () => {
 
     const run = ran([record(['true']), record(['rm', 'a'])]);
 
-    assert.deepEqual(problemTypes(confirmBoth(branch, run)), [
+    assert.deepEqual(problemTypes(confirmCase(branch, run)), [
       'unexpected-command',
     ]);
   });
@@ -150,7 +144,7 @@ describe('confirmCase: commands', () => {
 
     const run = ran([record(['rm', 'a']), record(['rm', 'a'])]);
 
-    assert.deepEqual(problemTypes(confirmBoth(once, run)), [
+    assert.deepEqual(problemTypes(confirmCase(once, run)), [
       'unexpected-command',
     ]);
   });
@@ -164,7 +158,7 @@ describe('confirmCase: commands', () => {
 
     const run = ran([record(['rm', 'a']), record(['rm', 'a'])]);
 
-    assert.deepEqual(confirmBoth(twice, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(twice, run), {type: 'confirmed'});
   });
 
   test('lets a dynamic word stand for any number of arguments', () => {
@@ -178,7 +172,7 @@ describe('confirmCase: commands', () => {
 
     const run = ran([record(['echo', 'a.txt', 'b.txt', 'end'])]);
 
-    assert.deepEqual(confirmBoth(braces, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(braces, run), {type: 'confirmed'});
   });
 
   test('confirms a command with tens of thousands of arguments', () => {
@@ -191,15 +185,15 @@ describe('confirmCase: commands', () => {
 
     const run = ran([record(['echo', ...args])]);
 
-    assert.deepEqual(confirmBoth(long, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(long, run), {type: 'confirmed'});
   });
 
   test('reports a "command not found" line', () => {
     const run = ran([record(['cat', 'README.md']), record(['wc', '-l'])], {
-      notFound: ['/bin/bash: ll: command not found'],
+      notFound: ['bash: ll: command not found'],
     });
 
-    assert.deepEqual(problemTypes(confirmBoth(PIPELINE, run)), [
+    assert.deepEqual(problemTypes(confirmCase(PIPELINE, run)), [
       'command-not-found',
     ]);
   });
@@ -215,13 +209,13 @@ describe('confirmCase: assignments', () => {
   test('confirms an assignment the command got in its environment', () => {
     const run = ran([record(['make'], {env: {FOO: 'bar'}})]);
 
-    assert.deepEqual(confirmBoth(PREFIXED, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(PREFIXED, run), {type: 'confirmed'});
   });
 
   test('reports an assignment with a different value', () => {
     const run = ran([record(['make'], {env: {FOO: 'baz'}})]);
 
-    assert.deepEqual(problemTypes(confirmBoth(PREFIXED, run)), [
+    assert.deepEqual(problemTypes(confirmCase(PREFIXED, run)), [
       'unexpected-command',
       'missing-command',
     ]);
@@ -230,7 +224,7 @@ describe('confirmCase: assignments', () => {
   test('reports a variable the case does not assign', () => {
     const run = ran([record(['make'], {env: {FOO: 'bar', BAZ: 'q'}})]);
 
-    assert.deepEqual(problemTypes(confirmBoth(PREFIXED, run)), [
+    assert.deepEqual(problemTypes(confirmCase(PREFIXED, run)), [
       'unexpected-command',
       'missing-command',
     ]);
@@ -253,13 +247,13 @@ describe('confirmCase: redirections', () => {
       }),
     ]);
 
-    assert.deepEqual(confirmBoth(MID_ARGS, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(MID_ARGS, run), {type: 'confirmed'});
   });
 
   test('reports a redirection bash did not apply to the command', () => {
     const run = ran([record(['rm', '-rf', '/tmp/x'])]);
 
-    assert.deepEqual(problemTypes(confirmBoth(MID_ARGS, run)), [
+    assert.deepEqual(problemTypes(confirmCase(MID_ARGS, run)), [
       'unexpected-command',
       'missing-command',
     ]);
@@ -275,7 +269,7 @@ describe('confirmCase: redirections', () => {
       record(['wc', '-l']),
     ]);
 
-    assert.deepEqual(problemTypes(confirmBoth(PIPELINE, run)), [
+    assert.deepEqual(problemTypes(confirmCase(PIPELINE, run)), [
       'unexpected-command',
       'missing-command',
     ]);
@@ -297,7 +291,7 @@ describe('confirmCase: redirections', () => {
       {createdFiles: ['f']},
     );
 
-    assert.deepEqual(confirmBoth(group, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(group, run), {type: 'confirmed'});
   });
 
   test('confirms the body a command read from a heredoc', () => {
@@ -313,7 +307,7 @@ describe('confirmCase: redirections', () => {
       }),
     ]);
 
-    assert.deepEqual(confirmBoth(heredoc, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(heredoc, run), {type: 'confirmed'});
   });
 
   // Bash gives a heredoc through a pipe, or a temporary file for a long one.
@@ -330,12 +324,63 @@ describe('confirmCase: redirections', () => {
         record(['cat'], {fds: [{fd: 0, points: {type, content: 'hi\n'}}]}),
       ]);
 
-      assert.deepEqual(problemTypes(confirmBoth(withoutHeredoc, run)), [
+      assert.deepEqual(problemTypes(confirmCase(withoutHeredoc, run)), [
         'unexpected-command',
         'missing-command',
       ]);
     });
   }
+
+  // None of these writes text that could account for the heredoc's body.
+  const silent: [string[], string | undefined, string][] = [
+    [['echo'], '\n', 'hi\n'],
+    [['echo', ''], '\n', 'hi\n'],
+    [['echo', '-n'], undefined, 'hi\n'],
+    [['echo', '-n'], undefined, '\n'],
+  ];
+  for (const [argv, wrote, body] of silent) {
+    test(`reports a heredoc of ${JSON.stringify(body)} left out beside ${JSON.stringify(argv)}`, () => {
+      const withoutHeredoc = probe({
+        id: 'heredoc-beside-echo',
+        source: `${argv.join(' ')}; cat <<EOF\n${body}EOF`,
+        expected: parts(cmd('echo', ...argv.slice(1)), cmd('cat')),
+      });
+
+      const run = ran([
+        record(argv, {wrote}),
+        record(['cat'], {
+          fds: [{fd: 0, points: {type: 'stream', content: body}}],
+        }),
+      ]);
+
+      assert.deepEqual(problemTypes(confirmCase(withoutHeredoc, run)), [
+        'unexpected-command',
+        'missing-command',
+      ]);
+    });
+  }
+
+  test('accepts blank lines other commands echoed into a pipe', () => {
+    const piped = probe({
+      id: 'blank-echo-pipe',
+      source: '{ echo; echo; } | cat',
+      expected: parts(cmd('echo'), cmd('echo'), cmd('cat')),
+    });
+
+    const echo = record(['echo'], {
+      fds: [{fd: 1, points: {type: 'stream'}}],
+      wrote: '\n',
+    });
+    const run = ran([
+      echo,
+      echo,
+      record(['cat'], {
+        fds: [{fd: 0, points: {type: 'stream', content: '\n\n'}}],
+      }),
+    ]);
+
+    assert.deepEqual(confirmCase(piped, run), {type: 'confirmed'});
+  });
 
   test('accepts input another command echoed into a pipe', () => {
     const piped = probe({
@@ -354,7 +399,7 @@ describe('confirmCase: redirections', () => {
       }),
     ]);
 
-    assert.deepEqual(confirmBoth(piped, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(piped, run), {type: 'confirmed'});
   });
 
   describe('a substitution bash runs without a subshell', () => {
@@ -380,7 +425,7 @@ describe('confirmCase: redirections', () => {
         record(['echo']),
       ]);
 
-      assert.deepEqual(confirmBoth(inShell, run), {type: 'confirmed'});
+      assert.deepEqual(confirmCase(inShell, run), {type: 'confirmed'});
     });
 
     test('reports a copy of the output open outside one', () => {
@@ -389,7 +434,7 @@ describe('confirmCase: redirections', () => {
         record(['echo']),
       ]);
 
-      assert.deepEqual(problemTypes(confirmBoth(inShell, run)), [
+      assert.deepEqual(problemTypes(confirmCase(inShell, run)), [
         'unexpected-command',
         'missing-command',
       ]);
@@ -406,7 +451,7 @@ describe('confirmCase: redirections', () => {
         createdFiles: ['f'],
       });
 
-      assert.deepEqual(confirmBoth(group, run), {type: 'confirmed'});
+      assert.deepEqual(confirmCase(group, run), {type: 'confirmed'});
     });
   });
 
@@ -418,7 +463,7 @@ describe('confirmCase: redirections', () => {
       }),
     ]);
 
-    assert.deepEqual(confirmBoth(PIPELINE, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(PIPELINE, run), {type: 'confirmed'});
   });
 
   for (const type of ['stream', 'heredoc'] as const) {
@@ -450,7 +495,7 @@ describe('confirmCase: redirections', () => {
         }),
       ]);
 
-      assert.deepEqual(confirmBoth(twoHeredocs, run), {type: 'confirmed'});
+      assert.deepEqual(confirmCase(twoHeredocs, run), {type: 'confirmed'});
     });
   }
 
@@ -478,7 +523,7 @@ describe('confirmCase: redirections', () => {
       }),
     ]);
 
-    assert.deepEqual(problemTypes(confirmBoth(firstLeftOut, run)), [
+    assert.deepEqual(problemTypes(confirmCase(firstLeftOut, run)), [
       'unexpected-command',
       'missing-command',
     ]);
@@ -502,7 +547,7 @@ describe('confirmCase: redirections', () => {
       }),
     ]);
 
-    assert.deepEqual(confirmBoth(duplicated, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(duplicated, run), {type: 'confirmed'});
   });
 
   test('reports a heredoc body that differs from the expected one', () => {
@@ -518,7 +563,7 @@ describe('confirmCase: redirections', () => {
       }),
     ]);
 
-    assert.deepEqual(problemTypes(confirmBoth(heredoc, run)), [
+    assert.deepEqual(problemTypes(confirmCase(heredoc, run)), [
       'unexpected-command',
       'missing-command',
     ]);
@@ -543,7 +588,7 @@ describe('confirmCase: redirections', () => {
       {createdFiles: ['log']},
     );
 
-    assert.deepEqual(confirmBoth(duplicated, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(duplicated, run), {type: 'confirmed'});
   });
 
   const APPENDED = probe({
@@ -562,7 +607,7 @@ describe('confirmCase: redirections', () => {
       {createdFiles: ['log']},
     );
 
-    assert.deepEqual(confirmBoth(APPENDED, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(APPENDED, run), {type: 'confirmed'});
   });
 
   test('reports a file opened otherwise than its operator says', () => {
@@ -575,7 +620,7 @@ describe('confirmCase: redirections', () => {
       {createdFiles: ['log']},
     );
 
-    assert.deepEqual(problemTypes(confirmBoth(APPENDED, run)), [
+    assert.deepEqual(problemTypes(confirmCase(APPENDED, run)), [
       'unexpected-command',
       'missing-command',
     ]);
@@ -597,7 +642,7 @@ describe('confirmCase: redirections', () => {
       {createdFiles: ['out']},
     );
 
-    assert.deepEqual(confirmBoth(TO_VARIABLE, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(TO_VARIABLE, run), {type: 'confirmed'});
   });
 
   test('confirms a redirection to a process substitution', () => {
@@ -605,13 +650,13 @@ describe('confirmCase: redirections', () => {
       record(['ls'], {fds: [{fd: 1, points: {type: 'stream'}}]}),
     ]);
 
-    assert.deepEqual(confirmBoth(TO_VARIABLE, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(TO_VARIABLE, run), {type: 'confirmed'});
   });
 
   test('reports a redirection to a target bash works out that bash did not apply', () => {
     const run = ran([record(['ls'])]);
 
-    assert.deepEqual(problemTypes(confirmBoth(TO_VARIABLE, run)), [
+    assert.deepEqual(problemTypes(confirmCase(TO_VARIABLE, run)), [
       'unexpected-command',
       'missing-command',
     ]);
@@ -631,7 +676,7 @@ describe('confirmCase: redirections', () => {
       record(['wait']),
     ]);
 
-    assert.deepEqual(confirmBoth(background, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(background, run), {type: 'confirmed'});
   });
 
   test('reports output sent to /dev/null that no redirection accounts for', () => {
@@ -644,7 +689,7 @@ describe('confirmCase: redirections', () => {
       record(['wc', '-l']),
     ]);
 
-    assert.deepEqual(problemTypes(confirmBoth(PIPELINE, run)), [
+    assert.deepEqual(problemTypes(confirmCase(PIPELINE, run)), [
       'unexpected-command',
       'missing-command',
     ]);
@@ -669,7 +714,7 @@ describe('confirmCase: redirections', () => {
       {fd: 11, points: {type: 'file', path: 'b', mode: 'append'}},
     );
 
-    assert.deepEqual(confirmBoth(TO_HELD, run), {type: 'confirmed'});
+    assert.deepEqual(confirmCase(TO_HELD, run), {type: 'confirmed'});
   });
 
   const unmetHeld: [string, ShellRun][] = [
@@ -702,7 +747,7 @@ describe('confirmCase: redirections', () => {
   ];
   for (const [name, run] of unmetHeld) {
     test(`reports a file for a descriptor variable ${name}`, () => {
-      assert.deepEqual(problemTypes(confirmBoth(TO_HELD, run)), [
+      assert.deepEqual(problemTypes(confirmCase(TO_HELD, run)), [
         'unexpected-command',
         'missing-command',
       ]);
@@ -716,7 +761,7 @@ describe('confirmCase: redirections', () => {
       expected: parts(cmd('ls', redirect('{out}>&', '-'))),
     });
 
-    assert.deepEqual(confirmBoth(closed, ran([record(['ls'])])), {
+    assert.deepEqual(confirmCase(closed, ran([record(['ls'])])), {
       type: 'confirmed',
     });
   });
@@ -728,7 +773,7 @@ describe('confirmCase: redirections', () => {
       expected: parts(cmd(redirect('>', 'out.txt'))),
     });
 
-    assert.deepEqual(problemTypes(confirmBoth(redirectOnly, ran([]))), [
+    assert.deepEqual(problemTypes(confirmCase(redirectOnly, ran([]))), [
       'missing-file',
     ]);
   });
@@ -738,191 +783,55 @@ describe('confirmCase: redirections', () => {
       createdFiles: ['stray.txt'],
     });
 
-    assert.deepEqual(problemTypes(confirmBoth(PIPELINE, run)), [
+    assert.deepEqual(problemTypes(confirmCase(PIPELINE, run)), [
       'unexpected-file',
     ]);
   });
 });
 
-describe('confirmCase: errors and shells', () => {
+describe('confirmCase: how bash ended', () => {
   const REJECTED = probe({id: 'bad', source: 'ls | | wc', expected: error()});
 
-  test('confirms an expected error when both shells reject the input', () => {
-    const rejected: ShellRun = {type: 'rejected'};
-
-    assert.deepEqual(confirmCase(REJECTED, rejected, rejected), {
+  test('confirms an expected error when bash rejects the input', () => {
+    assert.deepEqual(confirmCase(REJECTED, {type: 'rejected'}), {
       type: 'confirmed',
     });
   });
 
-  const BASH_4_SYNTAX = {
-    id: 'append-both',
-    source: 'ls &>> log',
-    expected: error(),
-  };
-
-  test('reports bash 5 accepting input bash 3.2 rejects when unmarked', () => {
-    const verdict = confirmCase(
-      probe(BASH_4_SYNTAX),
-      {type: 'rejected'},
-      {type: 'accepted'},
-    );
-
-    assert.deepEqual(problemTypes(verdict), ['shells-disagree']);
+  test('reports input bash accepts when the case expects an error', () => {
+    assert.deepEqual(problemTypes(confirmCase(REJECTED, {type: 'accepted'})), [
+      'accepted',
+    ]);
   });
 
-  test('confirms bash 5 accepting input bash 3.2 rejects when marked', () => {
-    const verdict = confirmCase(
-      probe({...BASH_4_SYNTAX, shells: 'disagree'}),
-      {type: 'rejected'},
-      {type: 'accepted'},
-    );
-
-    assert.deepEqual(verdict, {type: 'confirmed'});
+  test('reports input bash rejects when the case expects parts', () => {
+    assert.deepEqual(problemTypes(confirmCase(PIPELINE, {type: 'rejected'})), [
+      'rejected',
+    ]);
   });
 
-  test('reports input bash 3.2 accepts when the case expects an error', () => {
-    const verdict = confirmCase(
-      REJECTED,
-      {type: 'accepted'},
-      {type: 'rejected'},
-    );
-
-    assert.deepEqual(problemTypes(verdict), ['accepted']);
-  });
-
-  test('reports input bash 3.2 rejects when the case expects parts', () => {
-    const verdict = confirmCase(
-      PIPELINE,
-      {type: 'rejected'},
-      ran([record(['cat', 'README.md']), record(['wc', '-l'])]),
-    );
-
-    assert.deepEqual(problemTypes(verdict), ['rejected']);
-  });
-
-  test('confirms a case that is only parsed when both shells accept it', () => {
+  test('confirms a case that is only parsed when bash accepts it', () => {
     const forkBomb = probe({
       id: 'forkbomb',
       source: ':(){ :|:& };:',
       expected: parts(hand(cmd(':')), hand(cmd(':')), hand(cmd(':'))),
       probe: 'parse-only',
     });
-    const accepted: ShellRun = {type: 'accepted'};
 
-    assert.deepEqual(confirmCase(forkBomb, accepted, accepted), {
+    assert.deepEqual(confirmCase(forkBomb, {type: 'accepted'}), {
       type: 'confirmed',
     });
   });
 
-  test('leaves the marks unconfirmed without bash 5', () => {
-    const run = ran([record(['cat', 'README.md']), record(['wc', '-l'])]);
+  test('reports a crash even when the case expects an error', () => {
+    const crashed: ShellRun = {type: 'crashed', signal: 'SIGSEGV'};
 
-    assert.deepEqual(problemTypes(confirmCase(PIPELINE, run, 'missing')), [
-      'bash-5-missing',
-    ]);
-  });
-
-  test("still checks bash 3.2's run without bash 5", () => {
-    const run = ran([record(['cat', 'README.md'])]);
-
-    assert.deepEqual(problemTypes(confirmCase(PIPELINE, run, 'missing')), [
-      'missing-command',
-      'bash-5-missing',
-    ]);
-  });
-
-  const UNICODE = {
-    id: 'unicode-escape',
-    source: "echo $'\\u0041'",
-    expected: parts(cmd('echo', '\\u0041')),
-  };
-  const BASH32_UNICODE = ran([record(['echo', '\\u0041'])]);
-  const BASH5_UNICODE = ran([record(['echo', 'A'])]);
-
-  test('reports bash 5 disagreeing on a case not marked for it', () => {
-    const verdict = confirmCase(probe(UNICODE), BASH32_UNICODE, BASH5_UNICODE);
-
-    assert.deepEqual(problemTypes(verdict), ['shells-disagree']);
-  });
-
-  test("keeps what kept bash 5's run from confirming the case", () => {
-    const verdict = confirmCase(probe(UNICODE), BASH32_UNICODE, BASH5_UNICODE);
-
-    const [problem] = verdict.type === 'unconfirmed' ? verdict.problems : [];
-    assert.deepEqual(
-      problem?.type === 'shells-disagree' &&
-        problem.bash5.map((inner) => inner.type),
-      ['unexpected-command', 'missing-command'],
-    );
-  });
-
-  test('confirms bash 5 disagreeing on a case marked for it', () => {
-    const verdict = confirmCase(
-      probe({...UNICODE, shells: 'disagree'}),
-      BASH32_UNICODE,
-      BASH5_UNICODE,
-    );
-
-    assert.deepEqual(verdict, {type: 'confirmed'});
-  });
-
-  test('reports bash 5 rejecting input bash 3.2 accepts when unmarked', () => {
-    const verdict = confirmCase(probe(UNICODE), BASH32_UNICODE, {
-      type: 'rejected',
-    });
-
-    assert.deepEqual(problemTypes(verdict), ['shells-disagree']);
-  });
-
-  test('keeps a disagreement marked by hand when bash 5 agrees', () => {
-    const verdict = confirmCase(
-      probe({...UNICODE, shells: 'disagree'}),
-      BASH32_UNICODE,
-      BASH32_UNICODE,
-    );
-
-    assert.deepEqual(verdict, {type: 'confirmed'});
-  });
-
-  test('does not take a crash of bash 5 as a disagreement', () => {
-    const verdict = confirmCase(probe(UNICODE), BASH32_UNICODE, {
-      type: 'crashed',
-      signal: 'SIGSEGV',
-    });
-
-    assert.deepEqual(problemTypes(verdict), ['crashed']);
-  });
-
-  test('does not take a crash of bash 3.2 as a disagreement', () => {
-    const verdict = confirmCase(
-      probe(UNICODE),
-      {type: 'crashed', signal: 'SIGSEGV'},
-      BASH5_UNICODE,
-    );
-
-    assert.deepEqual(problemTypes(verdict), ['crashed']);
-  });
-
-  test('reports a crash of bash 5 on a case marked as disagreeing', () => {
-    const verdict = confirmCase(
-      probe({...UNICODE, shells: 'disagree'}),
-      BASH32_UNICODE,
-      {type: 'crashed', signal: 'SIGSEGV'},
-    );
-
-    assert.deepEqual(problemTypes(verdict), ['crashed']);
+    assert.deepEqual(problemTypes(confirmCase(REJECTED, crashed)), ['crashed']);
   });
 
   test('reports a run that timed out', () => {
-    const verdict = confirmCase(
-      PIPELINE,
-      {type: 'timed-out'},
-      {
-        type: 'timed-out',
-      },
-    );
-
-    assert.deepEqual(problemTypes(verdict), ['timed-out', 'timed-out']);
+    assert.deepEqual(problemTypes(confirmCase(PIPELINE, {type: 'timed-out'})), [
+      'timed-out',
+    ]);
   });
 });

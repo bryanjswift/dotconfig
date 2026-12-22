@@ -13,10 +13,13 @@ needs the owner's decision under the
 The evaluator lives in `src/`, its tests in `test/`, and the probe corpus
 and Bash checker in `probes/`. Run `moon run portcullis:test` from the
 repository root. The tests fail any S6.3 probe that `probes/confirmation.json`
-doesn't confirm. On a Mac with Homebrew's bash 5, rerun
-`moon run portcullis:confirm-probes` to rewrite that record after changing a
-probe or the check, after updating bash or macOS, and at Milestone 1
-sign-off, where it must leave the record unchanged. Its sandbox can't
+doesn't confirm. On a Mac, they also fail when pi's configured shell, the
+one `shellPath` names in pi's settings, isn't the bash version that record
+holds. Rerun `moon run portcullis:confirm-probes` on a Mac to rewrite the
+record after changing a probe or the check, after updating the configured
+bash or macOS, and at Milestone 1 sign-off, where it must leave the record
+unchanged. It runs every probe with the configured shell, and stops if that
+isn't the version `src/bash-version.ts` states. Its sandbox can't
 start inside Portcullis's, so once Portcullis replaces pi-automode, run it
 with `!` or from a terminal. Keep Portcullis out of `pi.extensions` in
 [`config/pi/package.json`](../../config/pi/package.json) before Milestone 3.

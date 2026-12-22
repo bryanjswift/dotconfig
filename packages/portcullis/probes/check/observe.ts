@@ -59,7 +59,7 @@ export type FdTarget =
       fd: 0 | 1 | 2;
     }
   | {
-      /** A pipe, which bash 5 also uses for a short heredoc. */
+      /** A pipe, which bash also uses for all but long heredocs. */
       type: 'stream';
       /**
        * What the command could read from it. Recorded for descriptor 0 only;
@@ -68,7 +68,7 @@ export type FdTarget =
       content?: string;
     }
   | {
-      /** The temporary file bash 3.2 writes a heredoc or here-string to. */
+      /** The temporary file bash writes a long heredoc or here-string to. */
       type: 'heredoc';
       /**
        * What the command could read from it. Recorded for descriptor 0 only;
@@ -91,7 +91,7 @@ export type FdTarget =
  */
 export type OpenMode = 'read' | 'write' | 'append' | 'read-write';
 
-/** What one shell did with a case's input. */
+/** What bash did with a case's input. */
 export type ShellRun =
   | {
       /** `bash -n` rejected the input. */
@@ -118,12 +118,6 @@ export type ShellRun =
     }
   | {type: 'timed-out'};
 
-/** Every shell the check runs probes with, in the order it runs them. */
-export const SHELLS = ['bash 3.2', 'bash 5'] as const;
-
-/** Which shell an observation came from. */
-export type Shell = (typeof SHELLS)[number];
-
 /** Whether bash confirms a case, and what stops it when it doesn't. */
 export type Confirmation =
   | {type: 'confirmed'}
@@ -134,136 +128,81 @@ export type Problem =
   | {
       /** The case expects an error, but bash accepted the input. */
       type: 'accepted';
-      /** The shell that accepted it. */
-      shell: Shell;
     }
   | {
       /** The case expects parts, but bash rejected the input. */
       type: 'rejected';
-      /** The shell that rejected it. */
-      shell: Shell;
     }
   | {
       type: 'crashed';
-      /** The shell that crashed. */
-      shell: Shell;
       /** The signal that ended it, such as `SIGSEGV`. */
       signal: string;
     }
   | {
       type: 'timed-out';
-      /** The shell that didn't finish in time. */
-      shell: Shell;
     }
   | {
       /** Bash ran a command no part confirmed by bash accounts for. */
       type: 'unexpected-command';
-      /** The shell that ran it. */
-      shell: Shell;
       /** What the command's stand-in or builtin override recorded. */
       command: CommandRecord;
     }
   | {
       /** A part confirmed by bash matches no command bash ran. */
       type: 'missing-command';
-      /** The shell whose run lacks it. */
-      shell: Shell;
       /** The part's position in the expected result, such as `[2]` or `[0].parts[1]`. */
       path: string;
     }
   | {
       /** Bash looked up a command it couldn't find. */
       type: 'command-not-found';
-      /** The shell that looked it up. */
-      shell: Shell;
       /** Bash's message, as it wrote it. */
       line: string;
     }
   | {
       /** Bash left a file no redirection of a part it runs creates. */
       type: 'unexpected-file';
-      /** The shell whose run left it. */
-      shell: Shell;
       /** The file, relative to the working directory. */
       path: string;
     }
   | {
       /** A redirection of a part bash runs should have created a file. */
       type: 'missing-file';
-      /** The shell whose run lacks it. */
-      shell: Shell;
       /** The file, relative to the working directory. */
       path: string;
-    }
-  | {
-      /** Bash 5 disagrees with the expected result, but the case isn't marked. */
-      type: 'shells-disagree';
-      /** What keeps bash 5's run from confirming the expected result. */
-      bash5: [Problem, ...Problem[]];
-    }
-  | {
-      /** Bash 5 isn't installed, so the case's marks can't be confirmed. */
-      type: 'bash-5-missing';
     };
 
-/**
- * Whether bash 3.2's run confirms a case's expected result, and bash 5's run
- * its mark for whether the two shells disagree.
- */
-export function confirmCase(
-  probeCase: ProbeCase,
-  bash32: ShellRun,
-  bash5: ShellRun | 'missing',
-): Confirmation {
-  const problems = runProblems(probeCase, bash32, 'bash 3.2');
-  if (bash5 === 'missing') {
-    problems.push({type: 'bash-5-missing'});
-  } else if (bash5.type === 'crashed' || bash5.type === 'timed-out') {
-    problems.push(...runProblems(probeCase, bash5, 'bash 5'));
-  } else if (problems.length === 0 && probeCase.shells === 'agree') {
-    // Bash 3.2 confirms the expected result, so bash 5 doing something the
-    // expected result doesn't allow is a disagreement. Bash 5 isn't compared
-    // with bash 3.2's run, so differences the expected result can't show,
-    // such as how often a repeated command runs, need no mark (decided on
-    // issue #123).
-    const [first, ...rest] = runProblems(probeCase, bash5, 'bash 5');
-    if (first !== undefined) {
-      problems.push({type: 'shells-disagree', bash5: [first, ...rest]});
-    }
-  }
-  const [first, ...rest] = problems;
+/** Whether bash's run confirms a case's expected result. */
+export function confirmCase(probeCase: ProbeCase, run: ShellRun): Confirmation {
+  const [first, ...rest] = runProblems(probeCase, run);
   return first === undefined
     ? {type: 'confirmed'}
     : {type: 'unconfirmed', problems: [first, ...rest]};
 }
 
-/** What keeps one shell's run from confirming a case's expected result. */
-function runProblems(
-  probeCase: ProbeCase,
-  run: ShellRun,
-  shell: Shell,
-): Problem[] {
+/** What keeps bash's run from confirming a case's expected result. */
+function runProblems(probeCase: ProbeCase, run: ShellRun): Problem[] {
   const {expected} = probeCase;
   switch (run.type) {
     case 'crashed':
-      return [{type: 'crashed', shell, signal: run.signal}];
+      return [{type: 'crashed', signal: run.signal}];
     case 'timed-out':
-      return [{type: 'timed-out', shell}];
+      return [{type: 'timed-out'}];
     case 'rejected':
-      return expected.type === 'error' ? [] : [{type: 'rejected', shell}];
+      return expected.type === 'error' ? [] : [{type: 'rejected'}];
     case 'accepted':
       if (expected.type === 'error') {
-        return [{type: 'accepted', shell}];
+        return [{type: 'accepted'}];
       } else if (probeCase.probe === 'parse-only') {
         return [];
       } else {
         // A case the check should have run, but nothing was observed.
-        return runMismatches(probeCase, expected, emptyRun(), shell);
+        return runMismatches(probeCase, expected, emptyRun());
       }
     case 'ran':
       return expected.type === 'error'
-        ? [{type: 'accepted', shell}]
-        : runMismatches(probeCase, expected, run, shell);
+        ? [{type: 'accepted'}]
+        : runMismatches(probeCase, expected, run);
     default:
       return assertNever(run);
   }
@@ -298,7 +237,6 @@ function runMismatches(
   probeCase: ProbeCase,
   expected: ExpectedResult & {type: 'parts'},
   run: ShellRun & {type: 'ran'},
-  shell: Shell,
 ): Problem[] {
   const confirmable = confirmableCommands(expected.parts, [], '').map(
     (entry, index, all) => ({
@@ -322,18 +260,18 @@ function runMismatches(
       recordMatches[index] !== undefined ||
       repeating.some((expected) => fits(expected, command, writers));
     if (!accounted) {
-      problems.push({type: 'unexpected-command', shell, command});
+      problems.push({type: 'unexpected-command', command});
     }
   });
   confirmable.forEach(({path}, index) => {
     if (!matchedParts.has(index)) {
-      problems.push({type: 'missing-command', shell, path});
+      problems.push({type: 'missing-command', path});
     }
   });
   for (const line of run.notFound) {
-    problems.push({type: 'command-not-found', shell, line});
+    problems.push({type: 'command-not-found', line});
   }
-  problems.push(...fileProblems(probeCase, expected.parts, run, shell));
+  problems.push(...fileProblems(probeCase, expected.parts, run));
   return problems;
 }
 
@@ -889,9 +827,9 @@ function wantedMet(
 /**
  * Whether a descriptor points where it would if nothing redirected it: the
  * run's own stream, a pipe, or, for the input, the /dev/null bash gives a
- * background job. Bash 3.2 also leaves a heredoc's temporary file open for
- * commands run while it expands a heredoc's body; `descriptorsFit` decides
- * when that may be their input.
+ * background job. Bash also leaves a heredoc's pipe or temporary file open
+ * for commands run while it expands another heredoc's body; `descriptorsFit`
+ * decides when that may be their input.
  */
 function isUntouched(fd: number, points: FdTarget): boolean {
   return (
@@ -968,7 +906,6 @@ function fileProblems(
   probeCase: ProbeCase,
   parts: ExpectedPart[],
   run: ShellRun & {type: 'ran'},
-  shell: Shell,
 ): Problem[] {
   const wanted = new Set<string>();
   let anyFile = false;
@@ -992,12 +929,12 @@ function fileProblems(
   const problems: Problem[] = [];
   for (const path of run.createdFiles) {
     if (!wanted.has(path) && !anyFile) {
-      problems.push({type: 'unexpected-file', shell, path});
+      problems.push({type: 'unexpected-file', path});
     }
   }
   for (const path of wanted) {
     if (!created.has(path) && !seeded.has(path)) {
-      problems.push({type: 'missing-file', shell, path});
+      problems.push({type: 'missing-file', path});
     }
   }
   return problems;

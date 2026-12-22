@@ -9,16 +9,17 @@ import {
   redirect,
   repeatedly,
 } from '../../../probes/build.ts';
+import type {ShellProblem} from '../../../probes/check/configured-shell.ts';
 import {
   type ConfirmationRecord,
   caseHash,
-  changedShells,
   checkHash,
   checkRecord,
   decideRecord,
   type FinishedRun,
   formatRecord,
   parseRecord,
+  type RecordInputs,
   readCheckFiles,
   runtimeImports,
 } from '../../../probes/check/confirmation-record.ts';
@@ -32,7 +33,6 @@ const PIPELINE = probe({
 describe('caseHash', () => {
   const changes: [string, ReturnType<typeof probe>][] = [
     ['its source', {...PIPELINE, source: 'cat README.md | wc -c'}],
-    ['its disagreement mark', {...PIPELINE, shells: 'disagree'}],
     [
       'a part marked as worked out by hand',
       {
@@ -85,12 +85,11 @@ describe('caseHash', () => {
   }
 
   test('ignores the order the case lists its fields in', () => {
-    const {id, source, expected, shells, probe: run, seed, standIns} = PIPELINE;
+    const {id, source, expected, probe: run, seed, standIns} = PIPELINE;
     const reordered = {
       standIns,
       seed,
       probe: run,
-      shells,
       expected,
       source,
       id,
@@ -164,7 +163,7 @@ describe('runtimeImports', () => {
 
 describe('formatRecord', () => {
   const RECORD: ConfirmationRecord = {
-    shells: {'bash 3.2': '3.2.57(1)-release', 'bash 5': '5.3.0(1)-release'},
+    bash: '5.3.0(1)-release',
     check: 'c0ffee',
     cases: {b: 'b0', a: 'a0'},
   };
@@ -173,7 +172,7 @@ describe('formatRecord', () => {
     const reordered: ConfirmationRecord = {
       cases: {a: 'a0', b: 'b0'},
       check: 'c0ffee',
-      shells: {'bash 5': '5.3.0(1)-release', 'bash 3.2': '3.2.57(1)-release'},
+      bash: '5.3.0(1)-release',
     };
 
     assert.equal(formatRecord(reordered), formatRecord(RECORD));
@@ -188,7 +187,7 @@ describe('formatRecord', () => {
 
 describe('decideRecord', () => {
   const PASSING: FinishedRun = {
-    shells: {'bash 3.2': '3.2.57(1)-release', 'bash 5': '5.3.0(1)-release'},
+    bash: '5.3.0(1)-release',
     full: true,
     check: 'c0ffee',
     confirmed: {pipeline: 'a0'},
@@ -199,10 +198,7 @@ describe('decideRecord', () => {
     assert.deepEqual(decideRecord(PASSING), {
       type: 'write',
       record: {
-        shells: {
-          'bash 3.2': '3.2.57(1)-release',
-          'bash 5': '5.3.0(1)-release',
-        },
+        bash: '5.3.0(1)-release',
         check: 'c0ffee',
         cases: {pipeline: 'a0'},
       },
@@ -215,18 +211,6 @@ describe('decideRecord', () => {
     assert.deepEqual(decideRecord(run), {type: 'keep', reason: 'unconfirmed'});
   });
 
-  test('keeps the record without bash 5', () => {
-    const run = {
-      ...PASSING,
-      shells: {'bash 3.2': '3.2.57(1)-release', 'bash 5': undefined},
-    };
-
-    assert.deepEqual(decideRecord(run), {
-      type: 'keep',
-      reason: 'bash-5-missing',
-    });
-  });
-
   test('keeps the record when the run checked only some cases', () => {
     const run = {...PASSING, full: false};
 
@@ -235,27 +219,26 @@ describe('decideRecord', () => {
 });
 
 describe('checkRecord', () => {
-  const SHELLS = {
-    'bash 3.2': '3.2.57(1)-release',
-    'bash 5': '5.3.0(1)-release',
-  };
   const RECORD: ConfirmationRecord = {
-    shells: SHELLS,
+    bash: '5.3.0(1)-release',
     check: 'c0ffee',
     cases: {pipeline: 'a0'},
   };
-  const HOLDS = {
+  const HOLDS: RecordInputs = {
     text: formatRecord(RECORD),
     check: 'c0ffee',
-    installed: SHELLS,
+    configured: {
+      type: 'found',
+      shell: {path: '/opt/bash', version: '5.3.0(1)-release'},
+    },
   };
 
-  test('gives the record when it holds for the check and the shells', () => {
+  test('gives the record when it holds for the check and the shell', () => {
     assert.deepEqual(checkRecord(HOLDS), {type: 'record', record: RECORD});
   });
 
-  test('trusts the recorded shells where none are installed to compare', () => {
-    assert.deepEqual(checkRecord({...HOLDS, installed: undefined}), {
+  test('trusts the recorded version where no shell is looked for', () => {
+    assert.deepEqual(checkRecord({...HOLDS, configured: undefined}), {
       type: 'record',
       record: RECORD,
     });
@@ -284,50 +267,32 @@ describe('checkRecord', () => {
     });
   });
 
-  test('reports each installed shell that differs from the record', () => {
-    const installed = {'bash 3.2': SHELLS['bash 3.2'], 'bash 5': undefined};
+  test('reports a configured shell of another version than the record', () => {
+    const configured: RecordInputs['configured'] = {
+      type: 'found',
+      shell: {path: '/opt/bash', version: '5.3.3(1)-release'},
+    };
 
-    assert.deepEqual(checkRecord({...HOLDS, installed}), {
+    assert.deepEqual(checkRecord({...HOLDS, configured}), {
       type: 'failure',
       failure: {
-        type: 'shells-changed',
-        shells: [
-          {shell: 'bash 5', installed: undefined, recorded: SHELLS['bash 5']},
-        ],
+        type: 'shell-changed',
+        configured: '5.3.3(1)-release',
+        recorded: '5.3.0(1)-release',
       },
     });
   });
-});
 
-describe('changedShells', () => {
-  const RECORDED = {
-    'bash 3.2': '3.2.57(1)-release',
-    'bash 5': '5.3.0(1)-release',
-  };
+  test('reports that no shell is configured', () => {
+    const problem: ShellProblem = {
+      type: 'not-configured',
+      files: {project: '/checkout/p.json', user: '/home/sam/u.json'},
+    };
 
-  test('finds nothing when both installed versions are the recorded ones', () => {
-    assert.deepEqual(changedShells(RECORDED, RECORDED), []);
-  });
-
-  test('finds a shell whose installed version differs', () => {
-    const installed = {...RECORDED, 'bash 5': '5.3.3(1)-release'};
-
-    assert.deepEqual(changedShells(RECORDED, installed), ['bash 5']);
-  });
-
-  test('finds a shell that is not installed', () => {
-    const installed = {...RECORDED, 'bash 5': undefined};
-
-    assert.deepEqual(changedShells(RECORDED, installed), ['bash 5']);
-  });
-
-  test('finds both shells when both differ', () => {
-    const installed = {'bash 3.2': undefined, 'bash 5': undefined};
-
-    assert.deepEqual(changedShells(RECORDED, installed), [
-      'bash 3.2',
-      'bash 5',
-    ]);
+    assert.deepEqual(
+      checkRecord({...HOLDS, configured: {type: 'problem', problem}}),
+      {type: 'failure', failure: {type: 'shell-unusable', problem}},
+    );
   });
 });
 
@@ -339,22 +304,21 @@ describe('parseRecord', () => {
     });
   });
 
-  test('reports a record without the bash 5 version', () => {
+  test("reports a record without the shell's version", () => {
     const text = JSON.stringify({
-      shells: {'bash 3.2': '3.2.57(1)-release'},
       check: 'c0ffee',
       cases: {},
     });
 
     assert.deepEqual(parseRecord(text), {
       type: 'error',
-      problem: {type: 'malformed', field: 'shells'},
+      problem: {type: 'malformed', field: 'bash'},
     });
   });
 
   test('reports a case whose hash is not a string', () => {
     const text = JSON.stringify({
-      shells: {'bash 3.2': '3.2.57(1)-release', 'bash 5': '5.3.0(1)-release'},
+      bash: '5.3.0(1)-release',
       check: 'c0ffee',
       cases: {pipeline: 1},
     });
