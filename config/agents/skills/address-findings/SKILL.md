@@ -7,8 +7,8 @@ disable-model-invocation: true
 Address the findings of a code review assessed earlier in this conversation:
 fix the ones that belong on this branch, and give each of the rest a next
 step. Starting this skill hands you the judgment of what to fix. The tests
-in step 2 are how you exercise it, and every fix lands as a new commit, so
-the user undoes a decision they disagree with by dropping its commits.
+in step 2 are how you exercise it. Each fix lands in one or more new
+commits so the user can undo that fix by dropping its commits.
 
 ## 1. Check the starting point
 
@@ -24,16 +24,26 @@ Otherwise, note the commit the review started from (its base), the commit
 it ended on, and `HEAD`. Judge every finding against `HEAD`, and look for
 the commits a fix targets anywhere from the review's base to `HEAD`.
 
-List every distinct finding from the assessment. This step is done when the
-tree is clean and you hold that list and those three commits.
+List every distinct finding from the assessment. When the assessment groups
+reviewers' findings, each group counts as one finding throughout this skill.
+Keep the assessment's identifiers and titles even when your judgment changes.
+In every response, including progress updates and follow-ups, give the
+identifier and title together on first mention, as in **F3: Retry ignores
+the time limit**. The identifier alone is enough after that in the same
+response. For findings without identifiers, use a short descriptive title.
+
+This step is done when the tree is clean and you hold that list and those
+three commits.
 
 ## 2. Decide each finding
 
 Give every finding exactly one next step: **fix**, **do nothing**, **open a
 separate issue**, **update an existing issue**, or **needs your decision**.
-The tests below decide. The assessment's verdicts, evidence and
-recommendations are inputs to them; where your next step differs from the
-assessment's recommendation, the report says why.
+The tests below decide. Use the assessment's verdicts, evidence and
+recommendations as inputs. Compare your next step with what the assessment
+recommended: both “fix before merge” and “fix in this branch” suggest a
+fix, “follow up separately” suggests opening or updating an issue, “dismiss”
+suggests doing nothing and “decision needed” suggests asking the user.
 
 Apply the tests in order. A finding that passes them all is a fix.
 
@@ -82,7 +92,7 @@ This step is done when every finding has a next step and its reason.
 
 ## 3. Fix
 
-Work through the findings marked fix one at a time:
+Work through the findings marked fix one logical change at a time:
 
 1. Find the **targets**: the commits that introduced the code at fault,
    using `git log -L` or `git blame` over the review's base to `HEAD`. A
@@ -98,8 +108,11 @@ Work through the findings marked fix one at a time:
    check each assertion. Note each behaviour change left untested and why.
 3. Run the checks the repository names for the files you changed, new tests
    included. All of them pass before you commit.
-4. Commit each finding's change to each target separately, so a commit
-   never holds two findings. Follow the repository's commit guidance and
+4. Commit independently reversible fixes separately. A single logical
+   change can resolve several findings, such as a defect and its missing
+   regression test. Keep fixes separate when the user could reasonably
+   accept one and reject another. A fix with several targets gets a separate
+   commit for each target. Follow the repository's commit guidance and
    `~/.agents/guidance/commits.md` for fixes and ordinary new commits.
    For a patch-only fixup, keep just the generated subject.
 
@@ -115,16 +128,33 @@ check passing, or has been backed out to **needs your decision**.
 ## 4. Report
 
 When `HEAD` isn't the commit the review ended on, open with a note naming
-both and listing the commits between them by short hash and subject. Then,
-in this order, so the decisions sit just above the prompt:
+both and listing the commits between them by short hash and subject.
 
-1. **Fixed:** each finding with its commits (short hash and subject), how
-   you checked the fix and the seams you tested. Label a behaviour change
-   left without a test, with the reason.
-2. **Remaining:** each finding in a line or two: what it is, its next step
-   and the reason, including the issue details from step 2. Say where a
-   later commit already resolved it, and where your next step differs from
-   the assessment's recommendation.
-3. **Needs your decision:** each decision asked on its own, with the
-   options and your recommendation. For a finding that needs outside action
-   to verify, include the verification you designed.
+Report each finding once under its own heading, using the sections and
+labelled fields below in order so the decisions sit just above the prompt.
+In any section, if the outcome differs from the assessment's recommendation,
+add **Change of recommendation:** to that finding. State the original
+recommendation and what led you to choose differently.
+
+### Fixed
+
+- **Change:** Describe what the fix does.
+- **Verification:** Say how you checked the fix and which seams you tested.
+  Name any behaviour change left untested and explain why.
+- **Commits:** List each commit's short hash and subject. When a commit
+  resolves several findings, identify the other findings it resolves so the
+  user knows what dropping it would undo.
+
+### Remaining
+
+- **Next step:** Do nothing, open a separate issue or update an existing one.
+- **Reason:** Explain why. If a later commit resolved the finding, name it.
+- **Proposed issue** or **Proposed update:** For issue recommendations,
+  give the details from step 2.
+
+### Needs your decision
+
+- **Decision:** Ask each question separately. If verification needs outside
+  action, describe the check you designed.
+- **Options:** List the alternatives and their tradeoffs.
+- **Recommendation:** Say which option you favour and why.
