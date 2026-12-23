@@ -15,9 +15,11 @@ mostly as a step in `full-stop`. Thorough reviews happen separately.
 ## Changes to preserve
 
 - **The reviewer isn't pinned to Sol,** hence the new name. One model reviews
-  the whole loop, from a different family than the author, chosen from Sol,
-  Opus and Neon. These aren't the deepest tiers (`council` uses Fable and
-  Astra) on purpose: reviewing a change doesn't need them.
+  the whole loop, from a different family than the author, chosen from Astra,
+  Opus and Neon. OpenAI's is Astra rather than the lighter Sol because an
+  update to Astra made it too good not to use (as of December 2026, when the
+  newest was 6.3). Anthropic's is Opus, then at 5.6, and not the deeper Fable
+  that `council` uses, on purpose: reviewing a change doesn't need it.
 - **It runs only in T3 Code and pi,** whose delegation tools can run another
   vendor's model; other harnesses' subagents can't.
 - **Diffs reach the reviewer as files,** because a pi reviewer can only read.

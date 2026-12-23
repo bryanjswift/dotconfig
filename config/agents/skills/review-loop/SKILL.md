@@ -42,7 +42,7 @@ round 1. Note missing or pre-failing checks in the brief.
 One reviewer model runs the whole loop. If the user named a model, use it.
 Otherwise take these reviewers in order and skip the one in your own family:
 
-1. Sol (OpenAI)
+1. Astra (OpenAI)
 2. Opus (Anthropic)
 3. Neon (Google)
 
