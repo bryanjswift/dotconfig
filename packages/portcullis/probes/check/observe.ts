@@ -848,9 +848,7 @@ function isUntouched(fd: number, points: FdTarget): boolean {
  * there.
  */
 export type CreatedFile =
-  | {type: 'path'; path: string}
-  | {type: 'any'}
-  | {type: 'none'};
+  {type: 'path'; path: string} | {type: 'any'} | {type: 'none'};
 
 /**
  * The file a redirection creates in the working directory. A target outside
