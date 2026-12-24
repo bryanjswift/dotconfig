@@ -130,10 +130,18 @@ check passing, or has been backed out to **needs your decision**.
 When `HEAD` isn't the commit the review ended on, open with a note naming
 both and listing the commits between them by short hash and subject.
 
-Report each finding once under its own heading, using the sections and
+Report each finding once under its own heading. Keep the sections and
 labelled fields below in order so the decisions sit just above the prompt.
-In any section, if the outcome differs from the assessment's recommendation,
-add **Change of recommendation:** to that finding. State the original
+
+In every section, start each finding with **Issue:** before the fields
+listed below. In a sentence or two, describe the reviewers' concern so the
+user can understand it without scrolling back to the assessment. Say when
+it arises, how the reported behaviour differs from what's expected and why
+it matters. For a test gap, name the missing case and the regression that
+could go unnoticed. State the claim even when you dismiss it.
+
+If the outcome differs from the assessment's recommendation, add
+**Change of recommendation:** to that finding. State the original
 recommendation and what led you to choose differently.
 
 ### Fixed
