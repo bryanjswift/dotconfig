@@ -49,6 +49,9 @@
 // pi-subagents-maintenance skill's check-dispatch-text.mjs checks every `from`
 // against the package.
 //
+// Children always start from a clean context: clean-context.ts takes away the
+// package's `fork` option, which would copy the parent's conversation.
+//
 // Every `dispatch` call also runs inside runInDispatch() from
 // @dotconfig/shared/dispatch-context, which keeps the call's tasks where its children's
 // extensions can read them. subagent-telemetry uses them to label each
@@ -89,6 +92,7 @@ import {runInDispatch} from '@dotconfig/shared/dispatch-context';
 import {isRecord} from '@dotconfig/shared/is-record';
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
 import piSubagents from '@nicknisi/pi-subagents';
+import {hideFork, withoutFork} from './clean-context.ts';
 
 const gpgCheck = createRequire(import.meta.url).resolve(
   '@dotconfig/require-gpg-unlocked',
@@ -172,7 +176,8 @@ export const DISPATCH_TEXT: {
         'Each child runs hermetically (no user extensions/skills/context files) with a read-only tool ' +
         'allowlist unless overridden, and returns its final answer.',
       to:
-        'Each child runs without context files or user skills (a profile can attach skills) and loads ' +
+        'Each child runs without this conversation, context files or user skills (a profile can attach ' +
+        'skills), so put everything it needs from this conversation in its task. It loads ' +
         'only the extensions this setup gives every child: pi-automode, a GPG check before bash, and ' +
         'pi-exa when this session has it. Its tools are exactly its `tools` list, read-only by ' +
         'default, and it returns its final answer.',
@@ -180,17 +185,12 @@ export const DISPATCH_TEXT: {
   ],
   promptGuidelines: [
     {
-      from: 'Children default to read-only tools (read, grep, find, ls). Pass tools explicitly for builders.',
+      from: 'prefer worktree: true for builders and profile: "<name>" when a profile matches.',
       to:
+        'prefer profile: "<name>" when a profile matches. ' +
         "A dispatch task's tools list replaces the default read-only list (read, grep, find, ls), so list " +
         'every tool the child needs. For web access, add web_search_exa and web_fetch_exa to tools ' +
-        '(when this session has them) or use profile: "researcher".',
-    },
-    {
-      from:
-        'Tasks with edit/write/bash tools need allowTreeMutation: true and serialize after the parallel ' +
-        'batch — or set worktree: true to isolate them and keep them parallel.',
-      to:
+        '(when this session has them) or use profile: "researcher". ' +
         'A dispatch task that writes files or runs commands needs edit, write or bash in tools, and ' +
         'worktree: true: it runs in parallel in a new git worktree checked out from HEAD, without ' +
         'uncommitted changes, and its changes come back as a patch to apply with /patches. A child ' +
@@ -245,22 +245,28 @@ function rewriteDeep<T>(value: T): T {
 }
 
 // The package registers `dispatch` at load and again on `session_start`, so
-// every registration passes through here. Each call also runs inside
-// runInDispatch(), so its children can tell which task started them.
+// every registration passes through here. Each call also loses any `fork`
+// option, and runs inside runInDispatch(), so its children can tell which task
+// started them.
 function withDispatchText(pi: ExtensionAPI): ExtensionAPI {
   const registerTool: ExtensionAPI['registerTool'] = (tool) => {
     if (tool.name !== 'dispatch') return pi.registerTool(tool);
     const execute = tool.execute;
+    hideFork(tool.parameters);
     return pi.registerTool({
       ...tool,
       description: rewrite(tool.description, DISPATCH_TEXT.description),
       promptGuidelines: tool.promptGuidelines?.map((line) =>
         rewrite(line, DISPATCH_TEXT.promptGuidelines),
       ),
-      execute: async (...args) =>
-        rewriteDeep(
-          await runInDispatch(args[1], () => execute.apply(tool, args)),
-        ),
+      execute: async (toolCallId, params, ...rest) => {
+        const cleanParams = withoutFork(params);
+        return rewriteDeep(
+          await runInDispatch(cleanParams, () =>
+            execute.call(tool, toolCallId, cleanParams, ...rest),
+          ),
+        );
+      },
     });
   };
   return new Proxy(pi, {

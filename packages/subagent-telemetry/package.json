@@ -4,7 +4,7 @@
   "type": "module",
   "dependencies": {
     "@dotconfig/shared": "*",
-    "@nicknisi/pi-shared": "0.15.0",
+    "@nicknisi/pi-shared": "0.18.1",
     "@opentelemetry/api": "1.10.0"
   },
   "peerDependencies": {
