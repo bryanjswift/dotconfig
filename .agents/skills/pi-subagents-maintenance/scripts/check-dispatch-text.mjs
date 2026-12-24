@@ -7,14 +7,15 @@
 // Loads the package unwrapped with a stub `pi`, reads the `dispatch`
 // description and prompt rules it registers, and runs `dispatch` on one task
 // that it refuses before starting any child, to get the refusal text. Then
-// checks the same through the wrapper, to confirm the rewrites apply. Makes
-// no model calls and starts no subagents. The package's runtime files go to a
+// checks the same through the wrapper, to confirm the rewrites apply, and that
+// the wrapper hides the package's `fork` option. Makes no model calls and starts no subagents. The package's runtime files go to a
 // temporary directory, so its startup cleanup never touches real runs.
 //
 // Usage: node check-dispatch-text.mjs [repository root]
 //   (default: the repository this script is in)
 //
-// Exit status: 0 every passage matched and was rewritten, 1 otherwise.
+// Exit status: 0 every passage matched and was rewritten and `fork` is hidden,
+// 1 otherwise.
 
 import {mkdtempSync, rmSync} from 'node:fs';
 import {createRequire, findPackageJSON} from 'node:module';
@@ -69,6 +70,9 @@ async function dispatchText(load) {
     {cwd: stateDir, hasUI: false},
   );
   return {
+    taskOptions: Object.keys(
+      dispatch.parameters.properties.tasks.items.properties,
+    ),
     description: dispatch.description,
     promptGuidelines: (dispatch.promptGuidelines ?? []).join('\n'),
     result: JSON.stringify(refused),
@@ -98,6 +102,15 @@ try {
       console.log(`${status.padEnd(25)} ${part}: ${from.slice(0, 70)}…`);
     }
   }
+  const forkFound = original.taskOptions.includes('fork');
+  const forkHidden = !rewritten.taskOptions.includes('fork');
+  if (!forkFound || !forkHidden) failed = true;
+  const forkStatus = !forkFound
+    ? 'MISSING from the package'
+    : forkHidden
+      ? 'ok'
+      : 'NOT HIDDEN';
+  console.log(`${forkStatus.padEnd(25)} task options: fork`);
 } catch (error) {
   failed = true;
   console.error(
@@ -109,7 +122,8 @@ try {
 
 console.log(
   failed
-    ? '\nFAILED: update DISPATCH_TEXT in packages/subagents/src/index.ts.'
+    ? '\nFAILED: update DISPATCH_TEXT in packages/subagents/src/index.ts, or ' +
+        'packages/subagents/src/clean-context.ts for `fork`.'
     : '\nPASSED',
 );
 process.exit(failed ? 1 : 0);

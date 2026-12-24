@@ -66,7 +66,9 @@ The examples below assume this repository is checked out at
   pi-exa when the parent session has it, through the package's
   `extensionPaths` option. It needs `npm ci` (see Setup).
   Its header comment explains which extensions subagents load and why, and
-  why it rewrites parts of the `dispatch` tool's text to match. It also runs
+  why it rewrites parts of the `dispatch` tool's text to match. It removes
+  the package's `fork` option, so children never start with a copy of the
+  parent's conversation. It also runs
   each `dispatch` call inside `@dotconfig/shared/dispatch-context`, so that
   `subagent-telemetry` can tell which task started each child.
 

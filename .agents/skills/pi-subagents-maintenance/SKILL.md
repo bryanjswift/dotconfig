@@ -35,13 +35,17 @@ Since 0.9.0, the package:
 ## What each change needs
 
 - **Updating `@nicknisi/pi-subagents`:**
-  1. Set the new version, exact, in `packages/subagents/package.json` and run
-     `npm install` at the repository root. It stays exact because that is
-     the version the wrapper is tested against.
+  1. Set the new version, exact, in `packages/subagents/package.json`, and
+     the `@nicknisi/pi-shared` version it depends on, exact, in
+     `packages/subagent-telemetry/package.json`. Then run `npm install` at
+     the repository root. They stay exact because those are the versions the
+     extensions are tested against, and they match so that npm installs one
+     copy of pi-shared.
   2. Read the package's `CHANGELOG.md`, and `@nicknisi/pi-shared`'s if its
      version changed too, for every release since the old version. Look for
-     changes to the three behaviours above, and for any new way for a task
-     or profile to set a child's extensions. If you find one, stop and tell
+     changes to the three behaviours above, for any new way for a task
+     or profile to set a child's extensions, and for any new way to start a
+     child with the parent's conversation. If you find one, stop and tell
      the user before going on.
   3. Run `moon run subagents:check`. It fails if `SubagentsOptions` no
      longer has `extensionPaths`.
@@ -69,6 +73,9 @@ Since 0.9.0, the package:
 - Don't let the model choose the extension list: no `dispatch` parameter and
   no profile field for it. The parent model could then leave the guardrails
   out.
+- Keep each child's context clean: its task carries everything it needs.
+  `packages/subagents/src/clean-context.ts` takes the package's `fork` option
+  away for this reason; ask the user before offering it.
 - Don't add `automode-router` to the subagents' list.
 - Don't lower `EXTENSION_PATHS_VERSION` or remove the version check in
   the wrapper to get past a failure. Older versions of the package ignore
@@ -86,7 +93,8 @@ calls and starts no subagents:
 node .agents/skills/pi-subagents-maintenance/scripts/check-dispatch-text.mjs
 ```
 
-It exits 0 when every passage matched and was rewritten, and 1 otherwise.
+It exits 0 when every passage matched and was rewritten and the `fork` option
+is hidden, and 1 otherwise.
 For each passage it reports as missing, find the package's new wording in
 the entry the wrapper imports, `@nicknisi/pi-subagents`'s `dist/index.js`,
 and update that `from`, and its `to` if the meaning changed. Then read the package's whole `dispatch`
