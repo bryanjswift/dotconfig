@@ -10,8 +10,8 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "patch-package": "8.0.1",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }
