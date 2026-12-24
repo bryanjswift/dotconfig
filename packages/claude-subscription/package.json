@@ -4,7 +4,7 @@
   "type": "module",
   "dependencies": {
     "@dotconfig/shared": "*",
-    "pi-claude-subscription": "0.2.4"
+    "pi-claude-subscription": "0.2.5"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
