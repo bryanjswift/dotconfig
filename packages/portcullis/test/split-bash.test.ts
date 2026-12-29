@@ -109,6 +109,81 @@ test('scalar assignments expand tildes after colons but not filename patterns', 
   assert.deepEqual(verdict, {type: 'pass', via: 'match'});
 });
 
+test('distinguishes a conditional test before pwd from pwd alone', () => {
+  const simple = splitBash('pwd');
+  const conditional = splitBash('[[ -r .env ]] && pwd');
+  assert.ok(simple.type === 'parts' && conditional.type === 'parts');
+  assert.deepEqual(conditional.parts, simple.parts);
+  assert.deepEqual(simple.constructs, new Set());
+  assert.deepEqual(conditional.constructs, new Set(['double-bracket', '&&']));
+});
+
+test('a subshell keeps its construct name when it owns a redirect', () => {
+  const plain = splitBash('(pwd)');
+  const redirected = splitBash('(pwd) > log');
+  assert.ok(plain.type === 'parts' && redirected.type === 'parts');
+  assert.deepEqual(plain.constructs, new Set(['subshell']));
+  assert.deepEqual(redirected.constructs, plain.constructs);
+  assert.deepEqual(redirected.parts, [
+    {
+      type: 'construct',
+      kind: 'subshell',
+      redirections: [redirect('>', 'log')],
+      parts: plain.parts,
+    },
+  ]);
+});
+
+test('only pipeline negation adds a construct beyond the conditional test', () => {
+  const conditional = splitBash('[[ ! -r .env ]]');
+  const pipeline = splitBash('! [[ -r .env ]]');
+  assert.ok(conditional.type === 'parts' && pipeline.type === 'parts');
+  assert.deepEqual(conditional.constructs, new Set(['double-bracket']));
+  assert.deepEqual(
+    pipeline.constructs,
+    new Set(['double-bracket', 'negation']),
+  );
+});
+
+test('keeps pipeline operators, prefixes and background execution distinct', () => {
+  const split = splitBash('time -p ! cat x |& head | wc -l &');
+  assert.ok(split.type === 'parts');
+  assert.deepEqual(
+    split.constructs,
+    new Set(['time', 'negation', '|&', '|', 'background']),
+  );
+});
+
+test('records control flow even when only the commands appear in the parts', () => {
+  const split = splitBash(
+    '(pwd) || if true; then for x in a; do case $x in a) pwd;; esac; done; fi',
+  );
+  assert.ok(split.type === 'parts');
+  assert.deepEqual(
+    split.constructs,
+    new Set(['subshell', '||', 'if', 'loop', 'case']),
+  );
+});
+
+test('records constructs inside definitions, coprocesses and substitutions', () => {
+  const split = splitBash(
+    'f() { pwd; }; coproc NAME { cat <(f) "$( (( n++ )) )"; }',
+  );
+  assert.ok(split.type === 'parts');
+  assert.deepEqual(
+    split.constructs,
+    new Set([
+      'sequence',
+      'function',
+      'group',
+      'coproc',
+      'process-substitution',
+      'command-substitution',
+      'double-paren',
+    ]),
+  );
+});
+
 test('accepts an extended pattern on the right of a conditional match', () => {
   assert.equal(splitBash('[[ x == @(x|y) ]] && pwd').type, 'parts');
 });

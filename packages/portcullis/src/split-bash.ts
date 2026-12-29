@@ -1,8 +1,8 @@
-import {assertNever} from '@dotconfig/shared/assert-never';
 import {
   type Redirection as BashRedirection,
   type CompoundCommand,
   forEachChild,
+  type PipelinePrefix,
   parse,
   type SyntaxNode,
 } from 'unbash';
@@ -14,29 +14,90 @@ import type {
   SplitCall,
 } from './split-call.ts';
 
-/** The compound command that owns a list of redirections. */
-function constructKind(command: CompoundCommand): ConstructKind {
-  switch (command.type) {
-    case 'BraceGroup':
-      return 'group';
-    case 'Subshell':
-      return 'subshell';
-    case 'For':
-    case 'Select':
-    case 'ArithmeticFor':
-    case 'While':
-      return 'loop';
-    case 'If':
-      return 'if';
-    case 'Case':
-      return 'case';
-    case 'ArithmeticCommand':
-      return 'double-paren';
-    case 'TestCommand':
-      return 'double-bracket';
+/**
+ * Bash syntax the evaluator needs to account for beyond the parts alone.
+ * `negation` is a pipeline prefix. A `!` inside `[[ … ]]` belongs to the test.
+ */
+export type BashConstruct =
+  | ConstructKind
+  | '&&'
+  | '||'
+  | '|'
+  | '|&'
+  | 'sequence'
+  | 'background'
+  | 'time'
+  | 'negation'
+  | 'coproc'
+  | 'command-substitution'
+  | 'process-substitution';
+
+/** A split with the syntax present anywhere in the call, or a whole-call error. */
+export type BashSplit =
+  | Extract<SplitCall, {type: 'error'}>
+  | (Extract<SplitCall, {type: 'parts'}> & {
+      /** Kinds present, not their order, count or nesting. Includes redirected constructs. */
+      constructs: ReadonlySet<BashConstruct>;
+    });
+
+/** Record syntax the parts alone can't distinguish, including in nested scripts. */
+function recordSyntax(node: SyntaxNode, constructs: Set<BashConstruct>): void {
+  switch (node.type) {
+    case 'Script':
+    case 'CompoundList':
+      if (node.commands.length > 1) constructs.add('sequence');
+      break;
+    case 'Function':
+      constructs.add('function');
+      break;
+    case 'Coproc':
+      constructs.add('coproc');
+      break;
+    case 'CommandExpansion':
+    case 'ArithmeticCommandExpansion':
+      constructs.add('command-substitution');
+      break;
+    case 'ProcessSubstitution':
+      constructs.add('process-substitution');
+      break;
+    case 'Pipeline':
+    case 'AndOr':
+      for (const operator of node.operators) constructs.add(operator);
+      if (node.type === 'Pipeline') {
+        for (const prefix of node.prefixes) {
+          constructs.add(PIPELINE_PREFIXES[prefix.type]);
+        }
+      }
+      break;
+    case 'Statement':
+      if (node.background) constructs.add('background');
+      break;
     default:
-      return assertNever(command);
+      if (isCompound(node)) constructs.add(COMPOUND_KINDS[node.type]);
   }
+}
+
+const PIPELINE_PREFIXES: Record<PipelinePrefix['type'], BashConstruct> = {
+  Time: 'time',
+  Negation: 'negation',
+};
+
+/** Use the same names whether or not the construct owns a redirection. */
+const COMPOUND_KINDS: Record<CompoundCommand['type'], ConstructKind> = {
+  BraceGroup: 'group',
+  Subshell: 'subshell',
+  For: 'loop',
+  Select: 'loop',
+  ArithmeticFor: 'loop',
+  While: 'loop',
+  If: 'if',
+  Case: 'case',
+  ArithmeticCommand: 'double-paren',
+  TestCommand: 'double-bracket',
+};
+
+function isCompound(node: SyntaxNode): node is CompoundCommand {
+  return Object.hasOwn(COMPOUND_KINDS, node.type);
 }
 
 /** Preserve explicit descriptors. A missing target means a recovery tree. */
@@ -80,8 +141,9 @@ type Pending = {
  * reliable, even for valid syntax such as a prompt built from assignments.
  * Leave literal script arguments intact and judgments to the caller.
  */
-export function splitBash(source: string): SplitCall {
+export function splitBash(source: string): BashSplit {
   const parts: Part[] = [];
+  const constructs = new Set<BashConstruct>();
   const pending: Pending[] = [
     {node: parse(source), base: 0, parts, pattern: false},
   ];
@@ -90,6 +152,7 @@ export function splitBash(source: string): SplitCall {
   let expandsPrompt = false;
   for (let item = pending.pop(); item; item = pending.pop()) {
     const {node, parent, base} = item;
+    recordSyntax(node, constructs);
     const pos = base + node.pos;
     let enclosedParts = item.parts;
     switch (node.type) {
@@ -150,7 +213,7 @@ export function splitBash(source: string): SplitCall {
           kind:
             parent?.type === 'Function'
               ? 'function'
-              : constructKind(node.command),
+              : COMPOUND_KINDS[node.command.type],
           redirections: [first, ...rest],
           parts: enclosedParts,
         };
@@ -187,5 +250,5 @@ export function splitBash(source: string): SplitCall {
   // A heredoc body follows the rest of the line, not its redirection.
   found.sort((a, b) => a.pos - b.pos);
   for (const {part, destination} of found) destination.push(part);
-  return {type: 'parts', parts};
+  return {type: 'parts', parts, constructs};
 }
