@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@dotconfig/shared": "*"
+    "@dotconfig/shared": "*",
+    "unbash": "6.0.6"
   }
 }
