@@ -6,8 +6,9 @@ disable-model-invocation: true
 ---
 
 Specify a ticket: answer the questions about its implementation that need
-the user's judgement before work can start. A handoff packet is written from
-this conversation afterward; implementation comes later, outside this skill.
+the user's judgement before work can start. A handoff packet and a review
+spec can be written from this conversation afterward; implementation comes
+later, outside this skill.
 
 ## 1. Identify the ticket
 
@@ -54,7 +55,8 @@ and where (the ticket, other tickets, `GLOSSARY.md`, ADRs), and wait for
 their go-ahead. If their confirmation already says what to record, that is
 the go-ahead.
 
-## 5. Suggest the handoff
+## 5. Suggest what to run next
 
 Once the agreed updates are made, suggest they run the `handoff-packet`
-skill with no argument. Writing the packet is theirs to start.
+skill with no argument, then the `write-review-spec` skill if the change will
+be reviewed with `rv.sh`. Both are theirs to start.
