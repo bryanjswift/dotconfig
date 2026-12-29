@@ -83,9 +83,13 @@ as the replacement decision in S15.2.
    counts agree. The owner can trace a surprising result to the original
    call and see which rule or gap explains it.
 5. Identify recurring patterns in the sample and representative sessions
-   worth retaining as replay cases. Record them in `portcullis/replay-cases.md`
-   in the project notes for the owner's review. Explain what each case
-   would help evaluate.
+   worth retaining as replay cases. Include sessions where the user turned
+   off pi-automode, especially after a block. Identify what preceded the
+   switch and, where replay covers those calls, whether the user could
+   have continued with Portcullis enabled. Turning protection off suggests
+   friction; it doesn't establish that a blocked call was safe. Record the
+   cases and what each would help evaluate in `portcullis/replay-cases.md`
+   in the project notes for the owner's review.
 
 Use the report to choose the next rules to implement. No minimum allow
 rate is needed to finish this milestone.
@@ -153,6 +157,9 @@ Detail these with the owner after reviewing both experiments.
    configuration work. Compare each increment against the same sessions.
 5. **Everyday workflows.** Exercise session approvals, subagents, calls
    inside `codemode`, remaining tools, denial feedback and diagnostics.
+   Ask the owner when they felt they had to turn off Portcullis to complete
+   legitimate work. Review the decisions that led up to each occasion and
+   whether a narrower approval would have let the work continue.
 6. **Replacement.** Verify every first-release Must, including the full
    replay and the owner's acceptance threshold (S3.4, S15.1–S15.3), before
    replacing pi-automode.

@@ -23,6 +23,11 @@ rules. It runs `bash` commands in an OS sandbox that limits where they can
 write. It asks the user about what the rules can't settle. A later release
 adds a decision model for some of those calls.
 
+**Keeping protection enabled.** Portcullis aims to let the user complete
+legitimate work without turning protection off. Repeated interruptions
+and unnecessary denials can leave later calls unprotected if they lead
+the user to disable Portcullis.
+
 **Threat model.** The first target is mistakes by a cooperative agent.
 Protection from an agent misled by injected instructions is welcome but
 doesn't drive requirements on its own. A deliberately hostile agent working
