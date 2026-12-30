@@ -10,6 +10,9 @@ later milestone; it isn't a defect. Changing a release requirement still
 needs the owner's decision under the
 [change process](SPEC.md#how-to-read-and-change-this-specification).
 
+For where to use Effect and when to revisit that choice, see
+[ADR 0001](../../docs/adr/0001-portcullis-effect.md).
+
 The evaluator lives in `src/`, its tests in `test/`, and the probe corpus
 and Bash checker in `probes/`. Run `moon run portcullis:test` from the
 repository root. The tests fail any S6.3 probe that `probes/confirmation.json`
