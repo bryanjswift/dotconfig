@@ -225,6 +225,185 @@ test('grep file selectors and explicit search roots can name sensitive sources',
   );
 });
 
+test('empty and comment-only Bash needs no rule coverage or path context', () => {
+  for (const command of ['', ' \t\n', '# cat .env', '  # pwd\n\t# $(env)\n']) {
+    const call = {name: 'bash', input: {command}};
+    assert.deepEqual(evaluateCall(call, PATHS), {
+      decision: {outcome: 'allow', rule: 'S4.1'},
+      gaps: [],
+    });
+  }
+  assert.deepEqual(bash('# notes\ncat .env').decision, SENSITIVE_READ);
+  assert.deepEqual(bash('# notes\n[[ -r file ]]').gaps, [
+    {type: 'coverage', reason: 'double-bracket'},
+  ]);
+  assert.deepEqual(bash('# notes\npwd |').decision, {
+    outcome: 'prompt',
+    rule: 'S6.2',
+    concern: 'unanalyzable',
+  });
+});
+
+const ALLOWED_BASH = {decision: {outcome: 'allow', rule: 'S7.1'}, gaps: []};
+
+test('literal chains check only file operands, including the implicit ls directory', () => {
+  const files = new Set([
+    '/work/project/README.md',
+    '/tmp/two words',
+    '/work/project/.',
+    '/work/project/-notes',
+  ]);
+  const paths: PathContext = {
+    ...PATHS,
+    resolve: (path) =>
+      files.has(path)
+        ? {type: 'resolved', path}
+        : {type: 'unavailable', reason: 'resolution-failed'},
+  };
+  for (const command of [
+    'cat README.md | wc -l',
+    'pwd && ls -la || cat -- -notes',
+    `head -n 3 '/tmp/two words' |& tail -c 4; wc -w README.md`,
+    'pwd -P\ncat - | tail -n+2',
+  ]) {
+    assert.deepEqual(bash(command, paths), ALLOWED_BASH, command);
+  }
+  const withoutCwd = (command: string) =>
+    evaluateCall({name: 'bash', input: {command}}, paths);
+  assert.deepEqual(withoutCwd('pwd | wc -l'), ALLOWED_BASH);
+  assert.deepEqual(withoutCwd('ls -l').gaps, [
+    {type: 'context', reason: 'missing-cwd'},
+  ]);
+});
+
+test('Appendix F sources prompt even when only a count would be printed', () => {
+  for (const source of [
+    'env',
+    'printenv',
+    'printenv EXAMPLE',
+    'export -p',
+    'declare -p',
+    'declare -px',
+    'set',
+    'security find-generic-password -s example',
+    'security find-internet-password',
+  ]) {
+    assert.deepEqual(
+      bash(`${source} | wc -l`),
+      {
+        decision: {outcome: 'prompt', rule: 'S7.5', concern: 'sensitive_data'},
+        gaps: [],
+      },
+      source,
+    );
+  }
+  for (const command of [
+    'set -e',
+    'declare name',
+    'export name',
+    'security help',
+    'env MODE=test pwd',
+  ]) {
+    assert.deepEqual(
+      bash(command).gaps,
+      [{type: 'coverage', reason: 'command'}],
+      command,
+    );
+  }
+});
+
+test('each literal Bash read checks paths, expanding only a bare home prefix', () => {
+  for (const command of [
+    'ls ~/.ssh',
+    'head -n 2 ~/.aws/credentials',
+    'cat .env | wc -l',
+    `tail 'ordinary file' '.env.local'`,
+    'wc -l -- /tmp/.env',
+  ]) {
+    assert.deepEqual(
+      bash(command),
+      {decision: SENSITIVE_READ, gaps: []},
+      command,
+    );
+  }
+  assert.deepEqual(bash(`ls '~/.ssh'`), ALLOWED_BASH);
+  assert.deepEqual(bash('cat ~/notes'), ALLOWED_BASH);
+  const call = {name: 'bash', input: {command: 'ls'}, cwd: '/home/reader/.ssh'};
+  assert.deepEqual(evaluateCall(call, PATHS).decision, SENSITIVE_READ);
+});
+
+test('a home-relative literal suffix uses the quote-removed path', () => {
+  const files = new Set([
+    '/home/reader/.ssh/id_rsa',
+    '/home/reader/My Documents/notes',
+  ]);
+  const paths: PathContext = {
+    ...PATHS,
+    resolve: (path) =>
+      files.has(path)
+        ? {type: 'resolved', path}
+        : {type: 'unavailable', reason: 'resolution-failed'},
+  };
+  assert.deepEqual(bash('cat ~/.ssh/"id_rsa"', paths), {
+    decision: SENSITIVE_READ,
+    gaps: [],
+  });
+  assert.deepEqual(bash('cat ~/My\\ Documents/notes', paths), ALLOWED_BASH);
+  assert.deepEqual(bash('cat ~/.ssh/"$key"', paths).gaps, [
+    {type: 'coverage', reason: 'syntax'},
+  ]);
+});
+
+for (const [command, reason] of [
+  ['cat "$(cat .env)"', 'command-substitution'],
+  ['cat <(cat .env)', 'process-substitution'],
+]) {
+  test(`${reason} retains both coverage gaps when a nested read wins`, () => {
+    assert.deepEqual(bash(command), {
+      decision: SENSITIVE_READ,
+      gaps: [
+        {type: 'coverage', reason},
+        {type: 'coverage', reason: 'syntax'},
+      ],
+    });
+  });
+}
+
+test('valid unhandled syntax is a coverage gap, not a parser failure or an allowance', () => {
+  for (const [command, reason] of [
+    ['[[ -r .env ]] && pwd', 'double-bracket'],
+    ['(( 1 ))', 'double-paren'],
+    ['{ pwd; }', 'group'],
+    ['(pwd)', 'subshell'],
+    ['pwd &', 'background'],
+    ['time pwd', 'time'],
+    ['! pwd', 'negation'],
+    ['coproc pwd', 'coproc'],
+    ['cat "$(pwd)"', 'command-substitution'],
+    ['cat <(pwd)', 'process-substitution'],
+    ['git status', 'git'],
+    ['command pwd', 'command'],
+    ['bash -c pwd', 'command'],
+    ['cat "$file"', 'syntax'],
+    ['wc --files0-from=list', 'option'],
+  ]) {
+    const result = bash(command);
+    assert.deepEqual(
+      result.decision,
+      {outcome: 'prompt', gap: {type: 'coverage', reason}},
+      command,
+    );
+  }
+  assert.deepEqual(bash('pwd |'), {
+    decision: {outcome: 'prompt', rule: 'S6.2', concern: 'unanalyzable'},
+    gaps: [],
+  });
+  const write = {name: 'write', input: {path: '.env'}};
+  assert.deepEqual(evaluateCall(write, PATHS).gaps, [
+    {type: 'coverage', reason: 'tool'},
+  ]);
+});
+
 test('an assignment prefix adds a coverage gap to an allowed command', () => {
   const gap = {type: 'coverage', reason: 'syntax'};
   assert.deepEqual(bash('x=1 cat'), {

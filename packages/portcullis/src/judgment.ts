@@ -1,3 +1,5 @@
+import type {UnsupportedConstruct} from './judge-bash.ts';
+
 /** Reasons replay couldn't follow a path, grouped without exposing input. */
 export type ResolutionFailure =
   'permission-denied' | 'symlink-loop' | 'resolution-failed';
@@ -7,7 +9,13 @@ export type Gap =
   | {
       type: 'coverage';
       /** The part no implemented rule handles. */
-      reason: 'git' | 'command' | 'tool' | 'syntax';
+      reason:
+        | 'git'
+        | 'command'
+        | 'tool'
+        | 'syntax'
+        | 'option'
+        | UnsupportedConstruct;
     }
   | {
       type: 'context';
@@ -36,8 +44,8 @@ const CONCERNS = [
 export type Judgment =
   | {
       outcome: 'allow';
-      /** The rule permitting this part. */
-      rule: 'S7.1' | 'S7.7';
+      /** The rule permitting this part, or S4.1 for a call with no parts. */
+      rule: 'S4.1' | 'S7.1' | 'S7.7';
     }
   | {
       outcome: 'prompt';

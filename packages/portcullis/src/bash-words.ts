@@ -2,12 +2,25 @@ import {assertNever} from '@dotconfig/shared/assert-never';
 import type * as Bash from 'unbash';
 import type {Assignment, Rewrite, Word} from './split-call.ts';
 
-/** Keep a value only if bash won't rewrite it when the command runs. */
+/** Keep literal text after quote removal, even after a bare home prefix. */
 function word(text: string, value: string, rewrites: Set<Rewrite>): Word {
   const [first, ...rest] = rewrites;
-  return first === undefined
-    ? {type: 'literal', value}
-    : {type: 'dynamic', text, rewrites: [first, ...rest]};
+  if (first === undefined) {
+    return {type: 'literal', value};
+  } else if (
+    first === 'tilde' &&
+    rest.length === 0 &&
+    (text === '~' || text.startsWith('~/'))
+  ) {
+    return {
+      type: 'dynamic',
+      text,
+      rewrites: [first],
+      homeSuffix: value.slice(1),
+    };
+  } else {
+    return {type: 'dynamic', text, rewrites: [first, ...rest]};
+  }
 }
 
 /**

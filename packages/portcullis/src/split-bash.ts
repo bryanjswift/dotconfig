@@ -36,6 +36,8 @@ export type BashConstruct =
 export type BashSplit =
   | Extract<SplitCall, {type: 'error'}>
   | (Extract<SplitCall, {type: 'parts'}> & {
+      /** The parser found no statements, not just no simple command parts. */
+      empty: boolean;
       /** Kinds present, not their order, count or nesting. Includes redirected constructs. */
       constructs: ReadonlySet<BashConstruct>;
     });
@@ -144,9 +146,8 @@ type Pending = {
 export function splitBash(source: string): BashSplit {
   const parts: Part[] = [];
   const constructs = new Set<BashConstruct>();
-  const pending: Pending[] = [
-    {node: parse(source), base: 0, parts, pattern: false},
-  ];
+  const script = parse(source);
+  const pending: Pending[] = [{node: script, base: 0, parts, pattern: false}];
   const found = [];
   let maySetPromptValue = false;
   let expandsPrompt = false;
@@ -250,5 +251,10 @@ export function splitBash(source: string): BashSplit {
   // A heredoc body follows the rest of the line, not its redirection.
   found.sort((a, b) => a.pos - b.pos);
   for (const {part, destination} of found) destination.push(part);
-  return {type: 'parts', parts, constructs};
+  return {
+    type: 'parts',
+    parts,
+    constructs,
+    empty: script.commands.length === 0,
+  };
 }
