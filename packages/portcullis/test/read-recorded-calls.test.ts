@@ -67,6 +67,7 @@ test('a request without a result has a report-safe reference and evaluator input
       {
         reference: {
           file,
+          origin: 'assistant',
           line: 2,
           index: 0,
           toolCallId: 'r1',
@@ -327,6 +328,282 @@ test('only a linear session can use file order for a missing parent link', () =>
         {file: broken, line: 3, reason: 'unmatched-result'},
       ],
     ],
+  );
+});
+
+const CODEMODE = {
+  ...ASSISTANT,
+  message: {
+    role: 'assistant',
+    content: [
+      {
+        type: 'toolCall',
+        id: 'r1',
+        name: 'codemode',
+        arguments: {code: 'throw new Error("private script")'},
+      },
+    ],
+  },
+};
+const NESTED = {
+  id: 'r1/1',
+  name: 'read',
+  arguments: {path: 'private.txt'},
+  status: 'ok',
+};
+
+/** A result that records what the outer tool called, not what its script says. */
+function nestedResult(calls: unknown[], complete: boolean) {
+  return {
+    ...RESULT,
+    message: {
+      ...RESULT.message,
+      toolName: 'codemode',
+      nestedCalls: {calls, complete},
+    },
+  };
+}
+
+test('a complete nested record adds each request, not result or error text', () => {
+  const file = session(
+    'nested.jsonl',
+    HEADER,
+    system('start', null, {cwd: '/branch'}),
+    {...CODEMODE, parentId: 'start'},
+    nestedResult(
+      [
+        NESTED,
+        {
+          id: 'r1/2',
+          name: 'bash',
+          arguments: {command: 'private command'},
+          status: 'error',
+          error: 'private error',
+        },
+      ],
+      true,
+    ),
+  );
+  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  const location = {file, sessionType: 'pi', source: 'assumed'};
+  const nested = {
+    ...location,
+    origin: 'nested',
+    line: 4,
+    outerToolCallId: 'r1',
+  };
+  assert.deepEqual(
+    {references: calls.map((call) => call.reference), gaps},
+    {
+      references: [
+        {...location, origin: 'assistant', line: 3, index: 0, toolCallId: 'r1'},
+        {...nested, index: 0, toolCallId: 'r1/1'},
+        {...nested, index: 1, toolCallId: 'r1/2'},
+      ],
+      gaps: [],
+    },
+  );
+  assert.deepEqual(calls[2].evaluation, {
+    name: 'bash',
+    input: {command: 'private command'},
+    cwd: '/branch',
+  });
+});
+
+test('an empty outer ID is absent from the nested reference', () => {
+  const result = nestedResult([NESTED], true);
+  const file = session('no-outer-id.jsonl', HEADER, {
+    ...result,
+    parentId: null,
+    message: {...result.message, toolCallId: ''},
+  });
+  const {calls} = readRecordedCalls(file, 'pi', home);
+  assert.deepEqual(calls[0].reference, {
+    file,
+    origin: 'nested',
+    sessionType: 'pi',
+    source: 'assumed',
+    line: 2,
+    index: 0,
+    toolCallId: 'r1/1',
+  });
+});
+
+test('even an orphan result retains partial nested requests from any tool', () => {
+  const file = session('partial-nested.jsonl', HEADER, {
+    ...RESULT,
+    parentId: null,
+    message: {
+      ...RESULT.message,
+      toolName: 'batch',
+      nestedCalls: {
+        complete: false,
+        calls: [
+          {id: 'r1/1', name: 'write', status: 'ok', argumentsBytes: 9000},
+          null,
+          {...NESTED, id: 'r1/3', status: 'unfinished'},
+        ],
+      },
+    },
+  });
+  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  assert.deepEqual(
+    {calls: calls.map((call) => call.evaluation), gaps},
+    {
+      calls: [
+        {name: 'write', cwd: '/work'},
+        {name: 'read', input: {path: 'private.txt'}, cwd: '/work'},
+      ],
+      gaps: [
+        {file, line: 2, reason: 'unmatched-result'},
+        {file, line: 2, reason: 'incomplete-nested-record'},
+        {file, line: 2, index: 0, reason: 'missing-input'},
+        {file, line: 2, index: 1, reason: 'invalid-entry'},
+      ],
+    },
+  );
+});
+
+test('a named result finds codemode among repeated IDs before falling back', () => {
+  const file = session(
+    'mixed.jsonl',
+    HEADER,
+    {
+      ...ASSISTANT,
+      message: {
+        role: 'assistant',
+        content: [
+          REQUEST,
+          {type: 'toolCall', id: 'r1', arguments: {}},
+          ...CODEMODE.message.content,
+        ],
+      },
+    },
+    nestedResult([NESTED], true),
+    {
+      ...RESULT,
+      id: 'fallback',
+      parentId: 'result',
+      message: {...RESULT.message, toolName: 'bash'},
+    },
+  );
+  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  assert.deepEqual(
+    {count: calls.length, gaps},
+    {count: 4, gaps: [{file, line: 2, index: 1, reason: 'missing-name'}]},
+  );
+});
+
+test('a tool invocation in script text is not a recorded call', () => {
+  const file = session('script.jsonl', HEADER, {
+    ...ASSISTANT,
+    message: {
+      role: 'assistant',
+      content: [
+        {
+          type: 'toolCall',
+          id: 'script',
+          name: 'codemode',
+          arguments: {code: 'return await tools.read({path: "note.txt"});'},
+        },
+      ],
+    },
+  });
+  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  assert.deepEqual(
+    {tools: calls.map(({evaluation}) => evaluation.name), gaps},
+    {
+      tools: ['codemode'],
+      gaps: [{file, line: 2, index: 0, reason: 'inner-calls-not-visible'}],
+    },
+  );
+});
+
+test('codemode visibility follows the occurrence, not the ID or script', () => {
+  const file = session(
+    'visibility.jsonl',
+    HEADER,
+    CODEMODE,
+    {...RESULT, message: {...RESULT.message, toolName: 'codemode'}},
+    {...CODEMODE, id: 'unanswered', parentId: 'result'},
+    {...CODEMODE, id: 'visible', parentId: 'unanswered'},
+    {...nestedResult([NESTED], false), id: 'partial', parentId: 'visible'},
+  );
+  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  assert.deepEqual(
+    {count: calls.length, gaps},
+    {
+      count: 4,
+      gaps: [
+        {file, line: 6, reason: 'incomplete-nested-record'},
+        {file, line: 2, index: 0, reason: 'inner-calls-not-visible'},
+        {file, line: 4, index: 0, reason: 'inner-calls-not-visible'},
+      ],
+    },
+  );
+});
+
+test('either a nonempty ID or name identifies an otherwise damaged nested request', () => {
+  const file = session(
+    'identities.jsonl',
+    HEADER,
+    CODEMODE,
+    nestedResult(
+      [
+        {id: '', name: '', arguments: {}},
+        {id: '', name: 'read', arguments: {}},
+        {id: 'r1/1', name: '', arguments: {}},
+      ],
+      false,
+    ),
+  );
+  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  assert.deepEqual(
+    {indices: calls.map(({reference}) => reference.index), gaps},
+    {
+      indices: [0, 1, 2],
+      gaps: [
+        {file, line: 3, reason: 'incomplete-nested-record'},
+        {file, line: 3, index: 0, reason: 'invalid-entry'},
+        {file, line: 3, index: 1, reason: 'missing-tool-call-id'},
+        {file, line: 3, index: 2, reason: 'missing-name'},
+      ],
+    },
+  );
+});
+
+test('damaged nested data cannot establish visibility or add phantom calls', () => {
+  const file = session(
+    'damaged-nested.jsonl',
+    HEADER,
+    CODEMODE,
+    {
+      ...RESULT,
+      message: {
+        ...RESULT.message,
+        toolName: 'codemode',
+        nestedCalls: {complete: false, calls: 'private input'},
+      },
+    },
+    {...CODEMODE, id: 'second', parentId: 'result'},
+    {
+      ...nestedResult([{error: 'private input'}, NESTED], false),
+      id: 'second-result',
+      parentId: 'second',
+    },
+  );
+  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  assert.deepEqual(
+    {count: calls.length, gaps},
+    {
+      count: 3,
+      gaps: [
+        {file, line: 3, reason: 'invalid-nested-record'},
+        {file, line: 5, reason: 'incomplete-nested-record'},
+        {file, line: 5, index: 0, reason: 'invalid-entry'},
+        {file, line: 2, index: 0, reason: 'inner-calls-not-visible'},
+      ],
+    },
   );
 });
 

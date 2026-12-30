@@ -8,6 +8,7 @@ import {
 } from 'node:fs';
 import {homedir} from 'node:os';
 import {isAbsolute, resolve, sep} from 'node:path';
+import {isRecord} from '@dotconfig/shared/is-record';
 
 /** Which process owns a session. */
 export type SessionType = 'pi' | 'subagent';
@@ -22,17 +23,27 @@ type Session = {
   source: 'storage' | 'assumed';
 };
 
+/** Which array the reference indexes: assistant content or nestedCalls.calls. */
+type CallOrigin =
+  | {origin: 'assistant'}
+  | {
+      origin: 'nested';
+      /** ID on the enclosing result, absent when missing or unreadable. */
+      outerToolCallId?: string;
+    };
+
 /** One occurrence, with evaluator-only data separate from the report reference. */
 export type RecordedCall = {
   /** Identifies a request without copying its input. */
-  reference: Session & {
-    /** One-based JSONL line number. */
-    line: number;
-    /** Zero-based position in the message's content. */
-    index: number;
-    /** The request ID, absent if unreadable and not necessarily unique. */
-    toolCallId?: string;
-  };
+  reference: Session &
+    CallOrigin & {
+      /** One-based JSONL line number. */
+      line: number;
+      /** Zero-based position in the array indicated by origin. */
+      index: number;
+      /** The request ID, absent if unreadable and not necessarily unique. */
+      toolCallId?: string;
+    };
   /** Never include these values in a report. */
   evaluation: {
     /** Requested tool, absent if unreadable. */
@@ -70,10 +81,6 @@ function sessionAt(
   }
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /** Location within one session, independent of the decoded data. */
 type Location = {
   /** Absolute session file name. */
@@ -105,12 +112,15 @@ export type SessionGap =
         | 'missing-name'
         | 'missing-input'
         | 'unmatched-result'
+        | 'invalid-nested-record'
+        | 'incomplete-nested-record'
+        | 'inner-calls-not-visible'
         | DirectoryGap;
     });
 
-/** All requests and gaps in the selection, in file and record order. */
+/** All requests and gaps in the selection. */
 export type Recording = {
-  /** Occurrences to evaluate. */
+  /** Occurrences to evaluate, in file and record order. */
   calls: RecordedCall[];
   /** Problems to account for alongside the calls. */
   gaps: SessionGap[];
@@ -216,20 +226,18 @@ function isNonEmptyString(value: unknown): value is string {
 /** Keep even a damaged request, accounting for each missing field at its position. */
 function recordRequest(
   recording: Recording,
-  session: Session,
-  line: number,
-  index: number,
+  reference: RecordedCall['reference'],
   request: Record<string, unknown>,
   cwd: Directory,
 ): RecordedCall {
-  const at = {file: session.file, line, index};
-  const reference: RecordedCall['reference'] = {...session, line, index};
+  const {file, line, index} = reference;
+  const at = {file, line, index};
   const evaluation: RecordedCall['evaluation'] = {};
   if (isNonEmptyString(request.id)) reference.toolCallId = request.id;
   else recording.gaps.push({...at, reason: 'missing-tool-call-id'});
   if (isNonEmptyString(request.name)) evaluation.name = request.name;
   else recording.gaps.push({...at, reason: 'missing-name'});
-  if (isObject(request.arguments)) evaluation.input = request.arguments;
+  if (isRecord(request.arguments)) evaluation.input = request.arguments;
   else recording.gaps.push({...at, reason: 'missing-input'});
   if ('path' in cwd) evaluation.cwd = cwd.path;
   else recording.gaps.push({...at, reason: cwd.reason});
@@ -312,6 +320,61 @@ function directorySection(value: unknown): Directory {
   return recordedDirectory(tagged ? tagged[1] : value);
 }
 
+/** Recognize pi's NestedCallRecorder shape even after both identity fields are lost. */
+function hasNestedRequestEvidence(request: Record<string, unknown>): boolean {
+  const {id, name} = request;
+  if (isNonEmptyString(id) || isNonEmptyString(name)) return true;
+  const {status, argumentsBytes} = request;
+  const omitted =
+    typeof argumentsBytes === 'number' &&
+    Number.isSafeInteger(argumentsBytes) &&
+    argumentsBytes > 0;
+  return (
+    (status === 'ok' || status === 'error' || status === 'unfinished') &&
+    (isRecord(request.arguments) || omitted)
+  );
+}
+
+/**
+ * Return whether a nested record is visible, even if incomplete. pi's
+ * NestedCallRecorder flattens all depths onto the outer tool result.
+ */
+function recordNestedCalls(
+  recording: Recording,
+  session: Session,
+  line: number,
+  message: Record<string, unknown>,
+  cwd: Directory,
+): boolean {
+  const nested = message.nestedCalls;
+  if (nested === undefined) return false;
+  const at = {file: session.file, line};
+  if (!isRecord(nested) || !Array.isArray(nested.calls)) {
+    recording.gaps.push({...at, reason: 'invalid-nested-record'});
+    return false;
+  }
+  if (nested.complete !== true) {
+    recording.gaps.push({...at, reason: 'incomplete-nested-record'});
+  }
+  for (const [index, request] of nested.calls.entries()) {
+    if (!isRecord(request) || !hasNestedRequestEvidence(request)) {
+      recording.gaps.push({...at, index, reason: 'invalid-entry'});
+      continue;
+    }
+    const reference: RecordedCall['reference'] = {
+      ...session,
+      origin: 'nested',
+      line,
+      index,
+    };
+    if (isNonEmptyString(message.toolCallId)) {
+      reference.outerToolCallId = message.toolCallId;
+    }
+    recordRequest(recording, reference, request, cwd);
+  }
+  return true;
+}
+
 /** Append requests from a single session without consulting the filesystem. */
 function decodeSession(
   file: string,
@@ -324,6 +387,7 @@ function decodeSession(
   const {gaps} = recording;
   let root: EntryState = {cwd: {reason: 'missing-cwd'}, requests: []};
   const entries = new Map<string, EntryState>();
+  const unseen = new Set<RecordedCall>();
   let previous = root;
   let linear = false;
   let start = 0;
@@ -348,7 +412,7 @@ function decodeSession(
       gaps.push({...at, reason: 'invalid-json'});
       continue;
     }
-    if (!isObject(entry) || typeof entry.type !== 'string') {
+    if (!isRecord(entry) || typeof entry.type !== 'string') {
       gaps.push({...at, reason: 'invalid-entry'});
       continue;
     }
@@ -370,53 +434,74 @@ function decodeSession(
     } else {
       parent = undefined;
     }
-    const branch: EntryState = {
+    const state: EntryState = {
       parent,
       cwd: parent?.cwd ?? {reason: 'missing-parent'},
       requests: [],
     };
-    previous = branch;
-    if (typeof entry.id === 'string') entries.set(entry.id, branch);
+    previous = state;
+    if (typeof entry.id === 'string') entries.set(entry.id, state);
     const system =
       entry.type === 'compaction' ? entry.systemMessage : entry.message;
     if (
       (entry.type === 'message' || entry.type === 'compaction') &&
-      isObject(system) &&
+      isRecord(system) &&
       system.role === 'system' &&
-      isObject(system.sections) &&
+      isRecord(system.sections) &&
       'cwd' in system.sections
     ) {
-      branch.cwd = directorySection(system.sections.cwd);
+      state.cwd = directorySection(system.sections.cwd);
     }
     if (entry.type !== 'message') continue;
     const message = entry.message;
-    if (!isObject(message) || typeof message.role !== 'string') {
+    if (!isRecord(message) || typeof message.role !== 'string') {
       gaps.push({...at, reason: 'invalid-entry'});
       continue;
     }
-    if (message.role === 'toolResult') {
-      branch.answered = matchResult(parent, message);
-      if (!branch.answered) gaps.push({...at, reason: 'unmatched-result'});
-    }
-    if (message.role !== 'assistant') continue;
-    if (!Array.isArray(message.content)) {
-      gaps.push({...at, reason: 'invalid-entry'});
-      continue;
-    }
-    for (const [index, request] of message.content.entries()) {
-      if (!isObject(request) || typeof request.type !== 'string') {
-        gaps.push({...at, index, reason: 'invalid-entry'});
-      } else if (request.type === 'toolCall') {
-        const call = recordRequest(
+    switch (message.role) {
+      case 'toolResult': {
+        state.answered = matchResult(parent, message);
+        if (!state.answered) gaps.push({...at, reason: 'unmatched-result'});
+        const visible = recordNestedCalls(
           recording,
           session,
           at.line,
-          index,
-          request,
-          branch.cwd,
+          message,
+          state.cwd,
         );
-        branch.requests.push(call);
+        if (visible && state.answered) unseen.delete(state.answered);
+        break;
       }
+      case 'assistant':
+        if (!Array.isArray(message.content)) {
+          gaps.push({...at, reason: 'invalid-entry'});
+          break;
+        }
+        for (const [index, request] of message.content.entries()) {
+          if (!isRecord(request) || typeof request.type !== 'string') {
+            gaps.push({...at, index, reason: 'invalid-entry'});
+          } else if (request.type === 'toolCall') {
+            const call = recordRequest(
+              recording,
+              {...session, origin: 'assistant', line: at.line, index},
+              request,
+              state.cwd,
+            );
+            state.requests.push(call);
+            if (call.evaluation.name === 'codemode') unseen.add(call);
+          } else {
+            // Text, thinking and other content blocks are not requests.
+          }
+        }
+        break;
+      default:
+        break;
     }
+  }
+  // An absent result tells us no more about inner calls than an older result
+  // without nestedCalls. Neither establishes a count.
+  for (const {reference} of unseen) {
+    const {file, line, index} = reference;
+    gaps.push({file, line, index, reason: 'inner-calls-not-visible'});
   }
 }
