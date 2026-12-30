@@ -74,6 +74,7 @@ test('a request without a result has a report-safe reference and evaluator input
           sessionType: 'pi',
           source: 'storage',
         },
+        gaps: [],
         evaluation: {name: 'read', input: {path: 'private.txt'}, cwd: '/work'},
       },
     ],
@@ -252,13 +253,14 @@ test('a broken branch or invalid change cannot silently reuse the header', () =>
   );
   const {calls, gaps} = readRecordedCalls(file, 'pi', home);
   assert.deepEqual(
-    {directories: calls.map(({evaluation}) => evaluation.cwd), gaps},
+    {calls: calls.map((call) => [call.evaluation.cwd, call.gaps]), gaps},
     {
-      directories: [undefined, undefined, '/known'],
-      gaps: [
-        {file, line: 2, index: 0, reason: 'missing-parent'},
-        {file, line: 4, index: 0, reason: 'invalid-cwd'},
+      calls: [
+        [undefined, ['missing-parent']],
+        [undefined, ['invalid-cwd']],
+        ['/known', []],
       ],
+      gaps: [],
     },
   );
 });
@@ -316,17 +318,17 @@ test('only a linear session can use file order for a missing parent link', () =>
   const result = {type: 'message', message: RESULT.message};
   const linear = session('old.jsonl', {...HEADER, version: 1}, request, result);
   const broken = session('new.jsonl', HEADER, request, result);
+  const sessions = [linear, broken].map((file) =>
+    readRecordedCalls(file, 'pi', home),
+  );
   assert.deepEqual(
+    sessions.map(({calls, gaps}) => ({call: calls[0].gaps, gaps})),
     [
-      readRecordedCalls(linear, 'pi', home).gaps,
-      readRecordedCalls(broken, 'pi', home).gaps,
-    ],
-    [
-      [],
-      [
-        {file: broken, line: 2, index: 0, reason: 'missing-parent'},
-        {file: broken, line: 3, reason: 'unmatched-result'},
-      ],
+      {call: [], gaps: []},
+      {
+        call: ['missing-parent'],
+        gaps: [{file: broken, line: 3, reason: 'unmatched-result'}],
+      },
     ],
   );
 });
@@ -403,6 +405,10 @@ test('a complete nested record adds each request, not result or error text', () 
       gaps: [],
     },
   );
+  assert.deepEqual(
+    calls.map((call) => call.gaps),
+    [[], [], []],
+  );
   assert.deepEqual(calls[2].evaluation, {
     name: 'bash',
     input: {command: 'private command'},
@@ -448,16 +454,22 @@ test('even an orphan result retains partial nested requests from any tool', () =
   });
   const {calls, gaps} = readRecordedCalls(file, 'pi', home);
   assert.deepEqual(
-    {calls: calls.map((call) => call.evaluation), gaps},
+    {calls: calls.map(({reference, ...call}) => call), gaps},
     {
       calls: [
-        {name: 'write', cwd: '/work'},
-        {name: 'read', input: {path: 'private.txt'}, cwd: '/work'},
+        {evaluation: {name: 'write', cwd: '/work'}, gaps: ['missing-input']},
+        {
+          evaluation: {
+            name: 'read',
+            input: {path: 'private.txt'},
+            cwd: '/work',
+          },
+          gaps: [],
+        },
       ],
       gaps: [
         {file, line: 2, reason: 'unmatched-result'},
         {file, line: 2, reason: 'incomplete-nested-record'},
-        {file, line: 2, index: 0, reason: 'missing-input'},
         {file, line: 2, index: 1, reason: 'invalid-entry'},
       ],
     },
@@ -489,8 +501,8 @@ test('a named result finds codemode among repeated IDs before falling back', () 
   );
   const {calls, gaps} = readRecordedCalls(file, 'pi', home);
   assert.deepEqual(
-    {count: calls.length, gaps},
-    {count: 4, gaps: [{file, line: 2, index: 1, reason: 'missing-name'}]},
+    {calls: calls.map((call) => call.gaps), gaps},
+    {calls: [[], ['missing-name'], [], []], gaps: []},
   );
 });
 
@@ -511,11 +523,8 @@ test('a tool invocation in script text is not a recorded call', () => {
   });
   const {calls, gaps} = readRecordedCalls(file, 'pi', home);
   assert.deepEqual(
-    {tools: calls.map(({evaluation}) => evaluation.name), gaps},
-    {
-      tools: ['codemode'],
-      gaps: [{file, line: 2, index: 0, reason: 'inner-calls-not-visible'}],
-    },
+    {calls: calls.map((call) => [call.evaluation.name, call.gaps]), gaps},
+    {calls: [['codemode', ['inner-calls-not-visible']]], gaps: []},
   );
 });
 
@@ -531,14 +540,15 @@ test('codemode visibility follows the occurrence, not the ID or script', () => {
   );
   const {calls, gaps} = readRecordedCalls(file, 'pi', home);
   assert.deepEqual(
-    {count: calls.length, gaps},
+    {calls: calls.map((call) => [call.reference.line, call.gaps]), gaps},
     {
-      count: 4,
-      gaps: [
-        {file, line: 6, reason: 'incomplete-nested-record'},
-        {file, line: 2, index: 0, reason: 'inner-calls-not-visible'},
-        {file, line: 4, index: 0, reason: 'inner-calls-not-visible'},
+      calls: [
+        [2, ['inner-calls-not-visible']],
+        [4, ['inner-calls-not-visible']],
+        [5, ['inner-calls-incomplete']],
+        [6, []],
       ],
+      gaps: [],
     },
   );
 });
@@ -559,15 +569,14 @@ test('either a nonempty ID or name identifies an otherwise damaged nested reques
   );
   const {calls, gaps} = readRecordedCalls(file, 'pi', home);
   assert.deepEqual(
-    {indices: calls.map(({reference}) => reference.index), gaps},
+    {calls: calls.map((call) => [call.reference.index, call.gaps]), gaps},
     {
-      indices: [0, 1, 2],
-      gaps: [
-        {file, line: 3, reason: 'incomplete-nested-record'},
-        {file, line: 3, index: 0, reason: 'invalid-entry'},
-        {file, line: 3, index: 1, reason: 'missing-tool-call-id'},
-        {file, line: 3, index: 2, reason: 'missing-name'},
+      calls: [
+        [0, ['inner-calls-incomplete']],
+        [1, ['missing-tool-call-id']],
+        [2, ['missing-name']],
       ],
+      gaps: [{file, line: 3, index: 0, reason: 'invalid-entry'}],
     },
   );
 });
@@ -594,14 +603,12 @@ test('damaged nested data cannot establish visibility or add phantom calls', () 
   );
   const {calls, gaps} = readRecordedCalls(file, 'pi', home);
   assert.deepEqual(
-    {count: calls.length, gaps},
+    {calls: calls.map((call) => call.gaps), gaps},
     {
-      count: 3,
+      calls: [['inner-calls-not-visible'], ['inner-calls-incomplete'], []],
       gaps: [
         {file, line: 3, reason: 'invalid-nested-record'},
-        {file, line: 5, reason: 'incomplete-nested-record'},
         {file, line: 5, index: 0, reason: 'invalid-entry'},
-        {file, line: 2, index: 0, reason: 'inner-calls-not-visible'},
       ],
     },
   );
@@ -625,17 +632,19 @@ test('an incomplete request still counts with the context that survived', () => 
   );
   const {calls, gaps} = readRecordedCalls(file, 'pi', home);
   assert.deepEqual(
-    {calls: calls.map((call) => call.evaluation), gaps},
+    {calls: calls.map(({reference, ...call}) => call), gaps},
     {
-      calls: [{name: 'bash'}, {input: {path: 'note.txt'}}],
-      gaps: [
-        {file, line: 2, index: 0, reason: 'invalid-entry'},
-        {file, line: 2, index: 1, reason: 'missing-tool-call-id'},
-        {file, line: 2, index: 1, reason: 'missing-input'},
-        {file, line: 2, index: 1, reason: 'missing-cwd'},
-        {file, line: 2, index: 2, reason: 'missing-name'},
-        {file, line: 2, index: 2, reason: 'missing-cwd'},
+      calls: [
+        {
+          evaluation: {name: 'bash'},
+          gaps: ['missing-tool-call-id', 'missing-input', 'missing-cwd'],
+        },
+        {
+          evaluation: {input: {path: 'note.txt'}},
+          gaps: ['missing-name', 'missing-cwd'],
+        },
       ],
+      gaps: [{file, line: 2, index: 0, reason: 'invalid-entry'}],
     },
   );
 });

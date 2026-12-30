@@ -32,6 +32,15 @@ type CallOrigin =
       outerToolCallId?: string;
     };
 
+/** Missing context or visibility specific to one recorded call. */
+export type CallGap =
+  | 'missing-tool-call-id'
+  | 'missing-name'
+  | 'missing-input'
+  | 'inner-calls-not-visible'
+  | 'inner-calls-incomplete'
+  | DirectoryGap;
+
 /** One occurrence, with evaluator-only data separate from the report reference. */
 export type RecordedCall = {
   /** Identifies a request without copying its input. */
@@ -44,6 +53,8 @@ export type RecordedCall = {
       /** The request ID, absent if unreadable and not necessarily unique. */
       toolCallId?: string;
     };
+  /** Report-safe reasons for missing context or limited inner-call visibility. */
+  gaps: CallGap[];
   /** Never include these values in a report. */
   evaluation: {
     /** Requested tool, absent if unreadable. */
@@ -108,21 +119,16 @@ export type SessionGap =
       reason:
         | 'invalid-json'
         | 'invalid-entry'
-        | 'missing-tool-call-id'
-        | 'missing-name'
-        | 'missing-input'
         | 'unmatched-result'
         | 'invalid-nested-record'
-        | 'incomplete-nested-record'
-        | 'inner-calls-not-visible'
-        | DirectoryGap;
+        | 'incomplete-nested-record';
     });
 
 /** All requests and gaps in the selection. */
 export type Recording = {
   /** Occurrences to evaluate, in file and record order. */
   calls: RecordedCall[];
-  /** Problems to account for alongside the calls. */
+  /** Problems not associated with a recorded call. */
   gaps: SessionGap[];
 };
 
@@ -230,18 +236,17 @@ function recordRequest(
   request: Record<string, unknown>,
   cwd: Directory,
 ): RecordedCall {
-  const {file, line, index} = reference;
-  const at = {file, line, index};
+  const gaps: CallGap[] = [];
   const evaluation: RecordedCall['evaluation'] = {};
   if (isNonEmptyString(request.id)) reference.toolCallId = request.id;
-  else recording.gaps.push({...at, reason: 'missing-tool-call-id'});
+  else gaps.push('missing-tool-call-id');
   if (isNonEmptyString(request.name)) evaluation.name = request.name;
-  else recording.gaps.push({...at, reason: 'missing-name'});
+  else gaps.push('missing-name');
   if (isRecord(request.arguments)) evaluation.input = request.arguments;
-  else recording.gaps.push({...at, reason: 'missing-input'});
+  else gaps.push('missing-input');
   if ('path' in cwd) evaluation.cwd = cwd.path;
-  else recording.gaps.push({...at, reason: cwd.reason});
-  const call = {reference, evaluation};
+  else gaps.push(cwd.reason);
+  const call = {reference, evaluation, gaps};
   recording.calls.push(call);
   return call;
 }
@@ -344,7 +349,7 @@ function recordNestedCalls(
   session: Session,
   line: number,
   message: Record<string, unknown>,
-  cwd: Directory,
+  {cwd, answered}: EntryState,
 ): boolean {
   const nested = message.nestedCalls;
   if (nested === undefined) return false;
@@ -354,7 +359,14 @@ function recordNestedCalls(
     return false;
   }
   if (nested.complete !== true) {
-    recording.gaps.push({...at, reason: 'incomplete-nested-record'});
+    if (answered) {
+      // Sibling results can answer the same request occurrence.
+      if (!answered.gaps.includes('inner-calls-incomplete')) {
+        answered.gaps.push('inner-calls-incomplete');
+      }
+    } else {
+      recording.gaps.push({...at, reason: 'incomplete-nested-record'});
+    }
   }
   for (const [index, request] of nested.calls.entries()) {
     if (!isRecord(request) || !hasNestedRequestEvidence(request)) {
@@ -467,7 +479,7 @@ function decodeSession(
           session,
           at.line,
           message,
-          state.cwd,
+          state,
         );
         if (visible && state.answered) unseen.delete(state.answered);
         break;
@@ -500,8 +512,5 @@ function decodeSession(
   }
   // An absent result tells us no more about inner calls than an older result
   // without nestedCalls. Neither establishes a count.
-  for (const {reference} of unseen) {
-    const {file, line, index} = reference;
-    gaps.push({file, line, index, reason: 'inner-calls-not-visible'});
-  }
+  for (const call of unseen) call.gaps.push('inner-calls-not-visible');
 }
