@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {evaluateCall, type PathContext} from '../src/evaluate-call.ts';
+import type {ConstructKind} from '../src/split-call.ts';
 
 const CWD = '/work/project';
 const PATHS: PathContext = {
@@ -112,7 +113,6 @@ test('the supplied destination includes intermediate links and missing suffixes'
     ['/work/project/link/notes', '/home/reader/.ssh/notes'],
     ['/work/project/config', '/outside/.env.local'],
     ['/work/project/old/gone', '/archive/gone'],
-    ['/work/project/link/../token', '/home/reader/.aws/token'],
   ]);
   const paths: PathContext = {
     ...PATHS,
@@ -129,14 +129,33 @@ test('the supplied destination includes intermediate links and missing suffixes'
       {decision: SENSITIVE_READ, gaps: []},
     );
   }
-  assert.deepEqual(bash('cat link/../token', paths), {
-    decision: SENSITIVE_READ,
-    gaps: [],
-  });
   assert.deepEqual(
     evaluateCall({name: 'read', input: {path: 'old/gone'}, cwd: CWD}, paths),
     ORDINARY_READ,
   );
+});
+
+test('only pi tools collapse parent steps before resolving links', () => {
+  const paths: PathContext = {
+    ...PATHS,
+    resolve(path) {
+      if (path === '/work/project/token') {
+        return {type: 'resolved', path};
+      } else if (path === '/work/project/link/../token') {
+        return {type: 'resolved', path: '/home/reader/.aws/token'};
+      } else {
+        return {type: 'unavailable', reason: 'resolution-failed'};
+      }
+    },
+  };
+  const call = {name: 'read', input: {path: 'link/../token'}, cwd: CWD};
+  assert.deepEqual(evaluateCall(call, paths), ORDINARY_READ);
+  for (const command of ['cat link/../token', 'wc < link/../token']) {
+    assert.deepEqual(bash(command, paths), {
+      decision: SENSITIVE_READ,
+      gaps: [],
+    });
+  }
 });
 
 test('missing context prompts only when needed and survives a sensitive prompt', () => {
@@ -190,6 +209,14 @@ test('a known unsupported tool lacks coverage even without its input', () => {
   assert.deepEqual(evaluateCall({name: 'write'}, PATHS), {
     decision: {outcome: 'prompt', gap},
     gaps: [gap, {type: 'coverage', reason: 'tool'}],
+  });
+});
+
+test('an unreadable grep root cannot hide an explicit sensitive selector', () => {
+  const input = {pattern: 'url', path: 3, glob: '.env*'};
+  assert.deepEqual(evaluateCall({name: 'grep', input, cwd: CWD}, PATHS), {
+    decision: SENSITIVE_READ,
+    gaps: [{type: 'context', reason: 'missing-input'}],
   });
 });
 
@@ -402,6 +429,99 @@ test('valid unhandled syntax is a coverage gap, not a parser failure or an allow
   assert.deepEqual(evaluateCall(write, PATHS).gaps, [
     {type: 'coverage', reason: 'tool'},
   ]);
+});
+
+test('input files are reads and numeric duplicates need no path context', () => {
+  const sensitive = {decision: SENSITIVE_READ, gaps: []};
+  for (const [command, expected] of [
+    ['wc -l < README.md', ALLOWED_BASH],
+    ['cat 3< README.md 0<&3 2>&1', ALLOWED_BASH],
+    ['wc -l < .env', sensitive],
+    ['cat .env 2>&1', sensitive],
+    ['cat < .env < ordinary', sensitive],
+    ['cat 3< ordinary 4< .env', sensitive],
+  ] as const) {
+    assert.deepEqual(bash(command), expected, command);
+  }
+  const call = {name: 'bash', input: {command: 'cat 2>&1 <&0'}};
+  assert.deepEqual(evaluateCall(call, PATHS), ALLOWED_BASH);
+});
+
+for (const [cwd, reason] of [
+  [CWD, 'symlink-loop'],
+  [undefined, 'missing-cwd'],
+] as const) {
+  test(`literal input redirection retains ${reason}`, () => {
+    const call = {name: 'bash', input: {command: 'wc -l < notes'}, cwd};
+    const result = evaluateCall(call, {
+      ...PATHS,
+      resolve: () => ({type: 'unavailable', reason: 'symlink-loop'}),
+    });
+    const gap = {type: 'context', reason};
+    assert.deepEqual(result, {decision: {outcome: 'prompt', gap}, gaps: [gap]});
+  });
+}
+
+test('unsupported redirects are separate gaps, not reads of output paths', () => {
+  const gap = {type: 'coverage', reason: 'redirection'};
+  for (const command of [
+    'cat output.txt > .env',
+    'pwd >> .env',
+    'pwd &> .env',
+    'pwd >& .env',
+    'cat <> file',
+    'cat <<< .env',
+    'cat <<END\n.env\nEND',
+    'cat 2>&-',
+    'cat 2>&1-',
+    'cat {fd}>&1',
+  ]) {
+    assert.deepEqual(
+      bash(command),
+      {decision: {outcome: 'prompt', gap}, gaps: [gap]},
+      command,
+    );
+  }
+  assert.deepEqual(bash('cat .env > output.txt'), {
+    decision: SENSITIVE_READ,
+    gaps: [gap],
+  });
+  assert.deepEqual(bash('git status > out < .env 2> err'), {
+    decision: SENSITIVE_READ,
+    gaps: [{type: 'coverage', reason: 'git'}, gap, gap],
+  });
+});
+
+const REDIRECTED = {
+  group: '{ pwd; }',
+  subshell: '(pwd)',
+  loop: 'for i in once; do pwd; done',
+  if: 'if pwd; then pwd; fi',
+  case: 'case a in a) pwd;; esac',
+  function: 'f() { pwd; }',
+  'double-bracket': '[[ -r notes ]]',
+  'double-paren': '(( 1 ))',
+} satisfies Record<ConstructKind, string>;
+
+for (const [kind, source] of Object.entries(REDIRECTED)) {
+  test(`${kind}: a sensitive redirect outranks missing coverage`, () => {
+    const result = bash(`${source} 3< ordinary < .env`);
+    assert.deepEqual(result.decision, SENSITIVE_READ);
+    assert.ok(result.gaps.some((gap) => gap.reason === kind));
+  });
+}
+
+test('nested commands and redirects contribute once even under unsupported syntax', () => {
+  const result = bash('{ (git status; wc < .env) > out; } < notes');
+  assert.deepEqual(result.decision, SENSITIVE_READ);
+  assert.deepEqual(result.gaps.map((gap) => gap.reason).sort(), [
+    'git',
+    'group',
+    'redirection',
+    'subshell',
+  ]);
+  assert.deepEqual(bash('{ (pwd) < .env; } > out').decision, SENSITIVE_READ);
+  assert.deepEqual(bash('(cat .env) < notes').decision, SENSITIVE_READ);
 });
 
 test('an assignment prefix adds a coverage gap to an allowed command', () => {

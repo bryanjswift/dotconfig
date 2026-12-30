@@ -1,6 +1,7 @@
 import {basename, join, normalize} from 'node:path/posix';
 import {fileURLToPath} from 'node:url';
 import type {Judgment, ResolutionFailure} from './judgment.ts';
+import type {Word} from './split-call.ts';
 
 /** A destination after following all links, or why replay couldn't supply it. */
 export type PathResolution =
@@ -63,7 +64,7 @@ function sensitive(path: string, home: string | undefined): boolean {
 }
 
 /** Expand a tool path as pi does before lookup, not as Bash source. */
-export function toolPath(path: string, home: string): string | undefined {
+function toolPath(path: string, home: string): string | undefined {
   if (path === '~' || path.startsWith('~/')) {
     return join(home, path.slice(1));
   } else if (path.startsWith('file://')) {
@@ -79,40 +80,86 @@ export function toolPath(path: string, home: string): string | undefined {
   }
 }
 
+/** Keep relative names checkable even without a base for lookup. */
+function fromCwd(path: string, cwd: string | undefined): string {
+  return cwd && !path.startsWith('/') ? `${cwd}/${path}` : path;
+}
+
+/** Pi normalizes before lookup. Only grep selects files to read by glob. */
+export function judgeToolPath(
+  name: 'read' | 'grep' | 'find' | 'ls',
+  input: Record<string, unknown>,
+  cwd: string | undefined,
+  paths: PathContext,
+): Judgment[] {
+  const path =
+    name !== 'read' && (input.path === undefined || input.path === '')
+      ? '.'
+      : input.path;
+  const expanded =
+    typeof path === 'string' ? toolPath(path, paths.home) : undefined;
+  const glob = name === 'grep' ? input.glob : undefined;
+  const judgments = judgePath(
+    expanded ? normalize(fromCwd(expanded, cwd)) : undefined,
+    paths,
+    typeof glob === 'string' ? glob : undefined,
+  );
+  if (glob !== undefined && typeof glob !== 'string') {
+    judgments.push({
+      outcome: 'prompt',
+      gap: {type: 'context', reason: 'missing-input'},
+    });
+  }
+  return judgments;
+}
+
+/** Preserve Bash `..` steps: a preceding link can change their destination. */
+export function judgeBashPath(
+  word: Word,
+  cwd: string | undefined,
+  paths: PathContext,
+): Judgment[] {
+  if (word.type === 'literal') {
+    return judgePath(fromCwd(word.value, cwd), paths);
+  } else if (word.homeSuffix !== undefined) {
+    return judgePath(paths.home + word.homeSuffix, paths);
+  } else {
+    return [{outcome: 'prompt', gap: {type: 'coverage', reason: 'syntax'}}];
+  }
+}
+
 /** Check what an inclusive grep selector explicitly names, not what a
  * recursive search might discover (L18.16). Never resolve a glob as a file.
  */
 function sensitiveRead(
-  path: string,
+  path: string | undefined,
   home: string | undefined,
   glob?: string,
 ): boolean {
-  if (sensitive(path, home)) return true;
+  if (path !== undefined && sensitive(path, home)) return true;
   if (!glob || glob.startsWith('!')) return false;
-  return sensitive(join(path, glob), home) || /[,{]\.env/.test(basename(glob));
+  // A file selector can name .env files even without a usable search root.
+  const selected = path === undefined ? glob : join(path, glob);
+  return sensitive(selected, home) || /[,{]\.env/.test(basename(glob));
 }
 
 /** Check both the name and its destination even when one already prompts. */
-export function readPath(
-  path: string,
-  cwd: string | undefined,
+function judgePath(
+  path: string | undefined,
   paths: PathContext,
-  source: 'tool' | 'bash',
   glob?: string,
 ): Judgment[] {
   const judgments: Judgment[] = [];
-  const absolute = path.startsWith('/') ? path : cwd && `${cwd}/${path}`;
-  const result = absolute
-    ? paths.resolve(source === 'tool' ? normalize(absolute) : absolute)
-    : undefined;
+  const result = path?.startsWith('/') ? paths.resolve(path) : undefined;
   if (!result || result.type === 'unavailable') {
+    const missing = path === undefined ? 'missing-input' : 'missing-cwd';
     judgments.push({
       outcome: 'prompt',
-      gap: {type: 'context', reason: result?.reason ?? 'missing-cwd'},
+      gap: {type: 'context', reason: result?.reason ?? missing},
     });
   }
   if (
-    sensitiveRead(absolute ?? path, paths.home, glob) ||
+    sensitiveRead(path, paths.home, glob) ||
     (result?.type === 'resolved' &&
       sensitiveRead(result.path, paths.home, glob))
   ) {

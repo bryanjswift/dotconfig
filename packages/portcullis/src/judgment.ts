@@ -15,6 +15,7 @@ export type Gap =
         | 'tool'
         | 'syntax'
         | 'option'
+        | 'redirection'
         | UnsupportedConstruct;
     }
   | {

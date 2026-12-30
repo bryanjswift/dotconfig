@@ -1,7 +1,7 @@
 import type {Judgment} from './judgment.ts';
-import {type PathContext, readPath} from './read-path.ts';
+import {judgeBashPath, type PathContext} from './read-path.ts';
 import {type BashConstruct, splitBash} from './split-bash.ts';
-import type {SimpleCommand, Word} from './split-call.ts';
+import type {Redirection, SimpleCommand, Word} from './split-call.ts';
 
 /** Connectors need no rule beyond the judgments of their parts. */
 function constructGap(construct: BashConstruct) {
@@ -45,14 +45,50 @@ export function judgeBash(
       judgments.push({outcome: 'prompt', gap: {type: 'coverage', reason}});
     }
   }
-  for (const part of split.parts) {
-    if (part.type === 'construct') continue;
-    if (part.assignments.length || part.redirections.length) {
-      judgments.push(UNSUPPORTED);
+  const pending = split.parts.toReversed();
+  for (let part = pending.pop(); part; part = pending.pop()) {
+    if (part.type === 'construct') {
+      for (let i = part.parts.length - 1; i >= 0; i--) {
+        pending.push(part.parts[i]);
+      }
+    } else {
+      if (part.assignments.length) judgments.push(UNSUPPORTED);
+      for (const judgment of judgeCommand(part, cwd, paths)) {
+        judgments.push(judgment);
+      }
     }
-    judgments.push(...judgeCommand(part, cwd, paths));
+    for (const redirect of part.redirections) {
+      judgments.push(...judgeRedirect(redirect, cwd, paths));
+    }
   }
   return judgments;
+}
+
+const UNSUPPORTED_REDIRECT: Judgment = {
+  outcome: 'prompt',
+  gap: {type: 'coverage', reason: 'redirection'},
+};
+
+/** Only `<` reads a file in this subset. Numeric duplication names no file. */
+function judgeRedirect(
+  {operator, fd, target}: Redirection,
+  cwd: string | undefined,
+  paths: PathContext,
+): Judgment[] {
+  if (operator === '<') {
+    const judgments = judgeBashPath(target, cwd, paths);
+    if (typeof fd === 'object') judgments.push(UNSUPPORTED_REDIRECT);
+    return judgments;
+  } else if (
+    (operator === '<&' || operator === '>&') &&
+    typeof fd !== 'object' &&
+    target.type === 'literal' &&
+    /^\d+$/.test(target.value)
+  ) {
+    return [{outcome: 'allow', rule: 'S7.1'}];
+  } else {
+    return [UNSUPPORTED_REDIRECT];
+  }
 }
 
 /** A command rule never settles a path operand on its own. */
@@ -62,7 +98,8 @@ function judgeCommand(
   paths: PathContext,
 ): Judgment[] {
   const [command, ...args] = words;
-  const program = command?.type === 'literal' ? command.value : undefined;
+  if (!command) return []; // Only assignments or redirects.
+  const program = command.type === 'literal' ? command.value : undefined;
   if (sensitiveSource(program, args)) {
     return [{outcome: 'prompt', rule: 'S7.5', concern: 'sensitive_data'}];
   } else if (program && READ_COMMANDS.has(program)) {
@@ -88,25 +125,10 @@ function judgeReadCommand(
         gap: {type: 'coverage', reason: 'option'},
       });
     } else {
-      judgments.push(...readWord(operand, cwd, paths));
+      judgments.push(...judgeBashPath(operand, cwd, paths));
     }
   }
   return judgments;
-}
-
-/** Judge only paths settled by quote removal and the supplied home. */
-function readWord(
-  word: Word,
-  cwd: string | undefined,
-  paths: PathContext,
-): Judgment[] {
-  if (word.type === 'literal') {
-    return readPath(word.value, cwd, paths, 'bash');
-  } else if (word.homeSuffix !== undefined) {
-    return readPath(paths.home + word.homeSuffix, cwd, paths, 'bash');
-  } else {
-    return [UNSUPPORTED];
-  }
 }
 
 /** Match Appendix F producers, not strings printed by another command. */
