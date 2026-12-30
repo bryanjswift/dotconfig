@@ -1,3 +1,7 @@
+/** Reasons replay couldn't follow a path, grouped without exposing input. */
+export type ResolutionFailure =
+  'permission-denied' | 'symlink-loop' | 'resolution-failed';
+
 /** Replay findings are not concerns. Only fixed categories belong in a report. */
 export type Gap =
   | {
@@ -9,11 +13,10 @@ export type Gap =
       type: 'context';
       /** A fact this judgment needed but replay couldn't supply. */
       reason:
+        | 'missing-name'
         | 'missing-cwd'
         | 'missing-input'
-        | 'permission-denied'
-        | 'symlink-loop'
-        | 'resolution-failed';
+        | ResolutionFailure;
     };
 
 // S5.1, in tie-breaking order.

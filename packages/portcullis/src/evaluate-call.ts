@@ -1,27 +1,13 @@
-import {basename} from 'node:path/posix';
 import {combine, type Evaluation, type Judgment} from './judgment.ts';
+import {type PathContext, readPath, toolPath} from './read-path.ts';
 import type {RecordedCall} from './read-recorded-calls.ts';
 import {splitBash} from './split-bash.ts';
 
-/** A destination after following all links, or why replay couldn't supply it. */
-export type PathResolution =
-  | {
-      type: 'resolved';
-      /** Absolute destination, including any missing suffix (#127). */
-      path: string;
-    }
-  | {
-      type: 'unavailable';
-      /** Report-safe category, never the error text or the path. */
-      reason: 'permission-denied' | 'symlink-loop' | 'resolution-failed';
-    };
+export type {PathContext, PathResolution} from './read-path.ts';
 
-/** Replay's path facts, not the evaluator process's environment. */
-export type PathContext = {
-  /** Absolute home directory for Appendix C. */
-  home: string;
-  /** Look up an absolute name, preserving symlink-sensitive Bash `..` steps. */
-  resolve: (path: string) => PathResolution;
+const MISSING_INPUT: Judgment = {
+  outcome: 'prompt',
+  gap: {type: 'context', reason: 'missing-input'},
 };
 
 /** Judge one recorded request without running it. */
@@ -29,14 +15,38 @@ export function evaluateCall(
   {name, input, cwd}: RecordedCall['evaluation'],
   paths: PathContext,
 ): Evaluation {
-  if (name !== 'bash')
-    return combine([
-      {outcome: 'prompt', gap: {type: 'coverage', reason: 'tool'}},
-    ]);
-  if (typeof input?.command !== 'string')
-    return combine([
-      {outcome: 'prompt', gap: {type: 'context', reason: 'missing-input'}},
-    ]);
+  const missing: Judgment[] = [];
+  if (!name)
+    missing.push({
+      outcome: 'prompt',
+      gap: {type: 'context', reason: 'missing-name'},
+    });
+  if (!input) missing.push(MISSING_INPUT);
+  if (!name) return combine(missing);
+  if (name === 'read' || name === 'grep' || name === 'find' || name === 'ls') {
+    if (!input) return combine(missing);
+    const path =
+      name !== 'read' && (input.path === undefined || input.path === '')
+        ? '.'
+        : input.path;
+    const expanded = typeof path === 'string' && toolPath(path, paths.home);
+    if (!expanded) return combine([MISSING_INPUT]);
+    const glob = name === 'grep' ? input.glob : undefined;
+    const judgments = readPath(
+      expanded,
+      cwd,
+      paths,
+      'tool',
+      typeof glob === 'string' ? glob : undefined,
+    );
+    if (glob !== undefined && typeof glob !== 'string')
+      judgments.push(MISSING_INPUT);
+    return combine(judgments);
+  } else if (name !== 'bash') {
+    missing.push({outcome: 'prompt', gap: {type: 'coverage', reason: 'tool'}});
+    return combine(missing);
+  }
+  if (typeof input?.command !== 'string') return combine([MISSING_INPUT]);
   const split = splitBash(input.command);
   if (split.type === 'error')
     return combine([
@@ -70,7 +80,7 @@ export function evaluateCall(
     judgments.push({outcome: 'allow', rule: 'S7.1'});
     for (const arg of args) {
       if (arg.type === 'literal')
-        judgments.push(...readPath(arg.value, cwd, paths));
+        judgments.push(...readPath(arg.value, cwd, paths, 'bash'));
       else
         judgments.push({
           outcome: 'prompt',
@@ -79,34 +89,4 @@ export function evaluateCall(
     }
   }
   return combine(judgments);
-}
-
-/** Check both the name and its destination even when one already prompts. */
-function readPath(
-  path: string,
-  cwd: string | undefined,
-  paths: PathContext,
-): Judgment[] {
-  const judgments: Judgment[] = [];
-  const absolute = path.startsWith('/') ? path : cwd && `${cwd}/${path}`;
-  const result = absolute ? paths.resolve(absolute) : undefined;
-  if (!result || result.type === 'unavailable') {
-    judgments.push({
-      outcome: 'prompt',
-      gap: {type: 'context', reason: result?.reason ?? 'missing-cwd'},
-    });
-  }
-  if (
-    basename(path).startsWith('.env') ||
-    (result?.type === 'resolved' && basename(result.path).startsWith('.env'))
-  ) {
-    judgments.push({
-      outcome: 'prompt',
-      rule: 'S7.7',
-      concern: 'sensitive_data',
-    });
-  } else if (result?.type === 'resolved') {
-    judgments.push({outcome: 'allow', rule: 'S7.7'});
-  }
-  return judgments;
 }
