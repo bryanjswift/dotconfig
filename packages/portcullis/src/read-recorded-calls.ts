@@ -82,6 +82,9 @@ type Location = {
   line: number;
 };
 
+/** Why a recorded call has no trustworthy base for relative paths. */
+type DirectoryGap = 'missing-cwd' | 'invalid-cwd' | 'missing-parent';
+
 /** A report-safe explanation for missing or unreadable data. */
 export type SessionGap =
   | {
@@ -101,7 +104,8 @@ export type SessionGap =
         | 'missing-tool-call-id'
         | 'missing-name'
         | 'missing-input'
-        | 'missing-cwd';
+        | 'unmatched-result'
+        | DirectoryGap;
     });
 
 /** All requests and gaps in the selection, in file and record order. */
@@ -216,8 +220,8 @@ function recordRequest(
   line: number,
   index: number,
   request: Record<string, unknown>,
-  cwd: string | undefined,
-): void {
+  cwd: Directory,
+): RecordedCall {
   const at = {file: session.file, line, index};
   const reference: RecordedCall['reference'] = {...session, line, index};
   const evaluation: RecordedCall['evaluation'] = {};
@@ -227,9 +231,85 @@ function recordRequest(
   else recording.gaps.push({...at, reason: 'missing-name'});
   if (isObject(request.arguments)) evaluation.input = request.arguments;
   else recording.gaps.push({...at, reason: 'missing-input'});
-  if (cwd && isAbsolute(cwd)) evaluation.cwd = cwd;
-  else recording.gaps.push({...at, reason: 'missing-cwd'});
-  recording.calls.push({reference, evaluation});
+  if ('path' in cwd) evaluation.cwd = cwd.path;
+  else recording.gaps.push({...at, reason: cwd.reason});
+  const call = {reference, evaluation};
+  recording.calls.push(call);
+  return call;
+}
+
+/** A historical base path, or the gap preventing its use. */
+type Directory =
+  | {
+      /** Absolute path as recorded, without resolving symlinks. */
+      path: string;
+    }
+  | {
+      /** Why the directory cannot be supplied. */
+      reason: DirectoryGap;
+    };
+
+/** One session entry's directory, ancestry and contribution to result matching. */
+type EntryState = {
+  /** Last directory on this path. */
+  cwd: Directory;
+  /** Previous entry on the path, absent at the root or after a broken link. */
+  parent?: EntryState;
+  /** Requests in this entry, in content order. */
+  requests: RecordedCall[];
+  /** Request this entry answers, absent unless a result matches. */
+  answered?: RecordedCall;
+};
+
+/** Match an unanswered request on this path, preferring an exact ID and name. */
+function matchResult(
+  parent: EntryState | undefined,
+  result: Record<string, unknown>,
+): RecordedCall | undefined {
+  const {toolCallId: id, toolName} = result;
+  if (!isNonEmptyString(id)) return undefined;
+  let unnamed: RecordedCall | undefined;
+  const answered = new Set<RecordedCall>();
+  for (let entry = parent; entry; entry = entry.parent) {
+    if (entry.answered) answered.add(entry.answered);
+    for (const call of entry.requests) {
+      if (call.reference.toolCallId !== id || answered.has(call)) continue;
+      if (!isNonEmptyString(toolName)) {
+        // Without a result name, the first eligible ID match is the best we have.
+        return call;
+      } else if (call.evaluation.name === toolName) {
+        return call;
+      } else if (!call.evaluation.name) {
+        // Keep the first unnamed request only if no exact match turns up.
+        unnamed ??= call;
+      } else {
+        // Conflicting names rule out a match even when the ID repeats.
+      }
+    }
+  }
+  return unnamed;
+}
+
+/** Accept only absolute paths, never relative to the replay process. */
+function recordedDirectory(value: unknown): Directory {
+  if (value == null) {
+    return {reason: 'missing-cwd'};
+  } else if (
+    typeof value === 'string' &&
+    isAbsolute(value) &&
+    !value.includes('\0')
+  ) {
+    return {path: value};
+  } else {
+    return {reason: 'invalid-cwd'};
+  }
+}
+
+/** pi's prompt writer wraps cwd in tags; session-format.md shows a bare path. */
+function directorySection(value: unknown): Directory {
+  if (typeof value !== 'string') return recordedDirectory(value);
+  const tagged = /^<cwd>\n(.*)\n<\/cwd>$/s.exec(value);
+  return recordedDirectory(tagged ? tagged[1] : value);
 }
 
 /** Append requests from a single session without consulting the filesystem. */
@@ -242,7 +322,10 @@ function decodeSession(
 ): void {
   let session: Session | undefined;
   const {gaps} = recording;
-  let cwd: string | undefined;
+  let root: EntryState = {cwd: {reason: 'missing-cwd'}, requests: []};
+  const entries = new Map<string, EntryState>();
+  let previous = root;
+  let linear = false;
   let start = 0;
   for (let line = 1; start < contents.length; line++) {
     const newline = contents.indexOf(0x0a, start);
@@ -270,15 +353,50 @@ function decodeSession(
       continue;
     }
     session ??= sessionAt(file, expected, home, entry);
-    if (entry.type === 'session' && typeof entry.cwd === 'string') {
-      cwd = entry.cwd;
+    if (entry.type === 'session') {
+      root = {cwd: recordedDirectory(entry.cwd), requests: []};
+      previous = root;
+      // SessionManager migrates unversioned and v1 sessions in file order.
+      linear = entry.version === undefined || entry.version === 1;
       continue;
+    }
+    let parent: EntryState | undefined;
+    if (entry.parentId === null) {
+      parent = root;
+    } else if (typeof entry.parentId === 'string') {
+      parent = entries.get(entry.parentId);
+    } else if (linear && entry.parentId === undefined) {
+      parent = previous;
+    } else {
+      parent = undefined;
+    }
+    const branch: EntryState = {
+      parent,
+      cwd: parent?.cwd ?? {reason: 'missing-parent'},
+      requests: [],
+    };
+    previous = branch;
+    if (typeof entry.id === 'string') entries.set(entry.id, branch);
+    const system =
+      entry.type === 'compaction' ? entry.systemMessage : entry.message;
+    if (
+      (entry.type === 'message' || entry.type === 'compaction') &&
+      isObject(system) &&
+      system.role === 'system' &&
+      isObject(system.sections) &&
+      'cwd' in system.sections
+    ) {
+      branch.cwd = directorySection(system.sections.cwd);
     }
     if (entry.type !== 'message') continue;
     const message = entry.message;
     if (!isObject(message) || typeof message.role !== 'string') {
       gaps.push({...at, reason: 'invalid-entry'});
       continue;
+    }
+    if (message.role === 'toolResult') {
+      branch.answered = matchResult(parent, message);
+      if (!branch.answered) gaps.push({...at, reason: 'unmatched-result'});
     }
     if (message.role !== 'assistant') continue;
     if (!Array.isArray(message.content)) {
@@ -289,7 +407,15 @@ function decodeSession(
       if (!isObject(request) || typeof request.type !== 'string') {
         gaps.push({...at, index, reason: 'invalid-entry'});
       } else if (request.type === 'toolCall') {
-        recordRequest(recording, session, at.line, index, request, cwd);
+        const call = recordRequest(
+          recording,
+          session,
+          at.line,
+          index,
+          request,
+          branch.cwd,
+        );
+        branch.requests.push(call);
       }
     }
   }

@@ -193,6 +193,143 @@ test('damaged lines leave safe gaps without hiding repeated requests', () => {
   );
 });
 
+/** A system patch like the ones pi appends when the prompt changes. */
+function system(id: string, parentId: string | null, sections: object) {
+  return {
+    type: 'message',
+    id,
+    parentId,
+    message: {role: 'system', content: '', sections},
+  };
+}
+
+test('each branch inherits its own directory through unrelated entries', () => {
+  const file = session(
+    'branches.jsonl',
+    HEADER,
+    {type: 'model_change', id: 'root', parentId: null},
+    system('left', 'root', {cwd: '<cwd>\n/left\n</cwd>'}),
+    system('deeper', 'left', {cwd: '/left/subproject'}),
+    {...ASSISTANT, id: 'first', parentId: 'deeper'},
+    {type: 'branch_summary', id: 'back', parentId: 'left', fromId: 'first'},
+    system('patch', 'back', {skills: 'changed'}),
+    {...ASSISTANT, id: 'second', parentId: 'patch'},
+    {...ASSISTANT, id: 'third', parentId: 'root'},
+  );
+  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  assert.deepEqual(
+    {directories: calls.map(({evaluation}) => evaluation.cwd), gaps},
+    {directories: ['/left/subproject', '/left', '/work'], gaps: []},
+  );
+});
+
+test('a compaction can carry the branch directory in its system snapshot', () => {
+  const file = session(
+    'compacted.jsonl',
+    HEADER,
+    {
+      type: 'compaction',
+      id: 'summary',
+      parentId: null,
+      systemMessage: {role: 'system', sections: {cwd: '/snapshot'}},
+    },
+    {...ASSISTANT, parentId: 'summary'},
+  );
+  const {calls} = readRecordedCalls(file, 'pi', home);
+  assert.equal(calls[0].evaluation.cwd, '/snapshot');
+});
+
+test('a broken branch or invalid change cannot silently reuse the header', () => {
+  const file = session(
+    'damaged.jsonl',
+    HEADER,
+    {...ASSISTANT, id: 'orphan', parentId: 'lost'},
+    system('invalid', null, {cwd: 'relative'}),
+    {...ASSISTANT, id: 'unknown', parentId: 'invalid'},
+    system('restored', 'unknown', {cwd: '/known'}),
+    {...ASSISTANT, parentId: 'restored'},
+  );
+  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  assert.deepEqual(
+    {directories: calls.map(({evaluation}) => evaluation.cwd), gaps},
+    {
+      directories: [undefined, undefined, '/known'],
+      gaps: [
+        {file, line: 2, index: 0, reason: 'missing-parent'},
+        {file, line: 4, index: 0, reason: 'invalid-cwd'},
+      ],
+    },
+  );
+});
+
+const RESULT = {
+  type: 'message',
+  id: 'result',
+  parentId: 'a',
+  message: {role: 'toolResult', toolCallId: 'r1', toolName: 'read'},
+};
+
+test('a result answers one request on its own branch and never adds a call', () => {
+  const file = session(
+    'results.jsonl',
+    HEADER,
+    ASSISTANT,
+    RESULT,
+    {...RESULT, id: 'duplicate', parentId: 'result'},
+    {...RESULT, id: 'sibling'},
+    {...RESULT, id: 'unrelated', parentId: null},
+  );
+  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  assert.deepEqual(
+    {count: calls.length, gaps},
+    {
+      count: 1,
+      gaps: [
+        {file, line: 4, reason: 'unmatched-result'},
+        {file, line: 6, reason: 'unmatched-result'},
+      ],
+    },
+  );
+});
+
+test('a conflicting result name cannot consume a request with the same ID', () => {
+  const file = session(
+    'mismatch.jsonl',
+    HEADER,
+    ASSISTANT,
+    {...RESULT, message: {...RESULT.message, toolName: 'bash'}},
+    {
+      ...RESULT,
+      id: 'unnamed',
+      parentId: 'result',
+      message: {role: 'toolResult', toolCallId: 'r1'},
+    },
+  );
+  assert.deepEqual(readRecordedCalls(file, 'pi', home).gaps, [
+    {file, line: 3, reason: 'unmatched-result'},
+  ]);
+});
+
+test('only a linear session can use file order for a missing parent link', () => {
+  const request = {type: 'message', message: ASSISTANT.message};
+  const result = {type: 'message', message: RESULT.message};
+  const linear = session('old.jsonl', {...HEADER, version: 1}, request, result);
+  const broken = session('new.jsonl', HEADER, request, result);
+  assert.deepEqual(
+    [
+      readRecordedCalls(linear, 'pi', home).gaps,
+      readRecordedCalls(broken, 'pi', home).gaps,
+    ],
+    [
+      [],
+      [
+        {file: broken, line: 2, index: 0, reason: 'missing-parent'},
+        {file: broken, line: 3, reason: 'unmatched-result'},
+      ],
+    ],
+  );
+});
+
 test('an incomplete request still counts with the context that survived', () => {
   const file = session(
     'partial.jsonl',
