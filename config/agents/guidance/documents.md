@@ -24,3 +24,20 @@ comments, a handoff, an ADR, project docs or a code comment.
   fact that could change ("on 2026-11-06, …"). Don't research the code to
   list files: the list goes stale, and the next session surveys the code
   itself.
+
+## Architecture decision records
+
+Follow the project's ADR format when it has one. Otherwise, use this
+format in preference to a skill's template.
+
+Give the decision a short, descriptive title followed by three sections:
+
+- **Context.** Describe the circumstances that led to the decision and the
+  competing considerations. Write for someone unfamiliar with the state of
+  the project at the time.
+- **Decision.** State what was decided and why. Include any agreed
+  conditions for revisiting the decision.
+- **Consequences.** Describe what you expect to be true because of the
+  decision, including benefits, costs and constraints. Be specific enough
+  for a future reader to judge whether those expectations held and whether
+  the decision still makes sense.
