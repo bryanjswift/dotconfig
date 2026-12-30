@@ -6,9 +6,9 @@ disable-model-invocation: true
 
 Address the findings of a code review assessed earlier in this conversation:
 fix the ones that belong on this branch, and give each of the rest a next
-step. Starting this skill hands you the judgment of what to fix. The tests
-in step 2 are how you exercise it. Each fix lands in one or more new
-commits so the user can undo that fix by dropping its commits.
+step. Starting this skill hands you the judgment of what to fix. Each fix
+lands in one or more new commits so the user can undo that fix by dropping
+its commits.
 
 ## 1. Check the starting point
 
@@ -37,48 +37,27 @@ three commits.
 
 ## 2. Decide each finding
 
-Give every finding exactly one next step: **fix**, **do nothing**, **open a
-separate issue**, **update an existing issue**, or **needs your decision**.
-The tests below decide. Use the assessment's verdicts, evidence and
-recommendations as inputs. Compare your next step with what the assessment
-recommended: both “fix before merge” and “fix in this branch” suggest a
-fix, “follow up separately” suggests opening or updating an issue, “dismiss”
-suggests doing nothing and “decision needed” suggests asking the user.
+Read `~/.agents/guidance/assessing-findings.md` and apply its tests to each
+finding at `HEAD`, using the review's base as the starting point. Recheck
+the earlier assessment's evidence. If a commit since the review resolved a
+finding, **do nothing** and name the commit.
 
-Apply the tests in order. A finding that passes them all is a fix.
+For a claim left unverified, design and run a check: a failing test where
+one can show the problem, otherwise trace the calls and guard conditions.
+Continue with what the check shows. If verification needs an outside system,
+production data, a long load test or someone else's action, record the check
+for the decision or proposed issue.
 
-1. **Real.** Find the finding's evidence again in `HEAD`.
-   - Already resolved by a commit after the review: do nothing, and name
-     the commit.
-   - Contradicted by the code: do nothing.
-   - Left unverified by the assessment: design a way to verify it, a
-     failing test where one can show it and otherwise tracing the calls and
-     guard conditions the claim depends on, then carry it out and continue
-     with what it shows. When verifying needs something outside this
-     session, such as an outside system, production data, a long load test
-     or someone else's action, record the design. The next step is then
-     **needs your decision** if the problem would be one the branch created
-     (test 3), and an issue otherwise.
-   - Partly right: continue with the part that holds.
-2. **Worth it.**
-   - Always worth it: correctness, security, data loss, an unmet
-     requirement, a failing check, a commit message that says something
-     untrue.
-   - Naming, structure or style is worth it when the repository's
-     documented standards ask for it, or when the change is small and makes
-     the code plainly clearer.
-   - Hardening against input no caller can produce, and changes that only
-     reflect a reviewer's taste, aren't worth it: do nothing, with the
-     reason.
-3. **Created by the branch.** The problem is in code the reviewed commits
-   add or change, a requirement of the branch's spec or ticket they leave
-   unmet, or one of their commit messages. A problem that was there before
-   the branch gets an issue, even in a file the branch touches.
-4. **Settled.** The fix follows from the code, the spec, the repository's
-   docs or a decision already made. A fix that changes what users see,
-   changes an interface, picks between behaviours the spec leaves open or
-   widens the branch's scope is **needs your decision**: leave it and carry
-   on with the other findings.
+Give each finding one next step and compare it with the earlier
+recommendation:
+
+- **Fix**: **fix** in step 3. Both “fix before merge” and “fix in this
+  branch” recommend a fix.
+- **Dismiss**: **do nothing**.
+- **Decision needed**: **needs your decision**. Leave it and carry on with
+  the other findings.
+- **Follow up separately**: **open a separate issue** or **update an existing
+  issue** as described below.
 
 Before giving a finding an issue, search the repository's issue tracker,
 reading it the way the repository's conventions say and writing nothing to
@@ -116,9 +95,10 @@ Work through the findings marked fix one logical change at a time:
    `~/.agents/guidance/commits.md` for fixes and ordinary new commits.
    For a patch-only fixup, keep just the generated subject.
 
-When a fix turns out to fail a test from step 2, such as growing past its
-targets or needing a decision, restore the files you changed for it and make
-its next step **needs your decision**, saying what the fix ran into.
+If a fix no longer meets the criteria from step 2, for example because it
+grows past its targets or needs a decision, restore the files you changed
+for it and make its next step **needs your decision**, saying what the fix
+ran into.
 
 Only add local commits. Don't rewrite history or push.
 
