@@ -7,7 +7,7 @@ import {
   statSync,
 } from 'node:fs';
 import {homedir} from 'node:os';
-import {isAbsolute, resolve, sep} from 'node:path';
+import {isAbsolute, join, resolve, sep} from 'node:path';
 import {isRecord} from '@dotconfig/shared/is-record';
 
 /** Which process owns a session. */
@@ -66,6 +66,9 @@ export type RecordedCall = {
   };
 };
 
+/** Absolute session directory prefixes, including the trailing separator. */
+type StorageRoots = Record<SessionType, string>;
+
 /**
  * Before 0b140d5, pi-shared also wrote children under pi's sessions root.
  * Both children and forks have parentSession, so only a readable header
@@ -74,18 +77,20 @@ export type RecordedCall = {
 function sessionAt(
   file: string,
   expected: SessionType,
-  home: string,
+  roots: StorageRoots,
   first?: Record<string, unknown>,
 ): Session {
+  const piMatch = file.startsWith(roots.pi) ? roots.pi.length : 0;
+  const childMatch = file.startsWith(roots.subagent)
+    ? roots.subagent.length
+    : 0;
   if (
-    file.startsWith(resolve(home, '.pi/agent/sessions') + sep) &&
+    piMatch > childMatch &&
     first?.type === 'session' &&
     !('parentSession' in first)
   ) {
     return {file, sessionType: 'pi', source: 'storage'};
-  } else if (
-    file.startsWith(resolve(home, '.local/state/pi-subagents/sessions') + sep)
-  ) {
+  } else if (childMatch > piMatch) {
     return {file, sessionType: 'subagent', source: 'storage'};
   } else {
     return {file, sessionType: expected, source: 'assumed'};
@@ -150,15 +155,36 @@ export type Recording = {
   gaps: SelectionGap[];
 };
 
+/**
+ * Historical storage locations used for classification, not selection.
+ * A more specific root takes precedence. Ties leave the type assumed.
+ */
+export type SessionStorage = {
+  /** Base for conventional locations, defaulting to the user's home. */
+  home?: string;
+  /** pi session root, defaulting to ~/.pi/agent/sessions. */
+  piSessionsDir?: string;
+  /** Child session root, defaulting to ~/.local/state/pi-subagents/sessions. */
+  subagentSessionsDir?: string;
+};
+
 /** Reads recorded calls for offline replay without running them. */
 export function readRecordedCalls(
   path: string,
   expected: SessionType,
-  home = homedir(),
+  {
+    home = homedir(),
+    piSessionsDir = join(home, '.pi/agent/sessions'),
+    subagentSessionsDir = join(home, '.local/state/pi-subagents/sessions'),
+  }: SessionStorage = {},
 ): Recording {
+  const roots = {
+    pi: join(resolve(piSessionsDir), sep),
+    subagent: join(resolve(subagentSessionsDir), sep),
+  };
   const recording: Recording = {sessions: [], gaps: []};
   const file = resolve(path);
-  if (!isDecisionLog(file)) readSelection(file, expected, home, recording);
+  if (!isDecisionLog(file)) readSelection(file, expected, roots, recording);
   return recording;
 }
 
@@ -199,7 +225,7 @@ type Selection =
 function readSelection(
   file: string,
   expected: SessionType,
-  home: string,
+  roots: StorageRoots,
   recording: Recording,
 ): void {
   let selection: Selection;
@@ -236,11 +262,11 @@ function readSelection(
   }
   if (selection.type === 'file') {
     recording.sessions.push(
-      decodeSession(file, expected, home, selection.bytes),
+      decodeSession(file, expected, roots, selection.bytes),
     );
   } else {
     for (const child of selectedChildren(file, selection.entries)) {
-      readSelection(child, expected, home, recording);
+      readSelection(child, expected, roots, recording);
     }
   }
 }
@@ -415,7 +441,7 @@ function recordNestedCalls(
 function decodeSession(
   file: string,
   expected: SessionType,
-  home: string,
+  roots: StorageRoots,
   contents: Buffer,
 ): RecordedSession {
   const records: SessionRecords = {calls: [], gaps: []};
@@ -451,7 +477,7 @@ function decodeSession(
       gaps.push({line, reason: 'invalid-entry'});
       continue;
     }
-    session ??= sessionAt(file, expected, home, entry);
+    session ??= sessionAt(file, expected, roots, entry);
     if (entry.type === 'session') {
       root = {cwd: recordedDirectory(entry.cwd), requests: []};
       previous = root;
@@ -541,5 +567,5 @@ function decodeSession(
   // An absent result tells us no more about inner calls than an older result
   // without nestedCalls. Neither establishes a count.
   for (const call of unseen) call.gaps.push('inner-calls-not-visible');
-  return {...(session ?? sessionAt(file, expected, home)), ...records};
+  return {...(session ?? sessionAt(file, expected, roots)), ...records};
 }

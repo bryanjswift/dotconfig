@@ -32,15 +32,15 @@ function session(path: string, ...records: unknown[]): string {
 
 /** Read one made-up file when the test concerns its records, not selection. */
 function readSession(file: string) {
-  return readRecordedCalls(file, 'pi', home).sessions[0];
+  return readRecordedCalls(file, 'pi', {home}).sessions[0];
 }
 
 test('a missing file gets a diagnostic unless it is a decision log', () => {
   const file = join(home, 'missing.jsonl');
   assert.deepEqual(
     [
-      readRecordedCalls(file, 'pi', home),
-      readRecordedCalls(join(home, 'missing-pi-automode.jsonl'), 'pi', home),
+      readRecordedCalls(file, 'pi'),
+      readRecordedCalls(join(home, 'missing-pi-automode.jsonl'), 'pi'),
     ],
     [
       {sessions: [], gaps: [{file, reason: 'cannot-read', cause: 'ENOENT'}]},
@@ -67,7 +67,7 @@ test('sessions without calls keep their own type and diagnostics', () => {
   const child = session('.local/state/pi-subagents/sessions/bad.jsonl', '{');
   const original = session('.pi/agent/sessions/p/one.jsonl', HEADER, null);
   const copy = session('empty.jsonl', {...HEADER, id: 'copy'});
-  assert.deepEqual(readRecordedCalls(home, 'subagent', home), {
+  assert.deepEqual(readRecordedCalls(home, 'subagent', {home}), {
     gaps: [],
     sessions: [
       {
@@ -144,7 +144,7 @@ test('a directory counts copied history in forks, not neighboring decision logs'
   const {sessions, gaps} = readRecordedCalls(
     join(home, '.pi/agent/sessions'),
     'pi',
-    home,
+    {home},
   );
   assert.deepEqual(gaps, []);
   assert.deepEqual(
@@ -171,7 +171,7 @@ test('historical children share pi storage with forks', () => {
   );
   const damaged = session('.pi/agent/sessions/p/c.jsonl', '{', ASSISTANT);
 
-  const {sessions} = readRecordedCalls(home, 'subagent', home);
+  const {sessions} = readRecordedCalls(home, 'subagent', {home});
   assert.deepEqual(
     sessions.map((s) => [s.file, s.sessionType, s.source]),
     [
@@ -191,7 +191,7 @@ test('only storage evidence overrides the expected session type', () => {
   );
   const copy = session('.pi/agent/sessions-copy/c.jsonl', header, ASSISTANT);
 
-  const {sessions} = readRecordedCalls(home, 'pi', home);
+  const {sessions} = readRecordedCalls(home, 'pi', {home});
   assert.deepEqual(
     sessions.flatMap(({calls}) =>
       calls.map(({reference: r}) => [r.file, r.sessionType, r.source]),
@@ -203,9 +203,72 @@ test('only storage evidence overrides the expected session type', () => {
   );
 });
 
+test('explicit roots classify archived sessions without changing selection', () => {
+  const original = session('archive/pi/a.jsonl', HEADER, ASSISTANT);
+  const child = session('archive/children/b.jsonl', HEADER, ASSISTANT);
+  const copy = session('archive/pi-copy/c.jsonl', HEADER, ASSISTANT);
+  session('.pi/agent/sessions/unselected.jsonl', HEADER, ASSISTANT);
+
+  const {sessions} = readRecordedCalls(join(home, 'archive'), 'subagent', {
+    piSessionsDir: dirname(original),
+    subagentSessionsDir: dirname(child),
+  });
+  assert.deepEqual(
+    sessions.map((s) => [s.file, s.sessionType, s.source]),
+    [
+      [child, 'subagent', 'storage'],
+      [original, 'pi', 'storage'],
+      [copy, 'subagent', 'assumed'],
+    ],
+  );
+});
+
+test('an explicit pi root can still contain historical children and forks', () => {
+  const file = session(
+    'archive/pi/fork.jsonl',
+    {...HEADER, parentSession: '/other/session.jsonl'},
+    ASSISTANT,
+  );
+  const [group] = readRecordedCalls(file, 'subagent', {
+    piSessionsDir: dirname(file),
+  }).sessions;
+  assert.deepEqual(
+    [group, group.calls[0].reference].map(({sessionType, source}) => [
+      sessionType,
+      source,
+    ]),
+    [
+      ['subagent', 'assumed'],
+      ['subagent', 'assumed'],
+    ],
+  );
+});
+
+test('the more specific root wins, but identical roots prove no owner', () => {
+  const file = session('archive/children/a.jsonl', HEADER, ASSISTANT);
+  const archive = join(home, 'archive');
+  const children = dirname(file);
+  const selections = [
+    {piSessionsDir: archive, subagentSessionsDir: children},
+    {piSessionsDir: children, subagentSessionsDir: archive},
+    {piSessionsDir: children, subagentSessionsDir: children},
+  ];
+  assert.deepEqual(
+    selections.map((storage) => {
+      const [group] = readRecordedCalls(file, 'pi', storage).sessions;
+      return [group.sessionType, group.source];
+    }),
+    [
+      ['subagent', 'storage'],
+      ['pi', 'storage'],
+      ['pi', 'assumed'],
+    ],
+  );
+});
+
 test('a session outside known storage can be assumed to be a subagent', () => {
   const file = session('copy.jsonl', HEADER, ASSISTANT);
-  const {calls} = readRecordedCalls(file, 'subagent', home).sessions[0];
+  const {calls} = readRecordedCalls(file, 'subagent', {home}).sessions[0];
   assert.deepEqual(
     calls.map(({reference}) => [reference.sessionType, reference.source]),
     [['subagent', 'assumed']],
