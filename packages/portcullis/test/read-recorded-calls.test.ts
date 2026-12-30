@@ -30,6 +30,11 @@ function session(path: string, ...records: unknown[]): string {
   return file;
 }
 
+/** Read one made-up file when the test concerns its records, not selection. */
+function readSession(file: string) {
+  return readRecordedCalls(file, 'pi', home).sessions[0];
+}
+
 test('a missing file gets a diagnostic unless it is a decision log', () => {
   const file = join(home, 'missing.jsonl');
   assert.deepEqual(
@@ -38,8 +43,8 @@ test('a missing file gets a diagnostic unless it is a decision log', () => {
       readRecordedCalls(join(home, 'missing-pi-automode.jsonl'), 'pi', home),
     ],
     [
-      {calls: [], gaps: [{file, reason: 'cannot-read', cause: 'ENOENT'}]},
-      {calls: [], gaps: []},
+      {sessions: [], gaps: [{file, reason: 'cannot-read', cause: 'ENOENT'}]},
+      {sessions: [], gaps: []},
     ],
   );
 });
@@ -58,10 +63,45 @@ const ASSISTANT = {
   message: {role: 'assistant', content: [REQUEST]},
 };
 
+test('sessions without calls keep their own type and diagnostics', () => {
+  const child = session('.local/state/pi-subagents/sessions/bad.jsonl', '{');
+  const original = session('.pi/agent/sessions/p/one.jsonl', HEADER, null);
+  const copy = session('empty.jsonl', {...HEADER, id: 'copy'});
+  assert.deepEqual(readRecordedCalls(home, 'subagent', home), {
+    gaps: [],
+    sessions: [
+      {
+        file: child,
+        sessionType: 'subagent',
+        source: 'storage',
+        calls: [],
+        gaps: [{line: 1, reason: 'invalid-json'}],
+      },
+      {
+        file: original,
+        sessionType: 'pi',
+        source: 'storage',
+        calls: [],
+        gaps: [{line: 2, reason: 'invalid-entry'}],
+      },
+      {
+        file: copy,
+        sessionType: 'subagent',
+        source: 'assumed',
+        calls: [],
+        gaps: [],
+      },
+    ],
+  });
+});
+
 test('a request without a result has a report-safe reference and evaluator input', () => {
   const file = session('.pi/agent/sessions/p/one.jsonl', HEADER, ASSISTANT);
 
-  assert.deepEqual(readRecordedCalls(file, 'pi', home), {
+  assert.deepEqual(readSession(file), {
+    file,
+    sessionType: 'pi',
+    source: 'storage',
     gaps: [],
     calls: [
       {
@@ -101,17 +141,23 @@ test('a directory counts copied history in forks, not neighboring decision logs'
   session('.pi/agent/sessions/p/a-pi-automode.jsonl', HEADER, ASSISTANT, '{');
   session('.pi/agent/sessions/p/note.txt', HEADER, ASSISTANT);
 
-  const {calls, gaps} = readRecordedCalls(
+  const {sessions, gaps} = readRecordedCalls(
     join(home, '.pi/agent/sessions'),
     'pi',
     home,
   );
   assert.deepEqual(gaps, []);
   assert.deepEqual(
-    calls.map(({reference: r}) => [r.file, r.sessionType, r.source]),
+    sessions.map((s) => [
+      s.file,
+      s.sessionType,
+      s.source,
+      s.calls.length,
+      s.gaps,
+    ]),
     [
-      [original, 'pi', 'storage'],
-      [fork, 'pi', 'assumed'],
+      [original, 'pi', 'storage', 1, []],
+      [fork, 'pi', 'assumed', 1, []],
     ],
   );
 });
@@ -125,9 +171,9 @@ test('historical children share pi storage with forks', () => {
   );
   const damaged = session('.pi/agent/sessions/p/c.jsonl', '{', ASSISTANT);
 
-  const {calls} = readRecordedCalls(home, 'subagent', home);
+  const {sessions} = readRecordedCalls(home, 'subagent', home);
   assert.deepEqual(
-    calls.map(({reference: r}) => [r.file, r.sessionType, r.source]),
+    sessions.map((s) => [s.file, s.sessionType, s.source]),
     [
       [parent, 'pi', 'storage'],
       [child, 'subagent', 'assumed'],
@@ -145,9 +191,11 @@ test('only storage evidence overrides the expected session type', () => {
   );
   const copy = session('.pi/agent/sessions-copy/c.jsonl', header, ASSISTANT);
 
-  const {calls} = readRecordedCalls(home, 'pi', home);
+  const {sessions} = readRecordedCalls(home, 'pi', home);
   assert.deepEqual(
-    calls.map(({reference: r}) => [r.file, r.sessionType, r.source]),
+    sessions.flatMap(({calls}) =>
+      calls.map(({reference: r}) => [r.file, r.sessionType, r.source]),
+    ),
     [
       [child, 'subagent', 'storage'],
       [copy, 'pi', 'assumed'],
@@ -157,10 +205,41 @@ test('only storage evidence overrides the expected session type', () => {
 
 test('a session outside known storage can be assumed to be a subagent', () => {
   const file = session('copy.jsonl', HEADER, ASSISTANT);
-  const {calls} = readRecordedCalls(file, 'subagent', home);
+  const {calls} = readRecordedCalls(file, 'subagent', home).sessions[0];
   assert.deepEqual(
     calls.map(({reference}) => [reference.sessionType, reference.source]),
     [['subagent', 'assumed']],
+  );
+});
+
+test('invalid UTF-8 skips only the damaged line, not a literal replacement character', () => {
+  const file = join(home, 'encoding.jsonl');
+  const request = JSON.stringify(ASSISTANT);
+  const damaged = Buffer.from(request);
+  damaged[damaged.indexOf('private.txt')] = 0xff;
+  const valid = request.replace('private.txt', '\uFFFD.txt');
+  writeFileSync(
+    file,
+    Buffer.concat([
+      Buffer.from(`${JSON.stringify(HEADER)}\n${request}\n`),
+      damaged,
+      Buffer.from(`\n${valid}`),
+    ]),
+  );
+  const {calls, gaps} = readSession(file);
+  const paths = calls.map(({reference, evaluation}) => [
+    reference.line,
+    evaluation.input?.path,
+  ]);
+  assert.deepEqual(
+    {paths, gaps},
+    {
+      paths: [
+        [2, 'private.txt'],
+        [4, '\uFFFD.txt'],
+      ],
+      gaps: [{line: 3, reason: 'invalid-json'}],
+    },
   );
 });
 
@@ -180,11 +259,11 @@ test('damaged lines leave safe gaps without hiding repeated requests', () => {
     },
   );
 
-  const {calls, gaps} = readRecordedCalls(file, 'subagent', home);
+  const {calls, gaps} = readSession(file);
   assert.deepEqual(gaps, [
-    {file, line: 2, reason: 'invalid-json'},
-    {file, line: 3, reason: 'invalid-entry'},
-    {file, line: 4, reason: 'invalid-entry'},
+    {line: 2, reason: 'invalid-json'},
+    {line: 3, reason: 'invalid-entry'},
+    {line: 4, reason: 'invalid-entry'},
   ]);
   assert.deepEqual(
     calls.map(({reference: r}) => [r.line, r.index, r.toolCallId]),
@@ -218,7 +297,7 @@ test('each branch inherits its own directory through unrelated entries', () => {
     {...ASSISTANT, id: 'second', parentId: 'patch'},
     {...ASSISTANT, id: 'third', parentId: 'root'},
   );
-  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  const {calls, gaps} = readSession(file);
   assert.deepEqual(
     {directories: calls.map(({evaluation}) => evaluation.cwd), gaps},
     {directories: ['/left/subproject', '/left', '/work'], gaps: []},
@@ -237,8 +316,17 @@ test('a compaction can carry the branch directory in its system snapshot', () =>
     },
     {...ASSISTANT, parentId: 'summary'},
   );
-  const {calls} = readRecordedCalls(file, 'pi', home);
+  const {calls} = readSession(file);
   assert.equal(calls[0].evaluation.cwd, '/snapshot');
+});
+
+test('a relative header directory cannot supply a base for a recorded call', () => {
+  const file = session('bad.jsonl', {...HEADER, cwd: 'relative'}, ASSISTANT);
+  const {calls} = readSession(file);
+  assert.deepEqual(
+    calls.map((call) => [call.evaluation.cwd, call.gaps]),
+    [[undefined, ['invalid-cwd']]],
+  );
 });
 
 test('a broken branch or invalid change cannot silently reuse the header', () => {
@@ -251,7 +339,7 @@ test('a broken branch or invalid change cannot silently reuse the header', () =>
     system('restored', 'unknown', {cwd: '/known'}),
     {...ASSISTANT, parentId: 'restored'},
   );
-  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  const {calls, gaps} = readSession(file);
   assert.deepEqual(
     {calls: calls.map((call) => [call.evaluation.cwd, call.gaps]), gaps},
     {
@@ -282,14 +370,14 @@ test('a result answers one request on its own branch and never adds a call', () 
     {...RESULT, id: 'sibling'},
     {...RESULT, id: 'unrelated', parentId: null},
   );
-  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  const {calls, gaps} = readSession(file);
   assert.deepEqual(
     {count: calls.length, gaps},
     {
       count: 1,
       gaps: [
-        {file, line: 4, reason: 'unmatched-result'},
-        {file, line: 6, reason: 'unmatched-result'},
+        {line: 4, reason: 'unmatched-result'},
+        {line: 6, reason: 'unmatched-result'},
       ],
     },
   );
@@ -308,8 +396,8 @@ test('a conflicting result name cannot consume a request with the same ID', () =
       message: {role: 'toolResult', toolCallId: 'r1'},
     },
   );
-  assert.deepEqual(readRecordedCalls(file, 'pi', home).gaps, [
-    {file, line: 3, reason: 'unmatched-result'},
+  assert.deepEqual(readSession(file).gaps, [
+    {line: 3, reason: 'unmatched-result'},
   ]);
 });
 
@@ -318,16 +406,14 @@ test('only a linear session can use file order for a missing parent link', () =>
   const result = {type: 'message', message: RESULT.message};
   const linear = session('old.jsonl', {...HEADER, version: 1}, request, result);
   const broken = session('new.jsonl', HEADER, request, result);
-  const sessions = [linear, broken].map((file) =>
-    readRecordedCalls(file, 'pi', home),
-  );
+  const sessions = [linear, broken].map(readSession);
   assert.deepEqual(
     sessions.map(({calls, gaps}) => ({call: calls[0].gaps, gaps})),
     [
       {call: [], gaps: []},
       {
         call: ['missing-parent'],
-        gaps: [{file: broken, line: 3, reason: 'unmatched-result'}],
+        gaps: [{line: 3, reason: 'unmatched-result'}],
       },
     ],
   );
@@ -386,7 +472,7 @@ test('a complete nested record adds each request, not result or error text', () 
       true,
     ),
   );
-  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  const {calls, gaps} = readSession(file);
   const location = {file, sessionType: 'pi', source: 'assumed'};
   const nested = {
     ...location,
@@ -423,7 +509,7 @@ test('an empty outer ID is absent from the nested reference', () => {
     parentId: null,
     message: {...result.message, toolCallId: ''},
   });
-  const {calls} = readRecordedCalls(file, 'pi', home);
+  const {calls} = readSession(file);
   assert.deepEqual(calls[0].reference, {
     file,
     origin: 'nested',
@@ -452,7 +538,7 @@ test('even an orphan result retains partial nested requests from any tool', () =
       },
     },
   });
-  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  const {calls, gaps} = readSession(file);
   assert.deepEqual(
     {calls: calls.map(({reference, ...call}) => call), gaps},
     {
@@ -468,9 +554,9 @@ test('even an orphan result retains partial nested requests from any tool', () =
         },
       ],
       gaps: [
-        {file, line: 2, reason: 'unmatched-result'},
-        {file, line: 2, reason: 'incomplete-nested-record'},
-        {file, line: 2, index: 1, reason: 'invalid-entry'},
+        {line: 2, reason: 'unmatched-result'},
+        {line: 2, reason: 'incomplete-nested-record'},
+        {line: 2, origin: 'nested', index: 1, reason: 'invalid-entry'},
       ],
     },
   );
@@ -499,7 +585,7 @@ test('a named result finds codemode among repeated IDs before falling back', () 
       message: {...RESULT.message, toolName: 'bash'},
     },
   );
-  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  const {calls, gaps} = readSession(file);
   assert.deepEqual(
     {calls: calls.map((call) => call.gaps), gaps},
     {calls: [[], ['missing-name'], [], []], gaps: []},
@@ -521,10 +607,30 @@ test('a tool invocation in script text is not a recorded call', () => {
       ],
     },
   });
-  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  const {calls, gaps} = readSession(file);
   assert.deepEqual(
     {calls: calls.map((call) => [call.evaluation.name, call.gaps]), gaps},
     {calls: [['codemode', ['inner-calls-not-visible']]], gaps: []},
+  );
+});
+
+test('partial sibling results flag their shared outer request only once', () => {
+  const result = nestedResult([NESTED], false);
+  const partial = {...result, message: {...result.message, toolName: 'batch'}};
+  const file = session(
+    'siblings.jsonl',
+    HEADER,
+    {
+      ...ASSISTANT,
+      message: {role: 'assistant', content: [{...REQUEST, name: 'batch'}]},
+    },
+    partial,
+    {...partial, id: 'sibling'},
+  );
+  const {calls, gaps} = readSession(file);
+  assert.deepEqual(
+    {calls: calls.map((call) => call.gaps), gaps},
+    {calls: [['inner-calls-incomplete'], [], []], gaps: []},
   );
 });
 
@@ -538,7 +644,7 @@ test('codemode visibility follows the occurrence, not the ID or script', () => {
     {...CODEMODE, id: 'visible', parentId: 'unanswered'},
     {...nestedResult([NESTED], false), id: 'partial', parentId: 'visible'},
   );
-  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  const {calls, gaps} = readSession(file);
   assert.deepEqual(
     {calls: calls.map((call) => [call.reference.line, call.gaps]), gaps},
     {
@@ -567,7 +673,7 @@ test('either a nonempty ID or name identifies an otherwise damaged nested reques
       false,
     ),
   );
-  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  const {calls, gaps} = readSession(file);
   assert.deepEqual(
     {calls: calls.map((call) => [call.reference.index, call.gaps]), gaps},
     {
@@ -576,7 +682,49 @@ test('either a nonempty ID or name identifies an otherwise damaged nested reques
         [1, ['missing-tool-call-id']],
         [2, ['missing-name']],
       ],
-      gaps: [{file, line: 3, index: 0, reason: 'invalid-entry'}],
+      gaps: [{line: 3, origin: 'nested', index: 0, reason: 'invalid-entry'}],
+    },
+  );
+});
+
+test('status and argument evidence can identify a nested request without an ID or name', () => {
+  const result = nestedResult(
+    [
+      {...NESTED, id: '', name: ''},
+      {status: 'unfinished', argumentsBytes: 9000},
+      {status: 'error', arguments: {}},
+      {status: 'ok'},
+      {status: 'unknown', arguments: {}},
+      {status: 'ok', argumentsBytes: -1},
+    ],
+    false,
+  );
+  const file = session('lost-ids.jsonl', HEADER, {...result, parentId: null});
+  const {calls, gaps} = readSession(file);
+  const nested = calls.map(({reference, evaluation, gaps}) => [
+    reference.index,
+    evaluation.input,
+    gaps,
+  ]);
+  assert.deepEqual(
+    {nested, gaps},
+    {
+      nested: [
+        [0, {path: 'private.txt'}, ['missing-tool-call-id', 'missing-name']],
+        [
+          1,
+          undefined,
+          ['missing-tool-call-id', 'missing-name', 'missing-input'],
+        ],
+        [2, {}, ['missing-tool-call-id', 'missing-name']],
+      ],
+      gaps: [
+        {line: 2, reason: 'unmatched-result'},
+        {line: 2, reason: 'incomplete-nested-record'},
+        {line: 2, origin: 'nested', index: 3, reason: 'invalid-entry'},
+        {line: 2, origin: 'nested', index: 4, reason: 'invalid-entry'},
+        {line: 2, origin: 'nested', index: 5, reason: 'invalid-entry'},
+      ],
     },
   );
 });
@@ -601,14 +749,14 @@ test('damaged nested data cannot establish visibility or add phantom calls', () 
       parentId: 'second',
     },
   );
-  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  const {calls, gaps} = readSession(file);
   assert.deepEqual(
     {calls: calls.map((call) => call.gaps), gaps},
     {
       calls: [['inner-calls-not-visible'], ['inner-calls-incomplete'], []],
       gaps: [
-        {file, line: 3, reason: 'invalid-nested-record'},
-        {file, line: 5, index: 0, reason: 'invalid-entry'},
+        {line: 3, reason: 'invalid-nested-record'},
+        {line: 5, origin: 'nested', index: 0, reason: 'invalid-entry'},
       ],
     },
   );
@@ -630,7 +778,7 @@ test('an incomplete request still counts with the context that survived', () => 
       },
     },
   );
-  const {calls, gaps} = readRecordedCalls(file, 'pi', home);
+  const {calls, gaps} = readSession(file);
   assert.deepEqual(
     {calls: calls.map(({reference, ...call}) => call), gaps},
     {
@@ -644,7 +792,7 @@ test('an incomplete request still counts with the context that survived', () => 
           gaps: ['missing-name', 'missing-cwd'],
         },
       ],
-      gaps: [{file, line: 2, index: 0, reason: 'invalid-entry'}],
+      gaps: [{line: 2, origin: 'assistant', index: 0, reason: 'invalid-entry'}],
     },
   );
 });

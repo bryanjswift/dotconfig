@@ -75,11 +75,11 @@ function sessionAt(
   file: string,
   expected: SessionType,
   home: string,
-  first: Record<string, unknown>,
+  first?: Record<string, unknown>,
 ): Session {
   if (
     file.startsWith(resolve(home, '.pi/agent/sessions') + sep) &&
-    first.type === 'session' &&
+    first?.type === 'session' &&
     !('parentSession' in first)
   ) {
     return {file, sessionType: 'pi', source: 'storage'};
@@ -92,44 +92,62 @@ function sessionAt(
   }
 }
 
-/** Location within one session, independent of the decoded data. */
-type Location = {
-  /** Absolute session file name. */
-  file: string;
-  /** One-based JSONL line. */
-  line: number;
-};
-
 /** Why a recorded call has no trustworthy base for relative paths. */
 type DirectoryGap = 'missing-cwd' | 'invalid-cwd' | 'missing-parent';
 
-/** A report-safe explanation for missing or unreadable data. */
-export type SessionGap =
+/** A problem in a session that cannot be attributed to a recorded call. */
+export type SessionGap = {
+  /** One-based JSONL line within the containing session. */
+  line: number;
+} & (
   | {
-      /** Unreadable selection or child. */
-      file: string;
-      reason: 'cannot-read';
-      /** Filesystem error code or `not-regular-file`, never error text. */
-      cause: string;
-    }
-  | (Location & {
-      /** Position within the message, absent for a whole-line gap. */
-      index?: number;
-      /** Fixed category, never parse errors that could quote the input. */
+      /** A line or container failure has no item to locate. */
+      index?: never;
+      /** No array is identified for a line or container failure. */
+      origin?: never;
       reason:
         | 'invalid-json'
         | 'invalid-entry'
         | 'unmatched-result'
         | 'invalid-nested-record'
         | 'incomplete-nested-record';
-    });
+    }
+  | {
+      reason: 'invalid-entry';
+      /** Assistant content or the result's nestedCalls.calls array. */
+      origin: CallOrigin['origin'];
+      /** Zero-based position of the unreadable item in that array. */
+      index: number;
+    }
+);
 
-/** All requests and gaps in the selection. */
-export type Recording = {
-  /** Occurrences to evaluate, in file and record order. */
+/** The records decoded from one file, even if none are usable. */
+type SessionRecords = {
+  /** Occurrences to evaluate in record order. */
   calls: RecordedCall[];
   /** Problems not associated with a recorded call. */
   gaps: SessionGap[];
+};
+
+/** A readable session and the records attributed to it. */
+export type RecordedSession = Session & SessionRecords;
+
+/** A path that could not be read as a session or traversed as a directory. */
+export type SelectionGap = {
+  /** Unreadable selection or child. */
+  file: string;
+  /** Failure before session decoding. */
+  reason: 'cannot-read';
+  /** Filesystem error code or `not-regular-file`, never error text. */
+  cause: string;
+};
+
+/** All readable sessions and separate selection failures. */
+export type Recording = {
+  /** One group per file, including sessions with no recorded calls. */
+  sessions: RecordedSession[];
+  /** Failures without a decoded session. */
+  gaps: SelectionGap[];
 };
 
 /** Reads recorded calls for offline replay without running them. */
@@ -138,7 +156,7 @@ export function readRecordedCalls(
   expected: SessionType,
   home = homedir(),
 ): Recording {
-  const recording: Recording = {calls: [], gaps: []};
+  const recording: Recording = {sessions: [], gaps: []};
   const file = resolve(path);
   if (!isDecisionLog(file)) readSelection(file, expected, home, recording);
   return recording;
@@ -217,7 +235,9 @@ function readSelection(
     return;
   }
   if (selection.type === 'file') {
-    decodeSession(file, expected, home, selection.bytes, recording);
+    recording.sessions.push(
+      decodeSession(file, expected, home, selection.bytes),
+    );
   } else {
     for (const child of selectedChildren(file, selection.entries)) {
       readSelection(child, expected, home, recording);
@@ -231,7 +251,7 @@ function isNonEmptyString(value: unknown): value is string {
 
 /** Keep even a damaged request, accounting for each missing field at its position. */
 function recordRequest(
-  recording: Recording,
+  records: SessionRecords,
   reference: RecordedCall['reference'],
   request: Record<string, unknown>,
   cwd: Directory,
@@ -247,7 +267,7 @@ function recordRequest(
   if ('path' in cwd) evaluation.cwd = cwd.path;
   else gaps.push(cwd.reason);
   const call = {reference, evaluation, gaps};
-  recording.calls.push(call);
+  records.calls.push(call);
   return call;
 }
 
@@ -345,7 +365,7 @@ function hasNestedRequestEvidence(request: Record<string, unknown>): boolean {
  * NestedCallRecorder flattens all depths onto the outer tool result.
  */
 function recordNestedCalls(
-  recording: Recording,
+  records: SessionRecords,
   session: Session,
   line: number,
   message: Record<string, unknown>,
@@ -353,9 +373,8 @@ function recordNestedCalls(
 ): boolean {
   const nested = message.nestedCalls;
   if (nested === undefined) return false;
-  const at = {file: session.file, line};
   if (!isRecord(nested) || !Array.isArray(nested.calls)) {
-    recording.gaps.push({...at, reason: 'invalid-nested-record'});
+    records.gaps.push({line, reason: 'invalid-nested-record'});
     return false;
   }
   if (nested.complete !== true) {
@@ -365,12 +384,17 @@ function recordNestedCalls(
         answered.gaps.push('inner-calls-incomplete');
       }
     } else {
-      recording.gaps.push({...at, reason: 'incomplete-nested-record'});
+      records.gaps.push({line, reason: 'incomplete-nested-record'});
     }
   }
   for (const [index, request] of nested.calls.entries()) {
     if (!isRecord(request) || !hasNestedRequestEvidence(request)) {
-      recording.gaps.push({...at, index, reason: 'invalid-entry'});
+      records.gaps.push({
+        line,
+        origin: 'nested',
+        index,
+        reason: 'invalid-entry',
+      });
       continue;
     }
     const reference: RecordedCall['reference'] = {
@@ -382,21 +406,21 @@ function recordNestedCalls(
     if (isNonEmptyString(message.toolCallId)) {
       reference.outerToolCallId = message.toolCallId;
     }
-    recordRequest(recording, reference, request, cwd);
+    recordRequest(records, reference, request, cwd);
   }
   return true;
 }
 
-/** Append requests from a single session without consulting the filesystem. */
+/** Decode a session without consulting the filesystem, even for historical paths. */
 function decodeSession(
   file: string,
   expected: SessionType,
   home: string,
   contents: Buffer,
-  recording: Recording,
-): void {
+): RecordedSession {
+  const records: SessionRecords = {calls: [], gaps: []};
   let session: Session | undefined;
-  const {gaps} = recording;
+  const {gaps} = records;
   let root: EntryState = {cwd: {reason: 'missing-cwd'}, requests: []};
   const entries = new Map<string, EntryState>();
   const unseen = new Set<RecordedCall>();
@@ -408,10 +432,9 @@ function decodeSession(
     const end = newline === -1 ? contents.length : newline;
     const bytes = contents.subarray(start, end);
     start = end + 1;
-    const at = {file, line};
     // Lossy decoding could silently change a valid-looking argument or path.
     if (!isUtf8(bytes)) {
-      gaps.push({...at, reason: 'invalid-json'});
+      gaps.push({line, reason: 'invalid-json'});
       continue;
     }
     const text = bytes.toString('utf8');
@@ -421,11 +444,11 @@ function decodeSession(
       entry = JSON.parse(text);
     } catch (reason) {
       if (!(reason instanceof SyntaxError)) throw reason;
-      gaps.push({...at, reason: 'invalid-json'});
+      gaps.push({line, reason: 'invalid-json'});
       continue;
     }
     if (!isRecord(entry) || typeof entry.type !== 'string') {
-      gaps.push({...at, reason: 'invalid-entry'});
+      gaps.push({line, reason: 'invalid-entry'});
       continue;
     }
     session ??= sessionAt(file, expected, home, entry);
@@ -467,17 +490,17 @@ function decodeSession(
     if (entry.type !== 'message') continue;
     const message = entry.message;
     if (!isRecord(message) || typeof message.role !== 'string') {
-      gaps.push({...at, reason: 'invalid-entry'});
+      gaps.push({line, reason: 'invalid-entry'});
       continue;
     }
     switch (message.role) {
       case 'toolResult': {
         state.answered = matchResult(parent, message);
-        if (!state.answered) gaps.push({...at, reason: 'unmatched-result'});
+        if (!state.answered) gaps.push({line, reason: 'unmatched-result'});
         const visible = recordNestedCalls(
-          recording,
+          records,
           session,
-          at.line,
+          line,
           message,
           state,
         );
@@ -486,16 +509,21 @@ function decodeSession(
       }
       case 'assistant':
         if (!Array.isArray(message.content)) {
-          gaps.push({...at, reason: 'invalid-entry'});
+          gaps.push({line, reason: 'invalid-entry'});
           break;
         }
         for (const [index, request] of message.content.entries()) {
           if (!isRecord(request) || typeof request.type !== 'string') {
-            gaps.push({...at, index, reason: 'invalid-entry'});
+            gaps.push({
+              line,
+              origin: 'assistant',
+              index,
+              reason: 'invalid-entry',
+            });
           } else if (request.type === 'toolCall') {
             const call = recordRequest(
-              recording,
-              {...session, origin: 'assistant', line: at.line, index},
+              records,
+              {...session, origin: 'assistant', line, index},
               request,
               state.cwd,
             );
@@ -513,4 +541,5 @@ function decodeSession(
   // An absent result tells us no more about inner calls than an older result
   // without nestedCalls. Neither establishes a count.
   for (const call of unseen) call.gaps.push('inner-calls-not-visible');
+  return {...(session ?? sessionAt(file, expected, home)), ...records};
 }
