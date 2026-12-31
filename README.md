@@ -108,6 +108,19 @@ if `.bash_login` doesn't already exist.
     # Include the bash_login file from dotfiles
     echo "source \$HOME/Documents/code/dotconfig/config/bash_login" > ~/.profile
 
+### Moon completions
+
+Bash 4 or newer uses `moon` and `jq` to complete project IDs for `moon project`
+and `moon check`, and targets for `moon run` and `moon task`. The first Tab in
+an argument position loads the workspace's projects and targets for that shell
+session. After changing projects or tasks, run `moon-completions-refresh` in
+that workspace to reload them on the next Tab.
+
+After updating moon, regenerate the command and flag completions from the
+root of this repository:
+
+    moon completions --shell bash > config/bash/moon.generated
+
 ## [starship](https://starship.rs)
 
     # Link the starship configuration.

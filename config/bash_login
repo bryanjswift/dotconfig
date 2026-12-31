@@ -27,6 +27,10 @@ export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin # Res
 if hash brew 2>/dev/null; then
   source $DOTCONFIG/config/bash/brew.bashrc
 fi
+# A workspace may add moon to PATH after login.
+if [[ $- == *i* ]]; then
+  source "$DOTCONFIG/config/bash/moon.bashrc"
+fi
 # If rbenv is on the path then include rbenv settings
 if hash rbenv 2>/dev/null; then
   source $DOTCONFIG/config/bash/rbenv.bashrc
