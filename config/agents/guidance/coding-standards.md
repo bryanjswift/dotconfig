@@ -1,5 +1,13 @@
 # Coding standards
 
+## Following existing code
+
+Before adding a module, query, helper, type or test, find two or three that do
+the same job, starting in the same package. Follow their structure, naming and
+file placement, and reuse what already exists. When they disagree, follow the
+more common pattern and say which you chose. Leave working code alone when the
+change doesn't need it.
+
 ## Comments
 
 Use comments for context the code can't express, such as where it runs or
