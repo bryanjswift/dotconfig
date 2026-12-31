@@ -29,7 +29,6 @@ what its output means to the reader.
   wait, while `within` suggests a limit on the work itself.
 - When a helper resembles a library function but accepts more, say so in its
   name.
-- Name a fixed value with its unit when it has one: `REQUEST_TIMEOUT_MS`.
 - When the project has a glossary, name its domain concepts with the
   glossary's terms, in identifiers, test names, error messages and docs. A
   synonym the glossary lists to avoid is avoided only for that concept. When

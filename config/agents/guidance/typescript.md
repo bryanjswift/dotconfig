@@ -12,15 +12,6 @@ constraint does not. Instead:
 - write a type guard (`value is SomeType`);
 - restructure the code so TypeScript can infer the type.
 
-For example, to read an optional property from a value typed as `{}`:
-
-```ts
-const description =
-  'description' in schema && typeof schema.description === 'string'
-    ? schema.description
-    : undefined;
-```
-
 Tests may use type assertions to avoid building more of a value than the test
 needs, such as a partial fixture.
 
@@ -67,10 +58,6 @@ client.guest = {type: 'anonymous', status: 'checked'};
 
 ## Names
 
-Name fixed module-level values (numbers, strings, regular expressions) in
-SCREAMING_SNAKE_CASE: `WEEK_MS`, `CONFIG_FILE`. Functions are camelCase, even
-when declared with `const`.
-
 Read a camelCase name back as words to check it can't split another way, as
 `workOutStanding` reads as "work outstanding".
 
@@ -80,9 +67,6 @@ A union's discriminant field, such as `type` or `_tag`, can go without a doc
 block, since the union's documentation should says what each case represents.
 
 ## Errors
-
-Catch only the errors you mean to handle, such as
-`error instanceof YAMLParseError`, and re-throw the rest.
 
 Name a caught value `reason`, typed `unknown`, in `catch (reason)` and in
 parameters that receive one. Anything can be thrown, and `error` reads as

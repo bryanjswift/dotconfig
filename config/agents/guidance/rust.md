@@ -33,14 +33,9 @@ every test file rather than stopping after the first that fails.
 
 ## Errors
 
-- Use a struct for a single error case or an enum variant per case. In the
-  presenter, `match` every variant without a `_` arm.
-- Return `Option` when absence is the only way to fail and no caller needs to
-  know why, and `Result` otherwise.
-- Pass a failure up with `?` to the code that decides what to do about it.
-- Convert one error into another with a `From` impl, by hand or with
-  `thiserror`'s `#[from]`, so `?` converts it, rather than with `map_err` at
-  each call.
+Convert one error into another with a `From` impl, by hand or with
+`thiserror`'s `#[from]`, so `?` converts it, rather than with `map_err` at
+each call.
 
 ## Panics
 
@@ -54,8 +49,6 @@ where an `#[allow]` stays on unnoticed.
 
 ## Tests
 
-- Use the built-in test harness and the standard `assert!`, `assert_eq!` and
-  `assert_ne!` macros.
 - Adding a test crate, such as `proptest`, `insta`, `rstest` or a mocking
   crate, is a dependency decision. Ask first, and say what it would catch
   that a plain test wouldn't.
