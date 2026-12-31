@@ -50,10 +50,11 @@ waits until they confirm you share an understanding.
 
 ## 4. Record what was decided
 
-When the user confirms you share an understanding, list what you'd record
-and where (the ticket, other tickets, `GLOSSARY.md`, ADRs), and wait for
-their go-ahead. If their confirmation already says what to record, that is
-the go-ahead.
+When no questions are left, put the understanding, its leaves, and what you'd
+record and where (the ticket, other tickets, `GLOSSARY.md`, ADRs) in one
+message, and ask the user to confirm it. Their confirmation covers both the
+understanding and the updates, so make the updates, applying any corrections
+that came with it.
 
 ## 5. Suggest what to run next
 

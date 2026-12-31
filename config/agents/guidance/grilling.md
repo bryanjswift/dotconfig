@@ -13,3 +13,5 @@ calls for `grilling`.
   in view: 4 (was 6)”. Count visible questions, not estimated work remaining.
 - Wait for my answer, then briefly restate what's now decided before asking
   the next question.
+- When no questions are left, put the shared understanding and what you'd
+  record, and where, in one message and ask once. My confirmation covers both.
