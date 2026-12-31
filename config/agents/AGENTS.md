@@ -30,12 +30,11 @@ Before each action, read all the guides that apply:
 
 ## Work plans
 
-A work plan is an outline of steps toward its objective, ordered so each step
-depends only on the steps before it, never on a later one. When the work
-produces commits, each step is one logical change, committed on its own. The
-outline guides the work: when the work shows a better order or split, change
-it and tell me what changed. Ask first when the change would add or drop work
-toward the objective, or when the plan, or where it's recorded, says to ask.
+A work plan lists steps that each depend only on the steps before them. When
+the work produces commits, each step is one logical change with its own commit.
+When the work shows a better order or split, change the plan and tell me what
+changed. Ask first if that adds or drops work, or if the plan, or where it's
+recorded, says to ask.
 
 ## Working with me
 
