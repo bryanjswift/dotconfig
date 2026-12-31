@@ -13,8 +13,7 @@ so it can be reviewed before it's folded in:
 
 A fix uses only code that exists at the commit it targets, since it becomes
 part of that commit. Leave the fixup commits in place and run the autosquash
-only when I ask for it; a trial autosquash on a throwaway branch shows nothing
-the real one won't. Use `git commit --amend` only when I ask for it by name.
+only when I ask for it. Use `git commit --amend` only when I ask for it by name.
 
 When I ask for the rebase use autosquash, resolve conflicts as you go, and
 reorder or reorganize the commits where needed so each depends only on those

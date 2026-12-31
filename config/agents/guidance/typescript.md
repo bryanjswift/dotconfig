@@ -56,11 +56,6 @@ the error is the one intended:
 client.guest = {type: 'anonymous', status: 'checked'};
 ```
 
-## Names
-
-Read a camelCase name back as words to check it can't split another way, as
-`workOutStanding` reads as "work outstanding".
-
 ## Documenting functions and types
 
 A union's discriminant field, such as `type` or `_tag`, can go without a doc
