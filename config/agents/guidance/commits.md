@@ -59,7 +59,3 @@ nothing is staged), then check the draft against it:
 To revise an amended commit's message, start from the existing message and
 change only the sentences the diff made untrue or the reasons it doesn't
 cover.
-
-When presenting a draft, list beside it (not in it) each change in the diff,
-described by what it does, with the sentence that covers its reason, or "no
-behaviour change" for restructuring.
