@@ -56,3 +56,8 @@ if the reviewer proposes more. Choose **Decision needed** if it changes what
 users see, changes an interface, widens scope, requires a choice the spec
 and prior decisions leave open, or depends on outside verification.
 Otherwise the outcome is **Fix**: the change belongs on this branch.
+
+# Discussing findings with me
+
+Take the findings that need a fix or my decision one at a time, most important
+first. List the dismissals together, one line each, so I can pull any back.
