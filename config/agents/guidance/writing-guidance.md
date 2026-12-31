@@ -48,6 +48,8 @@ permission when working elsewhere.
   flagging it. When a tool, such as a linter, a type check or a test, could
   catch the mistake, add the check instead of prose. Rules a tool already
   enforces don't need repeating.
+- Write the rule, not the incident. Word it so it makes sense to someone who
+  never saw what prompted it.
 - Prefer telling agents how to find something out over stating facts that
   change. "Run `moon project <id>` to see a project's tasks" stays true; a
   list of task names doesn't.
