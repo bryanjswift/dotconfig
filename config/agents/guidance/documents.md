@@ -14,6 +14,11 @@ comments, a handoff, an ADR, project docs or a code comment.
 - **Update in place.** Change text that's no longer true instead of marking it
   superseded; version control keeps the old version. For accepted ADRs, follow
   the project's own rule.
+- **In a ticket's description, give the problem and the goal,** in the
+  project's domain terms and in terms of how the system behaves. Record
+  decisions about what the change does, but leave a step-by-step plan to the
+  work itself, such as its work plan or pull request: a plan written before
+  the work starts goes stale.
 - **Explain rather than compare.** "The same pattern as
   `module-tree-shared`" tells a reader nothing unless they've studied that
   package. State the pattern itself; one "see X for a working example" can

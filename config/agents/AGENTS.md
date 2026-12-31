@@ -7,9 +7,8 @@ document in `~/.agents/guidance/`, follow the project's.
 
 Before each action, read all the guides that apply:
 
-- Writing or changing a ticket: `~/.agents/guidance/tickets.md`.
-- Writing or changing a document that outlives the session, such as a pull
-  request description, ticket comment, handoff or ADR:
+- Writing or changing a document that outlives the session, such as a ticket or
+  its comments, a pull request description, a handoff or an ADR:
   `~/.agents/guidance/documents.md`.
 - Planning commits, fixing an earlier commit or writing a commit message:
   `~/.agents/guidance/commits.md`.
