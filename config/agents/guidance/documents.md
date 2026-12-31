@@ -22,8 +22,11 @@ comments, a handoff, an ADR, project docs or a code comment.
 - **Explain rather than compare.** "The same pattern as
   `module-tree-shared`" tells a reader nothing unless they've studied that
   package. State the pattern itself; one "see X for a working example" can
-  follow it. A link to where a decision is recorded is still the way to cite
-  a decision.
+  follow it.
+- **Point to a decision, don't restate it.** Link the one place it's recorded
+  and restate only what the reader needs in order to act. Take extra care with
+  decisions marked as open to revisiting. Commit messages are the exception:
+  they explain their own reasons.
 - **Don't cite the hash of a commit on an unmerged branch.** A rebase
   changes it. Describe the change or link the pull request. Hashes on the
   main branch are fine.

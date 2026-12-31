@@ -28,15 +28,6 @@ Before each action, read all the guides that apply:
 - Grilling, even through another skill: `~/.agents/guidance/grilling.md`
   overrides the `grilling` skill's numbered rounds.
 
-## Point to decisions, don't restate them
-
-When writing a ticket, summary, handoff or docs note, link the one place a
-decision is recorded (the ticket that records it, an ADR, the docs or code
-that implement it) instead of copying its details. Restate only what the
-reader needs in order to act. Take extra care with decisions marked as open
-to revisiting. Commit messages are the exception: they explain their own
-reasons, because they're read alone in the log.
-
 ## Work plans
 
 A work plan is an outline of steps toward its objective, ordered so each step
