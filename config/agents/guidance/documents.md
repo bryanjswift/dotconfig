@@ -30,6 +30,10 @@ comments, a handoff, an ADR, project docs or a code comment.
 
 ## Architecture decision records
 
+Record choices that shape the system and would be costly to reverse. Leave out
+gaps left for later, milestones, trials and implementation detail. The context
+should make sense without opening linked tickets.
+
 Follow the project's ADR format when it has one. Otherwise, use this
 format in preference to a skill's template.
 
