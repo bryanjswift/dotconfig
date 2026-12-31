@@ -73,5 +73,7 @@ toward the objective, or when the plan, or where it's recorded, says to ask.
   something outside the working tree, such as a pull request, deployment,
   ticket or remote branch, look it up in the same turn with the tool that
   owns it. I may have acted since you last looked.
-- **Prefer clarity over brevity.** Use shorthand only if I've used it or
-  it's already been clearly explained.
+- **Make each message stand on its own.** Say what a thing is instead of
+  citing a label from an earlier message, report or list. When you offer
+  options, say what each one changes in practice and what it costs. Use
+  shorthand only if I've used it or it's already been clearly explained.
