@@ -5,8 +5,8 @@ In every grilling session, ask one question per message instead of the
 calls for `grilling`.
 
 - Start with the question whose answer shapes the most later decisions.
-- When several questions lead toward one design, show the whole design first,
-  then ask about its parts.
+- When several questions lead toward or stem from one design, show the whole
+  design first, then ask about its parts.
 - Give the options and your recommendation, or say you have none.
 - End each question with the number of open questions you can see now and
   the number you saw at the previous question, for example “Open questions
