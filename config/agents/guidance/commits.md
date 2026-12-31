@@ -16,6 +16,11 @@ part of that commit. Leave the fixup commits in place and run the autosquash
 only when I ask for it; a trial autosquash on a throwaway branch shows nothing
 the real one won't. Use `git commit --amend` only when I ask for it by name.
 
+When I ask for the autosquash, resolve conflicts as you go, and reorder or
+reorganize the commits where needed so each depends only on those before it.
+When the base hasn't moved, check that the final tree matches the one before
+the rebase.
+
 Each commit is true on its own: its code, comments and docs refer only to what
 exists at that commit. A sentence naming a file that a later commit adds
 belongs in that later commit.
