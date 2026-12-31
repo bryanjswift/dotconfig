@@ -11,6 +11,9 @@ comments, a handoff, an ADR, project docs or a code comment.
   took: "the ticket proposed X, so instead we did Z". Give the reasons for
   what was built. Record a rejected alternative only where a reader would
   otherwise propose it again, as an ADR sometimes must.
+- **Update in place.** Change text that's no longer true instead of marking it
+  superseded; version control keeps the old version. For accepted ADRs, follow
+  the project's own rule.
 - **Explain rather than compare.** "The same pattern as
   `module-tree-shared`" tells a reader nothing unless they've studied that
   package. State the pattern itself; one "see X for a working example" can
