@@ -46,6 +46,11 @@ pre-existing problem worth addressing, even in a file the branch touches.
 
 ## 4. Settled?
 
+Look for an earlier decision about the finding in this branch's previous
+reviews, the ticket, the handoff packet and the commit messages. **Dismiss** a
+finding that was already decided, unless there's new evidence, and cite the
+decision.
+
 Consider the smallest change that would address the supported concern, even
 if the reviewer proposes more. Choose **Decision needed** if it changes what
 users see, changes an interface, widens scope, requires a choice the spec
