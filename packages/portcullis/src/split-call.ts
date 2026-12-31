@@ -118,6 +118,11 @@ export type Word =
        * `` ` ``, `\` and `$`.
        */
       text: string;
+      /**
+       * Quote-removed suffix after `~`, including the slash if present.
+       * Absent unless expanding the current user's home settles the word.
+       */
+      homeSuffix?: string;
     };
 
 /** A kind of rewrite bash makes to a word at run time. */
