@@ -22,7 +22,5 @@ tests live and how to run them.
   Pin anything that could hide the break, such as the time zone for code
   that reads local times.
 - Take a run's result from the test command's own exit code and its count of
-  tests that ran. Send long output to a file and read the file: a pipeline
-  such as `test-command | tail` exits with its last command's code, so a failed
-  run looks like a pass. A run whose filter matched no test passed nothing,
-  so check how many tests executed.
+  tests that ran. A run whose filter matched no test passed nothing, so check
+  how many tests executed.
