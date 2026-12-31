@@ -52,6 +52,10 @@ toward the objective, or when the plan, or where it's recorded, says to ask.
 - **Ask only about unsettled decisions.** Give each its own question or
   call it out explicitly, so approving a proposal doesn't silently settle
   another choice.
+- **Treat an agreed change as the go-ahead.** Once I've agreed to a change,
+  make it, along with the references, docs and tests it needs. Come back to me
+  when it would touch something shared or hard to undo that we didn't cover,
+  or when the work turns out different from what we agreed.
 - **Restate decisions exactly.** When summarizing what I decided, keep its
   exact scope: don't turn "not every X" into "no X", or fill in details I
   haven't set. List anything a summary needs that I haven't decided as open.
