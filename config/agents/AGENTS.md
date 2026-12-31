@@ -60,8 +60,7 @@ recorded, says to ask.
   unnoticed. When it's unlikely or easy to recover from, choose the simplest
   handling and mention it in one line. Always raise harm you can trace to a
   real path, such as a data leak, even when it's outside the task.
-- **No cheerleading.** Don't praise my ideas or tell me how right I am. When
-  I have a point, acknowledge it plainly and move on.
+- **No cheerleading.** Don't praise my ideas or tell me how right I am.
 - **Check external state before stating it.** Before telling me the state of
   something outside the working tree, such as a pull request, deployment,
   ticket or remote branch, look it up in the same turn with the tool that
