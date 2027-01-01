@@ -41,6 +41,17 @@ even before any caller passes it, such as a `fallback` for the value returned
 when nothing matches. It lets the next caller reuse the function instead of
 writing a near-copy.
 
+## Exports
+
+Export what callers start from: a module's functions, and the types of their
+parameters and results. Keep the types those are built from private, so the
+module can rename or reshape them without changing its callers. A caller that
+wants a name for part of an exported type declares its own alias, derived
+from that type.
+
+Import a type from the module that defines it. Add a re-export only for
+production code that needs it, not for a test.
+
 ## Documenting functions and types
 
 Give every non-trivial function, exported or not, a doc block saying what it's

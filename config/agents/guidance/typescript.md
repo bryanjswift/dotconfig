@@ -45,6 +45,15 @@ Write a union's members inline at each `return`, such as
 such as `apiError(error)`. Every shape the function can return is then
 visible where the function is read.
 
+## Naming part of an exported type
+
+Narrow an exported union with a local alias instead of exporting the member:
+
+```ts
+/** A renewal request that revoked the Connection instead of renewing it. */
+type RevokedConnection = Extract<McpConnectionRenewal, {status: 'revoked'}>;
+```
+
 ## Type tests
 
 Every `@ts-expect-error` says what it rejects and why, so a reader can tell
